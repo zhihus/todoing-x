@@ -1034,7 +1034,16 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 let mut connection = store.connection().map_err(store_error)?;
                 let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(|e| store_error(StoreError::from(e)))?;
-                let series: Option<(String, String, i64, String, String, Option<i64>, Option<String>)> = transaction.query_row(
+                type AllDaySeriesRow = (
+                    String,
+                    String,
+                    i64,
+                    String,
+                    String,
+                    Option<i64>,
+                    Option<String>,
+                );
+                let series: Option<AllDaySeriesRow> = transaction.query_row(
                     "SELECT recurrence_rule, dtstart, duration_days, monthly_missing_day_policy, leap_day_policy, task_id, event_id FROM recurrence_series WHERE series_id=?1 AND all_day=1",
                     [&args.series_id],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
