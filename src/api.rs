@@ -3413,6 +3413,38 @@ mod contract_tests {
     }
 
     #[test]
+    #[rustfmt::skip]
+    fn recurrence_series_creation_materializes_stable_occurrences_and_history() {
+        let root = setup_project();
+        let task = execute(request("api-test-project", "task.create", json!({"title":"Recurring task"})), root.path()).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        let created = execute(request("api-test-project", "recurrence.series.create", json!({
+            "series_id":"series-daily",
+            "task_id":task_id,
+            "recurrence_rule":"DAILY;COUNT=3",
+            "timezone_id":"Europe/Berlin",
+            "dtstart":"2027-03-27T09:00:00",
+            "duration_seconds":3600,
+            "range_start":"2027-03-26T00:00:00Z",
+            "range_end":"2027-03-31T00:00:00Z"
+        })), root.path()).unwrap();
+        assert_eq!(created["materialized_count"], 3);
+        assert_eq!(created["occurrences"][1]["start_at"], "2027-03-28T07:00:00.000000Z");
+        let fetched = execute(request("api-test-project", "recurrence.series.get", json!({
+            "series_id":"series-daily"
+        })), root.path()).unwrap();
+        assert_eq!(fetched["series"]["series_id"], "series-daily");
+        assert_eq!(fetched["occurrences"].as_array().unwrap().len(), 3);
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+        let history_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM occurrence_history WHERE operation = 'created'",
+            [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(history_count, 3);
+    }
+
+    #[test]
     fn legacy_api_v1_contract_fixture_remains_compatible() {
         let root = setup_project();
         let cases: Vec<Value> = serde_json::from_str(include_str!(
