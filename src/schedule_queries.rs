@@ -409,7 +409,8 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
         let mut statement = connection.prepare(
             "SELECT o.occurrence_id,o.series_id,o.recurrence_id,o.task_id,o.event_id,
                     COALESCE(oo.start_at,o.start_at),COALESCE(oo.end_at,o.end_at),
-                    COALESCE(oo.due_at,o.due_at),COALESCE(oo.title,e.title,t.title),
+                    COALESCE(oo.due_at,o.due_at),COALESCE(oo.start_date,o.start_date),
+                    COALESCE(oo.end_date,o.end_date),COALESCE(oo.title,e.title,t.title),
                     rs.timezone_id,
                     CASE WHEN o.event_id IS NOT NULL THEN 1 ELSE COALESCE(t.time_blocking,0) END,
                     CASE WHEN o.event_id IS NOT NULL THEN e.start_date IS NOT NULL ELSE COALESCE(t.all_day,0) END
@@ -432,10 +433,12 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, Option<String>>(7)?,
-                row.get::<_, String>(8)?,
-                row.get::<_, String>(9)?,
-                row.get::<_, i64>(10)? != 0,
-                row.get::<_, bool>(11)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<String>>(9)?,
+                row.get::<_, String>(10)?,
+                row.get::<_, String>(11)?,
+                row.get::<_, i64>(12)? != 0,
+                row.get::<_, bool>(13)?,
             ))
         })?;
         for row in rows {
@@ -448,6 +451,8 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 start_at,
                 end_at,
                 due_at,
+                start_date,
+                end_date,
                 title,
                 timezone_id,
                 time_blocking,
@@ -458,17 +463,13 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
             } else {
                 end_at.as_deref().or(due_at.as_deref())
             };
-            let interval = if start_at.is_some() && interval_end_at.is_some() {
-                interval_from_optional_parts(
-                    start_at.as_deref(),
-                    interval_end_at,
-                    None,
-                    None,
-                    &timezone_id,
-                )?
-            } else {
-                None
-            };
+            let interval = interval_from_optional_parts(
+                start_at.as_deref(),
+                interval_end_at,
+                start_date.as_deref(),
+                end_date.as_deref(),
+                &timezone_id,
+            )?;
             if time_blocking && interval.is_none() {
                 return Err(ScheduleQueryError::Invalid(format!(
                     "time-blocking occurrence {occurrence_id} has no complete interval"
@@ -491,8 +492,8 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 start_at,
                 end_at,
                 due_at,
-                start_date: None,
-                end_date: None,
+                start_date,
+                end_date,
                 time_blocking,
                 busy: time_blocking,
                 interval,
