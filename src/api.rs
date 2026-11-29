@@ -3781,6 +3781,48 @@ mod contract_tests {
     }
 
     #[test]
+    #[rustfmt::skip]
+    fn recurrence_series_expansion_is_idempotent_and_preserves_materialized_overrides() {
+        let root = setup_project();
+        let task = execute(request("api-test-project","task.create",json!({"title":"Expand series"})),root.path()).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        execute(request("api-test-project","recurrence.series.create",json!({
+            "series_id":"series-expand",
+            "task_id":task_id,
+            "recurrence_rule":"DAILY;COUNT=5",
+            "timezone_id":"Etc/UTC",
+            "dtstart":"2027-03-27T09:00:00",
+            "duration_seconds":3600,
+            "range_start":"2027-03-27T00:00:00Z",
+            "range_end":"2027-03-29T00:00:00Z"
+        })),root.path()).unwrap();
+        let first_id = crate::recurrence::stable_occurrence_id("series-expand","2027-03-27T09:00:00").unwrap();
+        execute(request("api-test-project","recurrence.occurrence.override",json!({
+            "occurrence_id":first_id,
+            "start_at":"2027-04-10T11:00:00Z",
+            "end_at":"2027-04-10T12:00:00Z"
+        })),root.path()).unwrap();
+        let expanded = execute(request("api-test-project","recurrence.series.expand",json!({
+            "series_id":"series-expand","range_start":"2027-03-27T00:00:00Z","range_end":"2027-04-05T00:00:00Z"
+        })),root.path()).unwrap();
+        assert_eq!(expanded["materialized_count"],3);
+        assert_eq!(expanded["preserved_count"],2);
+        let repeated = execute(request("api-test-project","recurrence.series.expand",json!({
+            "series_id":"series-expand","range_start":"2027-03-27T00:00:00Z","range_end":"2027-04-05T00:00:00Z"
+        })),root.path()).unwrap();
+        assert_eq!(repeated["materialized_count"],0);
+        assert_eq!(repeated["preserved_count"],5);
+        let moved = execute(request("api-test-project","schedule.agenda",json!({
+            "start_at":"2027-04-10T00:00:00Z","end_at":"2027-04-11T00:00:00Z"
+        })),root.path()).unwrap();
+        assert!(moved["items"].as_array().unwrap().iter().any(|item| item["occurrence_id"] == first_id && item["start_at"] == "2027-04-10T11:00:00Z"));
+        let store = Store::open(root.path(),None).unwrap();
+        let connection = store.connection().unwrap();
+        let count: i64 = connection.query_row("SELECT COUNT(*) FROM occurrences WHERE series_id='series-expand'",[],|row|row.get(0)).unwrap();
+        assert_eq!(count,5);
+    }
+
+    #[test]
     fn legacy_api_v1_contract_fixture_remains_compatible() {
         let root = setup_project();
         let cases: Vec<Value> = serde_json::from_str(include_str!(
