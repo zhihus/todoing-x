@@ -142,7 +142,7 @@ impl ScheduleItem {
             || self
                 .due_instant
                 .as_ref()
-                .is_some_and(|due| *due >= range.start && *due < range.end)
+                .is_some_and(|due| due >= &range.start && due < &range.end)
     }
 
     fn sort_key(&self) -> Option<&DateTime<Utc>> {
@@ -291,10 +291,7 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 &timezone_id,
             )?
             .ok_or_else(|| ScheduleQueryError::Invalid("active event has no interval".into()))?;
-            let due_instant = end_at
-                .as_deref()
-                .map(|value| parse_instant(value, "event end_at"))
-                .transpose()?;
+            let due_instant = None;
             items.push(ScheduleItem {
                 kind: "event",
                 task_id: None,
