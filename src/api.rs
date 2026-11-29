@@ -523,6 +523,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "recurrence.series.get",
         "recurrence.occurrence.exclude",
         "recurrence.occurrence.override",
+        "recurrence.occurrence.status.set",
         "task.create",
         "task.list",
         "task.get",
@@ -1037,6 +1038,55 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             ).map_err(|e| store_error(StoreError::from(e)))?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
             serde_json::from_str(&after).map_err(|e| invalid(format!("stored override JSON is invalid: {e}")))
+        }
+        "recurrence.occurrence.status.set" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args {
+                occurrence_id: String,
+                status: String,
+            }
+            let args: Args = parse_args(request.args).map_err(invalid)?;
+            if !matches!(args.status.as_str(), "in_progress" | "completed" | "skipped" | "cancelled") {
+                return Err(invalid("status must be in_progress, completed, skipped or cancelled".into()));
+            }
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+            let mut connection = store.connection().map_err(store_error)?;
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| store_error(StoreError::from(e)))?;
+            let before: String = transaction.query_row(
+                "SELECT json_object('occurrence_id',occurrence_id,'series_id',series_id,'recurrence_id',recurrence_id,'status',status,'start_at',start_at,'end_at',end_at) FROM occurrences WHERE occurrence_id=?1",
+                [&args.occurrence_id], |row| row.get(0)
+            ).optional().map_err(|e| store_error(StoreError::from(e)))?
+                .ok_or_else(|| invalid(format!("occurrence {} was not found",args.occurrence_id)))?;
+            let current: String = transaction.query_row(
+                "SELECT status FROM occurrences WHERE occurrence_id=?1",
+                [&args.occurrence_id], |row| row.get(0)
+            ).map_err(|e| store_error(StoreError::from(e)))?;
+            let allowed = match current.as_str() {
+                "pending" => matches!(args.status.as_str(), "in_progress" | "completed" | "skipped" | "cancelled"),
+                "in_progress" => matches!(args.status.as_str(), "completed" | "skipped" | "cancelled"),
+                "skipped" => args.status == "in_progress",
+                "completed" | "cancelled" => false,
+                _ => false,
+            };
+            if !allowed {
+                return Err(invalid(format!("occurrence status transition {current} -> {} is not allowed",args.status)));
+            }
+            if current == args.status {
+                return Err(invalid(format!("occurrence is already {current}")));
+            }
+            transaction.execute(
+                "UPDATE occurrences SET status=?2,updated_at=?3 WHERE occurrence_id=?1",
+                rusqlite::params![args.occurrence_id,args.status,now],
+            ).map_err(|e| store_error(StoreError::from(e)))?;
+            let after = json!({"occurrence_id":args.occurrence_id,"status":args.status});
+            transaction.execute(
+                "INSERT INTO occurrence_history(occurrence_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'status_changed',?3,?4,?5)",
+                rusqlite::params![args.occurrence_id,actor.actor_id().as_str(),now,before,after.to_string()],
+            ).map_err(|e| store_error(StoreError::from(e)))?;
+            transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
+            Ok(after)
         }
         "schedule.agenda" | "schedule.busy" => {
             let args: ScheduleRangeArgs = parse_args(request.args).map_err(invalid)?;
