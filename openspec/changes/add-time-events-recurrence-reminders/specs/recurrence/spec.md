@@ -208,3 +208,37 @@ The system MUST support yearly recurrence by calendar date. A 29 February rule M
 
 
 The initial holiday-data source is Nager.Date Community API v4, downloaded into a local versioned cache. Only Public holidays are excluded. Data is scoped to country and first-level ISO 3166-2 subdivisions. Tick never makes a network request. Missing coverage returns needs_input.
+
+
+### Requirement: Apply exact recurrence boundary semantics
+
+The recurrence parser MUST accept only the documented constrained grammar: DAILY; WEEKLY with a list of weekdays; MONTHLY by month day or one ordinal weekday; YEARLY by month/day; and WEEKDAYS/WEEKEND aliases. Ordinal weekdays MUST accept only 1st through 5th or -1 (last) for one weekday. Unsupported fields, intervals, combinations and values MUST be rejected, never ignored.
+
+DTSTART MUST be the explicitly selected first local recurrence date/time and MUST be included only when it matches the rule. COUNT and UNTIL MUST be mutually exclusive. COUNT MUST count matching rule candidates including DTSTART before EXDATE filtering; EXDATE MUST NOT cause a replacement occurrence. UNTIL MUST be inclusive, compared by local date for date-only rules and by resolved instant for date-time rules. Overrides MUST retain the original recurrence ID and MUST NOT change COUNT. When EXDATE and override target the same recurrence ID, override MUST win and produce exactly one moved occurrence.
+
+#### Scenario: Exclude an occurrence without extending COUNT
+
+- **WHEN** a COUNT-limited series has an EXDATE for one matching candidate
+- **THEN** the excluded candidate still consumes one COUNT position
+- **AND** no additional occurrence is generated to replace it
+
+#### Scenario: Reject unsupported recurrence syntax
+
+- **WHEN** a client supplies an interval, unsupported BY-part, ordinal zero, or ambiguous ordinal combination
+- **THEN** the API returns a stable recurrence validation error
+- **AND** no series or occurrence is mutated
+
+### Requirement: Preserve all materialized occurrences when editing a series
+
+A series edit MUST preserve all already materialized occurrences, including future incomplete occurrences, at their existing dates and attributes unless the user explicitly edits those occurrences separately. For a boundary edit, all occurrences through the selected boundary remain unchanged; the new rule applies only to not-yet-materialized recurrence IDs after that boundary. Existing materialized occurrences after the boundary remain pinned and MUST NOT be silently deleted or moved. The expansion engine MUST skip recurrence IDs already represented by preserved occurrences. The client MUST preview preserved and newly generated occurrences before commit. If a unique mapping or safe result cannot be determined, it MUST return needs_input without mutation.
+
+#### Scenario: Preserve materialized occurrences after the selected boundary
+
+- **WHEN** a series has materialized future occurrences both before and after the chosen edit boundary
+- **THEN** all materialized occurrences remain at their existing dates
+- **AND** the new rule generates only not-yet-materialized recurrence IDs after the boundary
+- **AND** no duplicate occurrence is created
+
+### Requirement: Pin holiday data to a local dataset version
+
+Each holiday-aware expansion MUST use a locally installed, versioned dataset and record its dataset version. Only Public holidays from the configured country and supported first-level region are excluded by WEEKDAYS. Tick MUST NOT call an external service. Dataset refresh MUST be an explicit operation and MUST NOT retroactively alter already materialized occurrences. Missing country/region/year coverage MUST return needs_input rather than assuming a working day.
