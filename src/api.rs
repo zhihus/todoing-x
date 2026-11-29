@@ -3065,7 +3065,6 @@ mod contract_tests {
         assert_eq!(invalid_event.code,"invalid_request");
     }
 
-
     #[test]
     #[rustfmt::skip]
     fn all_day_task_and_event_dates_round_trip_without_utc_conversion() {
