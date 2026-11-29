@@ -21,6 +21,16 @@ The system MUST create an independently tracked delivery for each alarm recipien
 - **THEN** the successful recipient remains delivered
 - **AND** only the failed recipient is eligible for retry
 
+### Requirement: Use stable per-recipient idempotency keys
+
+Each logical alarm-occurrence-recipient delivery MUST have a stable idempotency key. All retries of the same logical delivery MUST reuse that key. The external sink/adapter MUST deduplicate requests by this key to prevent duplicate user-visible delivery when a previous sink result was ambiguous.
+
+#### Scenario: Retry after ambiguous sink outcome
+
+- **WHEN** the sink may have accepted a delivery but Todoing did not persist the success result
+- **THEN** Todoing retries using the same idempotency key
+- **AND** the sink recognizes the retry as the same logical delivery and does not send a duplicate
+
 ### Requirement: Process due reminders durably and safely
 
 The system MUST provide a tick operation that plans due occurrences, evaluates policies, claims due deliveries atomically, dispatches outside database write transactions and records results durably. Repeated or concurrent ticks MUST NOT create duplicate logical deliveries or allow stale claims to overwrite newer results.
@@ -28,14 +38,25 @@ The system MUST provide a tick operation that plans due occurrences, evaluates p
 #### Scenario: Run tick after downtime
 
 - **WHEN** tick runs after the machine or process was unavailable while alarms became due
-- **THEN** it applies the configured catch-up policy to each overdue delivery
-- **AND** records whether a delivery is late, expired or dispatched
+- **THEN** it records each overdue reminder as missed with a reason
+- **AND** creates one separate recovery summary per recipient for the recovery batch
+- **AND** does not dispatch every stale reminder as an individual message
 
 #### Scenario: Run concurrent ticks
 
 - **WHEN** two tick processes attempt to claim the same due delivery
 - **THEN** at most one current claim owns that delivery
 - **AND** a stale claim cannot commit a result after a newer claim has been issued
+
+### Requirement: Send a missed-reminder recovery summary
+
+After scheduler recovery from downtime, the system MUST send one separate summary message per recipient for the recovery batch. The summary MUST state the number of missed reminders and their reasons. Individual missed reminder records MUST remain available in the audit log. The recovery summary MUST itself be durably tracked and idempotent so repeated recovery ticks do not create duplicate summaries.
+
+#### Scenario: Summarize missed reminders
+
+- **WHEN** the scheduler detects missed reminders after downtime
+- **THEN** it sends one separate summary to each affected recipient
+- **AND** the summary includes the missed count and categorized reasons
 
 ### Requirement: Apply busy policies
 
@@ -54,13 +75,13 @@ Each delivery MUST apply one of three policies: deliver anyway, skip, or defer u
 
 ### Requirement: Define external sink delivery contract
 
-Todoing MUST send a versioned payload to a configured external command or webhook. The payload MUST include a stable idempotency key, alarm/entity/occurrence identity, text, recipient routing data, attempt number and original scheduled time. Todoing MUST NOT implement provider-specific messaging.
+Todoing MUST send a versioned payload to a configured external command or webhook. The payload MUST include the stable per-recipient idempotency key, alarm/entity/occurrence identity, text, recipient routing data, attempt number and original scheduled time. Todoing MUST NOT implement provider-specific messaging.
 
-#### Scenario: Retry after ambiguous sink outcome
+#### Scenario: Retry with the same key
 
-- **WHEN** the sink may have accepted a delivery but Todoing did not persist the success result
-- **THEN** Todoing may retry using the same idempotency key
-- **AND** documents at-least-once delivery semantics and the sink's deduplication responsibility
+- **WHEN** an external sink receives a retry for an already accepted logical delivery
+- **THEN** it can identify the duplicate using the idempotency key
+- **AND** avoids a second user-visible delivery
 
 ### Requirement: Record acknowledgement and user actions
 
