@@ -238,15 +238,15 @@ pub fn expand_dates(
     max_results: usize,
 ) -> Result<Vec<NaiveDate>, RecurrenceError> {
     if range_start > range_end || max_results == 0 { return Err(RecurrenceError::InvalidWindow); }
-    if matches!(rule.until, Some(UntilBoundary::Instant(_))) {
+    if matches!(&rule.until, Some(UntilBoundary::Instant(_))) {
         return Err(RecurrenceError::InvalidBoundary("date-only expansion requires a date UNTIL boundary".into()));
     }
-    if matches!(rule.frequency, Frequency::Weekdays) && holidays.is_none() {
+    if matches!(&rule.frequency, Frequency::Weekdays) && holidays.is_none() {
         return Err(RecurrenceError::HolidayCoverageMissing);
     }
     if dtstart > range_end { return Ok(Vec::new()); }
 
-    let until = match rule.until { Some(UntilBoundary::Date(date)) => Some(date), _ => None };
+    let until = match &rule.until { Some(UntilBoundary::Date(date)) => Some(*date), _ => None };
     let mut results = Vec::new();
     let mut candidate_count = 0u32;
     let mut date = dtstart;
@@ -307,7 +307,7 @@ fn is_candidate(
             } else { false }
         }
         Frequency::Weekdays => matches!(weekday, ChronoWeekday::Mon | ChronoWeekday::Tue | ChronoWeekday::Wed | ChronoWeekday::Thu | ChronoWeekday::Fri)
-            && !holidays.expect("coverage checked before expansion").contains(&date),
+            && !holidays.is_some_and(|dates| dates.contains(&date)),
         Frequency::Weekend => matches!(weekday, ChronoWeekday::Sat | ChronoWeekday::Sun),
     })
 }
