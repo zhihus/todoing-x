@@ -834,7 +834,6 @@ fn verify_pre_upgrade_snapshot(
     Ok(())
 }
 
-
 fn persist_backup_file(temporary_path: TempPath, destination: &Path) -> Result<(), StoreError> {
     #[cfg(windows)]
     {
