@@ -3653,6 +3653,54 @@ mod contract_tests {
     }
 
     #[test]
+    #[rustfmt::skip]
+    fn recurrence_occurrence_lifecycle_requires_reopen_and_preserves_history() {
+        let root = setup_project();
+        let task = execute(request("api-test-project","task.create",json!({"title":"Lifecycle task"})),root.path()).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        execute(request("api-test-project","recurrence.series.create",json!({
+            "series_id":"series-lifecycle","task_id":task_id,
+            "recurrence_rule":"DAILY;COUNT=3","timezone_id":"Etc/UTC",
+            "dtstart":"2027-05-01T09:00:00","duration_seconds":1800,
+            "range_start":"2027-05-01T00:00:00Z","range_end":"2027-05-05T00:00:00Z"
+        })),root.path()).unwrap();
+        let first = crate::recurrence::stable_occurrence_id("series-lifecycle","2027-05-01T09:00:00").unwrap();
+        let second = crate::recurrence::stable_occurrence_id("series-lifecycle","2027-05-02T09:00:00").unwrap();
+        let skipped = execute(request("api-test-project","recurrence.occurrence.status.set",json!({
+            "occurrence_id":first,"status":"skipped"
+        })),root.path()).unwrap();
+        assert_eq!(skipped["status"],"skipped");
+        let direct_complete = execute(request("api-test-project","recurrence.occurrence.status.set",json!({
+            "occurrence_id":first,"status":"completed"
+        })),root.path()).unwrap_err();
+        assert_eq!(direct_complete.code,"invalid_request");
+        let reopened = execute(request("api-test-project","recurrence.occurrence.status.set",json!({
+            "occurrence_id":first,"status":"in_progress"
+        })),root.path()).unwrap();
+        assert_eq!(reopened["status"],"in_progress");
+        let completed = execute(request("api-test-project","recurrence.occurrence.status.set",json!({
+            "occurrence_id":first,"status":"completed"
+        })),root.path()).unwrap();
+        assert_eq!(completed["status"],"completed");
+        let store = Store::open(root.path(),None).unwrap();
+        let connection = store.connection().unwrap();
+        let statuses: (String,String) = connection.query_row(
+            "SELECT (SELECT status FROM occurrences WHERE occurrence_id=?1),(SELECT status FROM occurrences WHERE occurrence_id=?2)",
+            rusqlite::params![first,second], |row| Ok((row.get(0)?,row.get(1)?))
+        ).unwrap();
+        assert_eq!(statuses,("completed".into(),"pending".into()));
+        let history: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1 AND operation='status_changed'",
+            [&first], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(history,3);
+        let invalid_reopen = execute(request("api-test-project","recurrence.occurrence.status.set",json!({
+            "occurrence_id":first,"status":"in_progress"
+        })),root.path()).unwrap_err();
+        assert_eq!(invalid_reopen.code,"invalid_request");
+    }
+
+    #[test]
     fn legacy_api_v1_contract_fixture_remains_compatible() {
         let root = setup_project();
         let cases: Vec<Value> = serde_json::from_str(include_str!(
