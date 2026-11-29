@@ -844,7 +844,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 recurrence_rule: String,
                 timezone_id: String,
                 dtstart: String,
-                duration_seconds: i64,
+                #[serde(default)] all_day: bool,
+                #[serde(default)] duration_seconds: Option<i64>,
+                #[serde(default)] duration_days: Option<u32>,
                 range_start: String,
                 range_end: String,
                 #[serde(default = "default_monthly_policy")] monthly_missing_day_policy: String,
@@ -857,7 +859,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let args: Args = parse_args(request.args).map_err(invalid)?;
             if args.series_id.trim().is_empty() || args.series_id.len() > 128
                 || args.task_id.is_some() == args.event_id.is_some()
-                || args.duration_seconds <= 0 || args.max_results == 0 || args.max_results > 5000 {
+                || args.max_results == 0 || args.max_results > 5000
+                || (args.all_day && (args.duration_days.is_none_or(|days| days == 0) || args.duration_seconds.is_some()))
+                || (!args.all_day && (args.duration_seconds.is_none_or(|seconds| seconds <= 0) || args.duration_days.is_some())) {
                 return Err(invalid("series_id, exactly one task_id/event_id, positive duration and max_results 1..5000 are required".into()));
             }
             let rule = RecurrenceRule::parse(&args.recurrence_rule).map_err(|error| invalid(error.to_string()))?;
@@ -871,6 +875,78 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "february_28" => LeapDayPolicy::February28, "march_1" => LeapDayPolicy::March1,
                 _ => return Err(invalid("leap_day_policy must be ask, skip, february_28 or march_1".into())),
             };
+            if args.all_day {
+                let dtstart = chrono::NaiveDate::parse_from_str(&args.dtstart, "%Y-%m-%d")
+                    .map_err(|error| invalid(format!("all-day dtstart must be YYYY-MM-DD: {error}")))?;
+                let range_start = chrono::NaiveDate::parse_from_str(&args.range_start, "%Y-%m-%d")
+                    .map_err(|error| invalid(format!("all-day range_start must be YYYY-MM-DD: {error}")))?;
+                let range_end = chrono::NaiveDate::parse_from_str(&args.range_end, "%Y-%m-%d")
+                    .map_err(|error| invalid(format!("all-day range_end must be YYYY-MM-DD: {error}")))?;
+                let exdates = HashSet::new();
+                let (expanded, holiday_dataset_version) = recurrence::expand_all_day(
+                    &rule, dtstart, args.duration_days.expect("validated duration_days"),
+                    recurrence::ExpansionOptions {
+                        range_start, range_end, exdates: &exdates,
+                        monthly_missing_day_policy: monthly_policy, leap_day_policy: leap_policy,
+                        holidays: None, max_results: args.max_results,
+                    },
+                ).map_err(|error| invalid(error.to_string()))?;
+                let until_at = match &rule.until {
+                    Some(UntilBoundary::Date(date)) => Some(date.to_string()),
+                    Some(UntilBoundary::Instant(_)) => return Err(invalid("all-day recurrence UNTIL must be a local date".into())),
+                    None => None,
+                };
+                let occurrence_count = rule.count.map(i64::from);
+                let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+                let mut connection = store.connection().map_err(store_error)?;
+                let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|e| store_error(StoreError::from(e)))?;
+                if let Some(task_id) = args.task_id {
+                    let exists: bool = transaction.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id = ?1 AND archived_at IS NULL)",
+                        [task_id], |row| row.get(0)
+                    ).map_err(|e| store_error(StoreError::from(e)))?;
+                    if !exists { return Err(invalid(format!("task #{task_id} does not exist or is archived"))); }
+                }
+                if let Some(event_id) = args.event_id.as_deref() {
+                    let exists: bool = transaction.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM calendar_events WHERE event_id = ?1 AND status = 'active')",
+                        [event_id], |row| row.get(0)
+                    ).map_err(|e| store_error(StoreError::from(e)))?;
+                    if !exists { return Err(invalid(format!("active calendar event {event_id} was not found"))); }
+                }
+                transaction.execute(
+                    "INSERT INTO recurrence_series(series_id, task_id, event_id, recurrence_rule, timezone_id, dtstart, occurrence_count, until_at, created_at, updated_at, all_day, duration_seconds, duration_days, monthly_missing_day_policy, leap_day_policy) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, 1, NULL, ?10, ?11, ?12)",
+                    rusqlite::params![args.series_id, args.task_id, args.event_id, args.recurrence_rule,
+                        args.timezone_id, args.dtstart, occurrence_count, until_at, now,
+                        args.duration_days, args.monthly_missing_day_policy, args.leap_day_policy],
+                ).map_err(|e| invalid(format!("cannot create all-day recurrence series: {e}")))?;
+                let mut inserted = Vec::new();
+                for occurrence in expanded {
+                    let occurrence_id = recurrence::stable_occurrence_id(&args.series_id, &occurrence.recurrence_id)
+                        .map_err(|e| invalid(e.to_string()))?;
+                    let start_date = occurrence.start_date.format("%Y-%m-%d").to_string();
+                    let end_date = occurrence.end_date.format("%Y-%m-%d").to_string();
+                    transaction.execute(
+                        "INSERT INTO occurrences(occurrence_id, series_id, recurrence_id, task_id, event_id, start_date, end_date, status, created_at, updated_at, holiday_dataset_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?8, ?9)",
+                        rusqlite::params![occurrence_id, args.series_id, occurrence.recurrence_id,
+                            args.task_id, args.event_id, start_date, end_date, now, holiday_dataset_version],
+                    ).map_err(|e| invalid(format!("cannot materialize all-day occurrence: {e}")))?;
+                    let after = json!({"occurrence_id": occurrence_id, "series_id": args.series_id,
+                        "recurrence_id": occurrence.recurrence_id, "start_date": start_date, "end_date": end_date});
+                    transaction.execute(
+                        "INSERT INTO occurrence_history(occurrence_id, actor_id, operation, occurred_at, before_json, after_json) VALUES (?1, ?2, 'created', ?3, NULL, ?4)",
+                        rusqlite::params![occurrence_id, actor.actor_id().as_str(), now, after.to_string()],
+                    ).map_err(|e| store_error(StoreError::from(e)))?;
+                    inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id,
+                        "start_date": start_date, "end_date": end_date}));
+                }
+                transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
+                return Ok(json!({"series_id": args.series_id, "all_day": true,
+                    "materialized_count": inserted.len(), "occurrences": inserted,
+                    "holiday_dataset_version": holiday_dataset_version}));
+            }
+            let duration_seconds = args.duration_seconds.expect("validated timed duration");
             let dtstart = NaiveDateTime::parse_from_str(&args.dtstart, "%Y-%m-%dT%H:%M:%S%.f")
                 .or_else(|_| NaiveDateTime::parse_from_str(&args.dtstart, "%Y-%m-%dT%H:%M:%S"))
                 .map_err(|error| invalid(format!("dtstart must be a local ISO date-time: {error}")))?;
@@ -900,12 +976,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             }
             transaction.execute(
                 "INSERT INTO recurrence_series(series_id, task_id, event_id, recurrence_rule, timezone_id, dtstart, occurrence_count, until_at, created_at, updated_at, all_day, duration_seconds, monthly_missing_day_policy, leap_day_policy) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, 0, ?10, ?11, ?12)",
-                rusqlite::params![args.series_id, args.task_id, args.event_id, args.recurrence_rule, args.timezone_id, args.dtstart, occurrence_count, until_at, now, args.duration_seconds, args.monthly_missing_day_policy, args.leap_day_policy],
+                rusqlite::params![args.series_id, args.task_id, args.event_id, args.recurrence_rule, args.timezone_id, args.dtstart, occurrence_count, until_at, now, duration_seconds, args.monthly_missing_day_policy, args.leap_day_policy],
             ).map_err(|e| invalid(format!("cannot create recurrence series: {e}")))?;
             let mut inserted = Vec::new();
             for occurrence in expanded.occurrences {
                 let occurrence_id = recurrence::stable_occurrence_id(&args.series_id, &occurrence.recurrence_id).map_err(|e| invalid(e.to_string()))?;
-                let end_at = occurrence.start_at + chrono::Duration::seconds(args.duration_seconds);
+                let end_at = occurrence.start_at + chrono::Duration::seconds(duration_seconds);
                 let start_text = occurrence.start_at.to_rfc3339_opts(SecondsFormat::Micros, true);
                 let end_text = end_at.to_rfc3339_opts(SecondsFormat::Micros, true);
                 transaction.execute(
