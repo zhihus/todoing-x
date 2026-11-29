@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 9`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed expansion, date-native all-day expansion, date overrides, EXDATE/status, durable occurrences and agenda/busy integration are implemented; see checked tasks below. CI Run #46298168298 passed OpenSpec and JSON Schema validation, formatting, Clippy, full Rust tests, SQLite locking, and Linux/Windows release packaging and smoke tests. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 9`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed expansion, date-native all-day expansion, date overrides, EXDATE/status, durable occurrences and agenda/busy integration are implemented; see checked tasks below. CI Run #46298168298 passed OpenSpec and JSON Schema validation, formatting, Clippy, full Rust tests, SQLite locking, and Linux/Windows release packaging and smoke tests. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`; single-occurrence override and series preview/commit responsibilities are explicitly separated. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
 
 ### 1. Tests first
 
@@ -19,7 +19,7 @@ SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initializ
 - [ ] Implement whole-series edits while pinning every already-materialized occurrence, override, EXDATE, planned delivery, and lifecycle history.
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
 - [x] Add recurring task series identity, independent occurrence lifecycle/history, EXDATE/override behavior and idempotent bounded timed-expansion tests.
-- [ ] Add one/this-and-following/whole-series edit preview and commit tests.
+- [ ] Add preview/commit tests for both series scopes (`this_and_following`, `series`), including all-day dates, DST, bounded expansion and stale-preview rejection.
 - [ ] Add tests proving completed history and materialized future occurrences/overrides are preserved during series edits; ambiguous edits return `needs_input` without mutation.
 - [x] Add focused agenda, busy interval, half-open overlap and non-blocking mutation-warning API tests. Continuous-defer behavior remains pending.
 - [ ] Add alarm planning, recipient snapshots, per-recipient partial-success and stable delivery-idempotency tests.
