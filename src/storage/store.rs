@@ -1125,7 +1125,6 @@ fn event_participants_schema_checksum() -> String {
     hex::encode(Sha256::digest(EVENT_PARTICIPANTS_SCHEMA.as_bytes()))
 }
 
-
 fn task_time_blocking_schema_checksum() -> String {
     hex::encode(Sha256::digest(TASK_TIME_BLOCKING_SCHEMA.as_bytes()))
 }
