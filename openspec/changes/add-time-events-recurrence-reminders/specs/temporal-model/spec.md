@@ -8,7 +8,7 @@ This capability defines unambiguous date/time representation, project timezone i
 
 ### Requirement: Discover timezone from operating system settings
 
-At project initialization, the system MUST detect the operating system's configured timezone and country/region settings. It MUST map the configured timezone to an IANA TZID and use that TZID as the authoritative basis for local time and regional transition rules. It MUST use the IANA timezone database rather than country-level assumptions or hard-coded DST rules. If the OS timezone cannot be mapped reliably, initialization MUST return an actionable request for an explicit IANA TZID; it MUST NOT guess from IP address or country alone. CLI initialization accepts `--timezone-id`; JSON API `store.init` accepts `args.timezone_id`.
+At project initialization, the system MUST detect the operating system's configured timezone independently of country/region detection. It MUST map the configured timezone to a valid IANA TZID and use that TZID as the authoritative basis for local time and regional transition rules. It MUST use IANA TZDB rather than country-level assumptions or hard-coded DST rules. If the OS timezone cannot be mapped reliably, initialization MUST request an explicit IANA TZID; it MUST NOT infer timezone from country, IP address or geolocation. CLI initialization accepts `--timezone-id`; JSON API `store.init` accepts `args.timezone_id`.
 
 #### Scenario: Initialize from OS timezone
 
@@ -19,9 +19,43 @@ At project initialization, the system MUST detect the operating system's configu
 #### Scenario: OS timezone cannot be mapped
 
 - **WHEN** the OS timezone setting is missing, invalid or ambiguous
-- **THEN** initialization returns an actionable error requiring an explicit IANA TZID
+- **THEN** initialization requests an explicit IANA TZID
 - **AND** the user can retry with `--timezone-id` or `args.timezone_id`
-- **AND** does not silently infer it from IP address or country alone
+- **AND** the system does not infer it from country, IP address or geolocation
+
+### Requirement: Discover country and subdivision independently from timezone
+
+The system MUST expose one cross-platform regional-detection contract backed by platform-specific OS adapters. Regional detection MUST be independent of timezone detection and MUST preserve source provenance and confidence/status. The result MUST support an ISO 3166-1 alpha-2 country code and an optional ISO 3166-2 first-level subdivision code.
+
+The adapter MUST prefer an explicit OS regional/country setting. A BCP 47 locale region subtag MAY be returned only as an unconfirmed candidate; it MUST NOT be silently treated as an authoritative OS country setting. The implementation MUST NOT infer country from locale language, timezone, IP address or geolocation, and MUST NOT inject a default locale such as `en-US` when no locale is configured. If no unambiguous explicit OS country setting is available, the system MUST return `unknown` or a candidate and request user confirmation before saving the project country. Subdivision MUST be detected or supplied separately; it MUST NOT be inferred from country or timezone.
+
+The system MUST distinguish the detected system region, the user-confirmed project region and the region used for holiday lookup. Changes to OS regional settings MUST NOT silently overwrite the project region. Platforms lacking an API for a particular setting MUST report that capability as unsupported rather than fabricate a value.
+
+#### Scenario: Detect an explicit OS region
+
+- **WHEN** the OS exposes an unambiguous valid country setting
+- **THEN** the adapter returns the ISO country code with source and detected status
+- **AND** initialization may use it as the initial project country
+- **AND** timezone detection remains an independent operation
+
+#### Scenario: Locale provides only a regional candidate
+
+- **WHEN** no explicit OS country setting is available but the configured BCP 47 locale contains a region subtag
+- **THEN** the adapter returns that value as a candidate with locale provenance
+- **AND** initialization requests user confirmation before persisting it as the project country
+
+#### Scenario: Region cannot be determined reliably
+
+- **WHEN** the OS exposes no explicit country setting and no usable locale region candidate
+- **THEN** regional detection returns `unknown` or `unsupported`
+- **AND** initialization requests an explicit ISO 3166-1 alpha-2 country code when a regional calendar is required
+- **AND** it does not guess from timezone, language, IP address or geolocation
+
+#### Scenario: OS region changes after initialization
+
+- **WHEN** the current OS country/region differs from the system region recorded at initialization
+- **THEN** the client reports the change as a warning
+- **AND** the confirmed project region and holiday dataset selection remain unchanged
 
 ### Requirement: Persist the project timezone and detect system timezone changes
 
