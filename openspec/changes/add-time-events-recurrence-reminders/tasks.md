@@ -105,6 +105,16 @@
 - [ ] Define platform acceptance matrix and migration rollback/recovery tests for Windows/Linux.
 - [ ] Obtain explicit approval of the product-boundary change before implementation.
 
-## Agent orchestration scope decision required
+## Agent access boundary
 
-- [ ] Decide whether Manifest remains the agent orchestrator (recommended boundary) or Todoing itself becomes an agent orchestrator. Current schedule change does not implement full agent management; see `docs/architecture/agent-autonomy-gap-analysis.md`.
+- [x] Agents are clients of Todoing and must be able to use the complete task/schedule/reminder interface through non-interactive CLI/JSON API.
+- [x] Todoing does not orchestrate agents; it schedules and dispatches reminders only.
+
+## Machine-client contract and tests
+
+- [ ] Define structured needs_input responses for unresolved user decisions; verify no mutation occurs until input is supplied.
+- [ ] Define trusted actor context, client identity, audit fields and structured before/after change records.
+- [ ] Define request-level idempotency keys, payload mismatch behavior, retention and replay semantics; distinguish them from outbound delivery keys.
+- [ ] Define project-scoped authorization and confirmation policy for sensitive operations.
+- [ ] Verify agents can complete all supported workflows without interactive terminal input.
+- [ ] Add contract tests for delivery history and manual retry.
