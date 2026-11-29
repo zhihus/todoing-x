@@ -4,32 +4,34 @@
 
 Keep tasks and events as distinct entities. Tasks retain their current lifecycle, versions, history, dependencies and locks. Events represent calendar commitments and have their own cancellation/history semantics. Shared scheduling services operate on typed task/event references; avoid unenforced polymorphic foreign keys.
 
-A task deadline does not reserve time. Only an explicitly blocking task interval and active event intervals contribute to busy calculations.
+A deadline does not reserve time. Only an explicitly blocking task interval and active event intervals contribute to busy calculations.
 
-## Temporal model
+## Temporal model and timezone discovery
 
 - Timed values are instants stored canonically in UTC; each scheduled entity and recurrence series also stores an IANA TZID.
+- At project initialization, detect the operating system's country/region settings and configured timezone. Map the OS timezone identifier to an IANA TZID using platform-supported mapping data.
+- The detected OS timezone is authoritative for local time. Use the IANA timezone database for actual transition rules, including region-specific exceptions; never derive DST rules from a country label or hard-code a country default.
+- If the OS timezone cannot be mapped reliably, request user selection/confirmation. Do not silently guess from IP or machine location.
 - Recurrence rules preserve local DTSTART and wall-clock time; expand in local time and resolve each occurrence to UTC.
 - All-day values are local calendar dates with an exclusive end date, not UTC-midnight timestamps.
 - Existing unscheduled tasks keep null temporal fields.
-- DST behavior must be selected and tested before implementation. The architecture proposal currently suggests shifting nonexistent times forward by the gap and choosing the earlier offset for ambiguous times; these are proposals, not approved defaults.
-- Project-local default timezone is configurable; `Europe/Ulyanovsk` is the proposed initial value, not a hard-coded global constant.
+- DST transition rules come from the selected IANA TZID. The exact resolver policy for nonexistent and ambiguous local wall times must be deterministic, documented and tested before implementation; it is not inferred solely from country/region.
 
 ## Recurrence and occurrence identity
 
 Use a constrained, explicitly documented RRULE subset: DAILY, WEEKLY with BYDAY, MONTHLY with BYMONTHDAY, plus WEEKDAYS/WEEKEND input aliases, COUNT or UNTIL, EXDATE and one-occurrence overrides. Reject unsupported parts with stable errors; do not claim full RFC 5545 compatibility.
 
-A recurring task is a series plus stable occurrence instances. Each occurrence has independent task lifecycle state and history; completing today's occurrence must not complete the series or future occurrences. The series definition owns recurrence configuration. Overrides are keyed by the original recurrence ID and do not change that identity. Snooze creates a one-off delivery and never edits the recurrence rule.
+A recurring task is one logical task/series in the user-facing interface and a set of stable occurrence instances internally. Each occurrence has independent task lifecycle state and history; completing today's occurrence must not complete the series or future occurrences. The series definition owns recurrence configuration. Overrides are keyed by the original recurrence ID and do not change that identity. Editing one occurrence affects only that occurrence; editing the series changes the recurrence definition and applies prospectively according to an explicitly documented edit policy. Snooze creates a one-off delivery and never edits the recurrence rule.
 
 Expansion is bounded by query and planning horizons. Persist alarm-bearing occurrences before they can become due, with uniqueness constraints preventing duplicate materialization.
 
-## Busy intervals
+## Busy intervals and conflicts
 
 Use half-open intervals `[start, end)`. Merge overlapping or touching intervals when calculating a continuous busy window. For `defer_until_free`, defer to the end of the entire merged blocking interval, then re-evaluate on the next tick because new conflicts may have appeared.
 
-Conflict handling must be explicit per mutation/request. Proposed modes are allow-and-report and reject; do not silently discard a real-world commitment.
+Default conflict behavior is allow-and-report: persist the proposed item and return a warning containing all detected conflicts. Do not reject creation by default. Keep detection and reporting modular so the conflict algorithm can be refined without changing the domain model. A future explicit reject mode may be added, but is not the default.
 
-## Reminder processing
+## Reminder processing and recovery
 
 Use a durable SQLite outbox with one delivery record per recipient. Each recipient has independent status, attempts, claim/lease, errors, acknowledgement and completion. A failed recipient must not cause a successful recipient to be resent.
 
@@ -39,24 +41,26 @@ The initial scheduler is `todoing tick --now <RFC3339>`, invoked by an OS timer.
 3. atomically claim bounded deliveries with per-delivery claim token/lease and fencing;
 4. commit before invoking external processes/network;
 5. record sink result only if the claim token is still current;
-6. recover expired claims and retry according to policy.
+6. recover expired claims and apply retry policy.
 
 Do not reuse task locks for scheduler or delivery claims. No process/network call may run inside a SQLite write transaction.
 
-Delivery is at-least-once. A crash after sink acceptance but before local success commit may cause a retry. The stable idempotency key must identify one occurrence/alarm/recipient delivery; the sink must deduplicate it for effectively-once visible delivery.
+After downtime, do not dispatch every stale reminder as an individual message. Group missed reminders into one separate recovery summary per recipient, containing the number of missed reminders and categorized reasons (for example: machine/service unavailable, expired by policy, or suppressed by busy policy). Preserve each original reminder's missed status and reason in the audit log. The summary itself must be durably tracked and idempotent so recovery ticks do not send duplicate summaries.
+
+Delivery to the sink is at-least-once. A crash after sink acceptance but before local success commit may cause a retry. The stable idempotency key identifies one logical alarm + occurrence + recipient delivery; all retries of that delivery reuse the same key. The sink/adapter must deduplicate by this key to prevent duplicate user-visible messages.
 
 Busy policies:
 - `deliver_anyway`: dispatch at scheduled time;
 - `skip`: record a terminal skip and reason;
 - `defer_until_free`: remain pending until the end of the continuous merged busy interval; re-evaluate before dispatch.
 
-Catch-up and retry defaults must be approved rather than inferred from examples.
+Retry/backoff and maximum retention defaults remain to be specified separately. Recovery summaries report missed reminders; they do not silently convert stale individual reminders into immediate sends.
 
 ## External sink boundary
 
 Todoing emits a versioned JSON payload to a configured executable with fixed arguments or an HTTP webhook. Avoid shell-string interpolation; use safe argument passing and bounded timeouts. Validate executable/URL against explicit configuration. Never log secrets or opaque recipient routing keys.
 
-A separate adapter may translate the generic payload to Telegram Bot API. Todoing itself remains transport-agnostic.
+The payload includes a stable per-recipient idempotency key. A separate adapter may translate the generic payload to Telegram Bot API and must implement deduplication for that key. Todoing itself remains transport-agnostic.
 
 ## API and storage
 
@@ -66,13 +70,8 @@ Use additive numbered SQLite migrations after inspecting the current migration h
 
 ## Test-first and platform coverage
 
-Write automated tests before implementation tasks. Cover temporal validation, DST, recurrence boundaries, occurrence lifecycle, all-day dates, interval merging, concurrent ticks, claim expiry/fencing, per-recipient partial failure, process crash/restart, catch-up, sink timeout, idempotency, migration preservation and Windows/Linux behavior.
+Write automated tests before implementation tasks. Cover OS timezone discovery and mapping, regional TZDB transitions, DST gaps/overlaps, recurrence boundaries, occurrence lifecycle, all-day dates, interval merging, allow-and-report conflicts, concurrent ticks, claim expiry/fencing, per-recipient partial failure, stable idempotency across retries, recovery-summary aggregation/deduplication, process crash/restart, sink timeout, migration preservation and Windows/Linux behavior.
 
-## Decision gates
+## Remaining implementation contract
 
-Implementation MUST NOT begin until the product owner approves the product-boundary change and resolves:
-1. timezone initialization/default and DST policy;
-2. recurring task series/occurrence lifecycle and edit semantics;
-3. catch-up/retry defaults and delivery expiry;
-4. conflict defaults and exact busy-policy semantics;
-5. sink configuration/security and per-recipient idempotency contract.
+Before implementation, specify and test the deterministic resolver for nonexistent and ambiguous local wall times, plus recovery-summary grouping window and retry/retention defaults. Do not reopen accepted product decisions above without an explicit product-owner decision.
