@@ -49,7 +49,8 @@ pub fn detect_system_region() -> SystemRegionDetection {
     }
 
     for (name, value) in locale_sources() {
-        if let Some(country) = country_from_locale(&value).filter(|code| is_iso_country_code(code)) {
+        if let Some(country) = country_from_locale(&value).filter(|code| is_iso_country_code(code))
+        {
             return SystemRegionDetection {
                 country_code: Some(country),
                 subdivision_code: None,
@@ -72,7 +73,9 @@ pub fn detect_system_region() -> SystemRegionDetection {
 const ISO_3166_1_ALPHA2: &str = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW";
 
 fn is_iso_country_code(value: &str) -> bool {
-    ISO_3166_1_ALPHA2.split_ascii_whitespace().any(|code| code == value)
+    ISO_3166_1_ALPHA2
+        .split_ascii_whitespace()
+        .any(|code| code == value)
 }
 
 #[cfg(windows)]
@@ -98,12 +101,7 @@ fn locale_sources() -> Vec<(String, String)> {
     }
 
     #[allow(unused_mut)]
-    let mut values: Vec<(String, String)> = [
-        "LC_ADDRESS",
-        "LC_MESSAGES",
-        "LANG",
-        "LANGUAGE",
-    ]
+    let mut values: Vec<(String, String)> = ["LC_ADDRESS", "LC_MESSAGES", "LANG", "LANGUAGE"]
     .into_iter()
     .filter_map(|name| {
         std::env::var(name)
@@ -219,7 +217,6 @@ mod tests {
     }
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectRegionConfig {
@@ -241,12 +238,17 @@ pub struct ProjectRegionStatus {
 impl ProjectRegionConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.format_version != 1 {
-            return Err(format!("unsupported region config format_version {}", self.format_version));
+            return Err(format!(
+                "unsupported region config format_version {}",
+                self.format_version
+            ));
         }
         if let Some(country) = &self.project_country_code
             && !is_iso_country_code(country)
         {
-            return Err(format!("invalid ISO 3166-1 alpha-2 country code: {country}"));
+            return Err(format!(
+                "invalid ISO 3166-1 alpha-2 country code: {country}"
+            ));
         }
         if let Some(subdivision) = &self.project_subdivision_code {
             let Some(country) = self.project_country_code.as_deref() else {
@@ -254,7 +256,9 @@ impl ProjectRegionConfig {
             };
             let prefix = format!("{country}-");
             if !subdivision.starts_with(&prefix) || subdivision.len() <= prefix.len() {
-                return Err(format!("invalid ISO 3166-2 subdivision code: {subdivision}"));
+                return Err(format!(
+                    "invalid ISO 3166-2 subdivision code: {subdivision}"
+                ));
             }
         }
         Ok(())
@@ -274,10 +278,14 @@ pub fn initialize_project_region(
     if path.exists() {
         let existing = read_project_region(root)?
             .ok_or_else(|| "region configuration file disappeared".to_string())?;
-        if requested_country_code.is_some_and(|value| Some(value) != existing.project_country_code.as_deref())
-            || requested_subdivision_code.is_some_and(|value| Some(value) != existing.project_subdivision_code.as_deref())
+        if requested_country_code
+            .is_some_and(|value| Some(value) != existing.project_country_code.as_deref())
+            || requested_subdivision_code
+                .is_some_and(|value| Some(value) != existing.project_subdivision_code.as_deref())
         {
-            return Err("existing project region is configured; refusing to replace it during init".into());
+            return Err(
+                "existing project region is configured; refusing to replace it during init".into(),
+            );
         }
         return Ok(existing);
     }
@@ -292,9 +300,15 @@ pub fn initialize_project_region(
     };
     config.validate()?;
     let source = toml::to_string_pretty(&config).map_err(|error| error.to_string())?;
-    let mut temporary = tempfile::NamedTempFile::new_in(&directory).map_err(|error| error.to_string())?;
-    temporary.write_all(source.as_bytes()).map_err(|error| error.to_string())?;
-    temporary.as_file().sync_all().map_err(|error| error.to_string())?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(&directory).map_err(|error| error.to_string())?;
+    temporary
+        .write_all(source.as_bytes())
+        .map_err(|error| error.to_string())?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
     match temporary.persist_noclobber(&path) {
         Ok(_) => Ok(config),
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -306,9 +320,7 @@ pub fn initialize_project_region(
     }
 }
 
-pub fn read_project_region(
-    root: &std::path::Path,
-) -> Result<Option<ProjectRegionConfig>, String> {
+pub fn read_project_region(root: &std::path::Path) -> Result<Option<ProjectRegionConfig>, String> {
     let path = root.join(".todoing").join("region.toml");
     let source = match std::fs::read_to_string(path) {
         Ok(source) => source,
