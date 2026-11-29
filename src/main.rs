@@ -311,6 +311,10 @@ struct InitArgs {
         help = "Explicit project timezone (e.g. Europe/Berlin) when system detection is unavailable or a different project timezone is required"
     )]
     timezone_id: Option<String>,
+    #[arg(long, value_name = "ISO_3166_1_ALPHA2", help = "Explicit project country code, e.g. ES")]
+    country_code: Option<String>,
+    #[arg(long, value_name = "ISO_3166_2", requires = "country_code", help = "Explicit first-level subdivision, e.g. ES-MD")]
+    subdivision_code: Option<String>,
 }
 
 #[derive(Args)]
@@ -1277,7 +1281,13 @@ fn run_sqlite(cli: Cli) {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
         let report =
-            todoing::initialization::initialize(&root, project_id, args.timezone_id.as_deref())
+            todoing::initialization::initialize_with_region(
+                &root,
+                project_id,
+                args.timezone_id.as_deref(),
+                args.country_code.as_deref(),
+                args.subdivision_code.as_deref(),
+            )
                 .unwrap_or_else(|error| {
                     let (code, exit) = match &error {
                         StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
@@ -1295,7 +1305,9 @@ fn run_sqlite(cli: Cli) {
                 "schema_version": report.schema_version,
                 "api_version": 1,
                 "timezone_id": report.timezone_id.clone(),
-                "region_detection": report.region_detection.clone()
+                "region_detection": report.region_detection.clone(),
+                "project_country_code": report.project_country_code,
+                "project_subdivision_code": report.project_subdivision_code
             }),
             format!(
                 "Initialized Todoing project {} (schema {}, timezone {}; region status: {:?})",
