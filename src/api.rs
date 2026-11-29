@@ -4099,9 +4099,7 @@ mod contract_tests {
         assert_eq!(series["occurrences"][0]["end_date"], "2027-03-29");
         assert!(series["occurrences"][0]["start_at"].is_null());
 
-        let overridden_occurrence_id = created["occurrences"][1]["occurrence_id"]
-            .as_str()
-            .unwrap();
+        let overridden_occurrence_id = created["occurrences"][1]["occurrence_id"].as_str().unwrap();
         let overridden = execute(
             request(
                 "api-test-project",
@@ -4157,9 +4155,7 @@ mod contract_tests {
                 && item["all_day"] == true
         }));
 
-        let excluded_occurrence_id = created["occurrences"][2]["occurrence_id"]
-            .as_str()
-            .unwrap();
+        let excluded_occurrence_id = created["occurrences"][2]["occurrence_id"].as_str().unwrap();
         let excluded = execute(
             request(
                 "api-test-project",
