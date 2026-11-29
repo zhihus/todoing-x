@@ -1,0 +1,41 @@
+name: Deploy Kanban demo
+on:
+  push:
+    branches: [prototype/kanban-ui]
+    paths:
+      - "ui/**"
+      - ".github/workflows/pages-demo.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages-demo
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+        working-directory: ui
+      - run: npm run build:demo
+        working-directory: ui
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ui/dist
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
