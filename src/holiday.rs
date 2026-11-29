@@ -334,21 +334,35 @@ fn install_dataset(root: &Path, dataset: HolidayDataset) -> Result<HolidayRefres
     let directory = cache_directory(root, &dataset.country_code, dataset.subdivision_code.as_deref(), dataset.year);
     fs::create_dir_all(directory.join("versions")).map_err(|error| HolidayError::Io(error.to_string()))?;
 
-    let serialized = serde_json::to_vec_pretty(&dataset)
+    let version_path = directory.join("versions").join(format!("{}.json", dataset.dataset_version));
+    let installed = if version_path.exists() {
+        let bytes = fs::read(&version_path).map_err(|error| HolidayError::Io(error.to_string()))?;
+        let existing: HolidayDataset = serde_json::from_slice(&bytes)
+            .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
+        validate_dataset(&existing)?;
+        if existing.dataset_version != dataset.dataset_version {
+            return Err(HolidayError::CacheCorrupt("holiday dataset version does not match its immutable path".into()));
+        }
+        existing
+    } else {
+        let serialized = serde_json::to_vec_pretty(&dataset)
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+        write_immutable(&version_path, &serialized)?;
+        dataset
+    };
+    let serialized = serde_json::to_vec_pretty(&installed)
         .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
     let content_sha256 = hex::encode(Sha256::digest(&serialized));
-    let version_path = directory.join("versions").join(format!("{}.json", dataset.dataset_version));
-    write_immutable(&version_path, &serialized)?;
     let pointer = CurrentPointer {
         format_version: 1,
-        dataset_version: dataset.dataset_version.clone(),
+        dataset_version: installed.dataset_version.clone(),
         content_sha256,
     };
     let pointer_bytes = serde_json::to_vec_pretty(&pointer)
         .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
     write_atomic(&directory.join("current.json"), &pointer_bytes)?;
 
-    Ok(dataset.status().into())
+    Ok(installed.status().into())
 }
 
 impl From<HolidayDatasetStatus> for HolidayRefreshReport {
