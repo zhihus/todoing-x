@@ -4786,6 +4786,172 @@ mod contract_tests {
     }
 
     #[test]
+    fn recurrence_series_edit_preview_is_read_only_and_commit_rejects_stale_state() {
+        let root = setup_project();
+        let task = execute(
+            request("api-test-project", "task.create", json!({"title":"Series edit"})),
+            root.path(),
+        ).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        let created = execute(
+            request("api-test-project", "recurrence.series.create", json!({
+                "series_id":"series-edit-whole",
+                "task_id":task_id,
+                "recurrence_rule":"DAILY;COUNT=3",
+                "timezone_id":"Europe/Brussels",
+                "dtstart":"2027-03-27",
+                "all_day":true,
+                "duration_days":1,
+                "range_start":"2027-03-27",
+                "range_end":"2027-03-30"
+            })),
+            root.path(),
+        ).unwrap();
+        let occurrence_id = created["occurrences"][0]["occurrence_id"].as_str().unwrap();
+        let preview_args = json!({
+            "series_id":"series-edit-whole",
+            "scope":"series",
+            "recurrence_rule":"WEEKLY;BYDAY=MO",
+            "range_start":"2027-03-27",
+            "range_end":"2027-04-15",
+            "max_results":100
+        });
+        let preview = execute(
+            request("api-test-project", "recurrence.series.edit.preview", preview_args.clone()),
+            root.path(),
+        ).unwrap();
+        assert_eq!(preview["status"], "preview");
+        assert_eq!(preview["mutation_applied"], false);
+        assert_eq!(preview["pinned_occurrences"].as_array().unwrap().len(), 3);
+        let before = execute(
+            request("api-test-project", "recurrence.series.get", json!({"series_id":"series-edit-whole"})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(before["series"]["recurrence_rule"], "DAILY;COUNT=3");
+
+        execute(
+            request("api-test-project", "recurrence.occurrence.override", json!({
+                "occurrence_id":occurrence_id,
+                "start_date":"2027-03-28",
+                "end_date":"2027-03-29"
+            })),
+            root.path(),
+        ).unwrap();
+        let mut stale_args = preview_args.clone();
+        stale_args["preview_id"] = json!(preview["preview_id"]);
+        let stale = execute(
+            request("api-test-project", "recurrence.series.edit.commit", stale_args),
+            root.path(),
+        ).unwrap_err();
+        assert_eq!(stale.code, "recurrence.preview_stale");
+        assert_eq!(stale.details["mutation_applied"], false);
+
+        let fresh_preview = execute(
+            request("api-test-project", "recurrence.series.edit.preview", preview_args.clone()),
+            root.path(),
+        ).unwrap();
+        let mut commit_args = preview_args.clone();
+        commit_args["preview_id"] = fresh_preview["preview_id"].clone();
+        let committed = execute(
+            request("api-test-project", "recurrence.series.edit.commit", commit_args.clone()),
+            root.path(),
+        ).unwrap();
+        assert_eq!(committed["status"], "committed");
+        assert_eq!(committed["mutation_applied"], true);
+        let repeated = execute(
+            request("api-test-project", "recurrence.series.edit.commit", commit_args),
+            root.path(),
+        ).unwrap();
+        assert_eq!(repeated, committed);
+
+        let after = execute(
+            request("api-test-project", "recurrence.series.get", json!({"series_id":"series-edit-whole"})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(after["series"]["recurrence_rule"], "WEEKLY;BYDAY=MO");
+        assert_eq!(after["occurrences"].as_array().unwrap().len(), 3);
+        assert_eq!(after["occurrences"][0]["start_date"], "2027-03-27");
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+        let audits: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM operation_history WHERE operation='recurrence.series.edit.commit'",
+            [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(audits, 1);
+    }
+
+    #[test]
+    fn recurrence_this_and_following_creates_a_linked_segment_without_moving_occurrences() {
+        let root = setup_project();
+        let task = execute(
+            request("api-test-project", "task.create", json!({"title":"Segmented recurrence"})),
+            root.path(),
+        ).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        let created = execute(
+            request("api-test-project", "recurrence.series.create", json!({
+                "series_id":"series-edit-following",
+                "task_id":task_id,
+                "recurrence_rule":"DAILY;COUNT=5",
+                "timezone_id":"Europe/Brussels",
+                "dtstart":"2027-03-27",
+                "all_day":true,
+                "duration_days":1,
+                "range_start":"2027-03-27",
+                "range_end":"2027-04-01"
+            })),
+            root.path(),
+        ).unwrap();
+        let original_ids = created["occurrences"].as_array().unwrap().iter()
+            .map(|item| item["occurrence_id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        let preview_args = json!({
+            "series_id":"series-edit-following",
+            "scope":"this_and_following",
+            "boundary_recurrence_id":"2027-03-28",
+            "recurrence_rule":"WEEKLY;BYDAY=MO",
+            "range_start":"2027-03-27",
+            "range_end":"2027-04-15",
+            "max_results":100
+        });
+        let preview = execute(
+            request("api-test-project", "recurrence.series.edit.preview", preview_args.clone()),
+            root.path(),
+        ).unwrap();
+        assert_eq!(preview["status"], "preview");
+        assert_eq!(preview["effective_dtstart"], "2027-03-29");
+        assert_eq!(preview["pinned_occurrences"].as_array().unwrap().len(), 5);
+        let mut commit_args = preview_args;
+        commit_args["preview_id"] = preview["preview_id"].clone();
+        let committed = execute(
+            request("api-test-project", "recurrence.series.edit.commit", commit_args),
+            root.path(),
+        ).unwrap();
+        let new_series_id = committed["new_series_id"].as_str().unwrap();
+        assert_eq!(committed["effective_dtstart"], "2027-03-29");
+
+        let old_series = execute(
+            request("api-test-project", "recurrence.series.get", json!({"series_id":"series-edit-following"})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(old_series["series"]["recurrence_rule"], "DAILY;COUNT=2");
+        assert_eq!(old_series["occurrences"].as_array().unwrap().len(), 5);
+        let preserved_ids = old_series["occurrences"].as_array().unwrap().iter()
+            .map(|item| item["occurrence_id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(preserved_ids, original_ids);
+
+        let new_series = execute(
+            request("api-test-project", "recurrence.series.get", json!({"series_id":new_series_id})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(new_series["series"]["parent_series_id"], "series-edit-following");
+        assert_eq!(new_series["series"]["segment_start_recurrence_id"], "2027-03-29");
+        assert_eq!(new_series["series"]["segment_boundary_recurrence_id"], "2027-03-28");
+        assert_eq!(new_series["series"]["recurrence_rule"], "WEEKLY;BYDAY=MO");
+    }
+
+    #[test]
     fn legacy_api_v1_contract_fixture_remains_compatible() {
         let root = setup_project();
         let cases: Vec<Value> = serde_json::from_str(include_str!(
