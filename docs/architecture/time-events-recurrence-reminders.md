@@ -458,9 +458,14 @@ The current change does not implement full agent orchestration. It provides task
 
 ## Final technical contracts (2026-11-29)
 
-Normative technical choices T1–T11 are recorded in docs/architecture/time-events-decisions.md. They preserve the approved recurrence subset and import policy. They do not authorize implementation until the holiday data source/license, real reminders.txt grammar and actual SQLite migration head have been verified.
+Normative technical choices T1–T11 are recorded in docs/architecture/time-events-decisions.md. They preserve the approved recurrence subset and import policy. They do not authorize implementation until the real reminders.txt grammar is checked, target holiday-calendar coverage is verified, new schema/API designs are complete, and a pre-upgrade backup gate plus explicit OS file-permission enforcement are implemented.
 
 Key invariants: no full RFC 5545 compatibility; materialized future occurrences and overrides are preserved; ambiguous series edits return needs_input without mutation; holiday data is local/versioned; retry is 10 attempts with the agreed backoff; recovery and fallback are per-recipient and idempotent; fallback is one hop; sink execution is allowlisted and shell-free; actor_id is attribution rather than authentication; Windows/Linux are mandatory targets.
 
 
 Holiday data source: use Nager.Date Community API v4 as an explicit data-update source, not a runtime dependency. Download and persist country/year and ISO 3166-2 subdivision data locally; use only Public holiday type. Runtime tick reads the local versioned cache. Missing region/year coverage returns needs_input. Coverage is limited to country and first-level subdivisions; city/district calendars are out of scope. The upstream project states MIT licensing and documents its country/subdivision coverage: https://github.com/nager/Nager.Date.
+
+
+## Source audit (2026-11-29)
+
+Current SQLite schema head is confirmed as version 3 (migrations 0001–0003). `SqliteStore::open` automatically applies numbered upgrades and currently does not create a pre-upgrade snapshot. Each individual upgrade step is transactional and checksum-verified; the full 1→3 path is resumable between steps, not one all-or-nothing transaction. Before introducing the next schema version, implement a verified backup gate. CI currently covers Ubuntu and Windows with fmt/clippy/tests/build/smoke test, but dedicated migration crash/recovery and ACL assertions remain to be added. The JSON API accepts caller-supplied actor_id; it is audit attribution only. The API is a local CLI/stdin interface, not a network service, but explicit owner-only filesystem permissions are not yet proven by source audit.
