@@ -42,7 +42,9 @@ impl std::fmt::Display for TimezoneError {
             Self::UnresolvableLocalTime(value) => {
                 write!(f, "Cannot resolve local date-time: {value}")
             }
-            Self::InvalidTimezoneConfig(message) => write!(f, "Invalid project timezone configuration: {message}"),
+            Self::InvalidTimezoneConfig(message) => {
+                write!(f, "Invalid project timezone configuration: {message}")
+            }
             Self::Io(message) => write!(f, "Timezone configuration I/O error: {message}"),
         }
     }
@@ -143,7 +145,6 @@ fn find_valid_local(
     Err(TimezoneError::UnresolvableLocalTime(original.to_owned()))
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectTimezoneConfig {
@@ -184,14 +185,14 @@ pub fn initialize_project_timezone(
     use std::io::Write;
 
     let directory = root.join(".todoing");
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| TimezoneError::Io(error.to_string()))?;
+    std::fs::create_dir_all(&directory).map_err(|error| TimezoneError::Io(error.to_string()))?;
     let path = directory.join("timezone.toml");
 
     if path.exists() {
         let existing = read_project_timezone(root)?
             .ok_or_else(|| TimezoneError::InvalidTimezoneConfig("file disappeared".into()))?;
-        if requested_timezone_id.is_some_and(|requested| requested != existing.project_timezone_id) {
+        if requested_timezone_id.is_some_and(|requested| requested != existing.project_timezone_id)
+        {
             return Err(TimezoneError::InvalidTimezoneConfig(format!(
                 "existing project timezone is {}; refusing to replace it",
                 existing.project_timezone_id
@@ -314,7 +315,12 @@ mod tests {
         let status = build_timezone_status(config, Some("America/New_York".into()));
         assert!(status.system_timezone_changed);
         assert_eq!(status.project_timezone_id, "Europe/Berlin");
-        assert!(status.warning.unwrap().contains("was not changed automatically"));
+        assert!(
+            status
+                .warning
+                .unwrap()
+                .contains("was not changed automatically")
+        );
     }
 
     #[test]
