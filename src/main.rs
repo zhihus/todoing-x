@@ -1299,7 +1299,10 @@ fn run_sqlite(cli: Cli) {
             }),
             format!(
                 "Initialized Todoing project {} (schema {}, timezone {}; region status: {:?})",
-                report.project_id, report.schema_version, report.timezone_id, report.region_detection.status
+                report.project_id,
+                report.schema_version,
+                report.timezone_id,
+                report.region_detection.status
             ),
         );
         return;
