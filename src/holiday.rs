@@ -587,6 +587,22 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_refresh_reuses_the_existing_immutable_version() {
+        let root = tempfile::tempdir().unwrap();
+        let dataset = parse(None);
+        let version = dataset.dataset_version.clone();
+        let first = install_dataset(root.path(), dataset.clone()).unwrap();
+        let mut refreshed = dataset;
+        refreshed.fetched_at = "2026-11-30T00:00:00+00:00".into();
+        let second = install_dataset(root.path(), refreshed).unwrap();
+        assert_eq!(first.dataset_version, version);
+        assert_eq!(second.dataset_version, version);
+        assert_eq!(second.fetched_at, first.fetched_at);
+        let versions = cache_directory(root.path(), "ES", None, 2026).join("versions");
+        assert_eq!(fs::read_dir(versions).unwrap().count(), 1);
+    }
+
+    #[test]
     fn missing_cache_is_not_fetched_implicitly() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
