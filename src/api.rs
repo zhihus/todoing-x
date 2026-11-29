@@ -710,7 +710,18 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             } else {
                 let participants: Vec<Value> = {
                     let mut stmt=tx.prepare("SELECT participant_id,display_label,routing_key,position FROM calendar_event_participants WHERE event_id=?1 ORDER BY position").map_err(|e|store_error(e.into()))?;
-                    stmt.query_map([&args.event_id],|row|Ok(json!({"participant_id":row.get::<_,String>(0)?,"display_label":row.get::<_,String>(1)?,"routing_key":row.get::<_,Option<String>>(2)?,"position":row.get::<_,i64>(3)?}))).map_err(|e|store_error(e.into()))?.collect::<Result<Vec<_>,_>>().map_err(|e|store_error(e.into()))?
+                    let rows = stmt
+                        .query_map([&args.event_id], |row| {
+                            Ok(json!({
+                                "participant_id": row.get::<_, String>(0)?,
+                                "display_label": row.get::<_, String>(1)?,
+                                "routing_key": row.get::<_, Option<String>>(2)?,
+                                "position": row.get::<_, i64>(3)?
+                            }))
+                        })
+                        .map_err(|e| store_error(e.into()))?;
+                    rows.collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| store_error(e.into()))?
                 };
                 tx.commit().map_err(|e|store_error(e.into()))?;
                 Ok(json!({"event":serde_json::from_str::<Value>(&event).unwrap_or(Value::Null),"participants":participants}))
