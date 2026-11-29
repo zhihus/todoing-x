@@ -2394,12 +2394,32 @@ fn recurrence_series_edit_preview(
     let pinned: Value = serde_json::from_str(&pinned_json)
         .map_err(|error| invalid(format!("pinned occurrence JSON is invalid: {error}")))?;
     let existing_ids: HashSet<String> = connection.prepare(
-        "SELECT recurrence_id FROM occurrences WHERE series_id=?1"
+        "SELECT recurrence_id FROM occurrences WHERE series_id=?1
+         UNION SELECT recurrence_id FROM recurrence_exdates WHERE series_id=?1"
     ).and_then(|mut statement| {
         let rows = statement.query_map([&args.series_id], |row| row.get(0))?;
         rows.collect::<Result<HashSet<String>, _>>()
     }).map_err(|error| invalid(format!("cannot load existing recurrence identities: {error}")))?;
 
+    let existing_dates: HashSet<chrono::NaiveDate> = if all_day {
+        HashSet::new()
+    } else {
+        existing_ids.iter().filter_map(|value| {
+            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+                .ok().map(|local| local.date())
+        }).collect()
+    };
+    let timed_window = if all_day {
+        None
+    } else {
+        let start = DateTime::parse_from_rfc3339(&args.range_start)
+            .map_err(|error| invalid(format!("timed range_start must be RFC3339: {error}")))?
+            .with_timezone(&Utc);
+        let end = DateTime::parse_from_rfc3339(&args.range_end)
+            .map_err(|error| invalid(format!("timed range_end must be RFC3339: {error}")))?
+            .with_timezone(&Utc);
+        Some((start, end))
+    };
     let mut new_candidates = Vec::new();
     for date in expanded {
         if date < range_start_date || date > range_end_date {
@@ -2411,8 +2431,40 @@ fn recurrence_series_edit_preview(
             let time = time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
             chrono::NaiveDateTime::new(date, time).format("%Y-%m-%dT%H:%M:%S").to_string()
         };
-        if !existing_ids.contains(&recurrence_id) {
-            new_candidates.push(json!({"recurrence_id": recurrence_id}));
+        if existing_ids.contains(&recurrence_id) {
+            continue;
+        }
+        if !all_day && existing_dates.contains(&date) {
+            return Ok(series_edit_needs_input(
+                "recurrence.identity_collision",
+                "A new candidate falls on a date already represented by a pinned occurrence with a different recurrence identity."
+            ));
+        }
+        if all_day {
+            new_candidates.push(json!({"recurrence_id": recurrence_id, "start_date": date}));
+        } else {
+            let time = time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
+            let local = chrono::NaiveDateTime::new(date, time);
+            let resolved = match crate::timezone::resolve_local_datetime(timezone_id, local) {
+                Ok(value) => value,
+                Err(error) => return Ok(series_edit_needs_input(
+                    "timezone.local_time_unresolvable",
+                    error.to_string()
+                )),
+            };
+            let instant = DateTime::parse_from_rfc3339(&resolved.instant)
+                .map_err(|error| invalid(format!("resolved recurrence instant is invalid: {error}")))?
+                .with_timezone(&Utc);
+            let (window_start, window_end) = timed_window.as_ref().expect("timed window was parsed");
+            if instant < *window_start || instant >= *window_end {
+                continue;
+            }
+            new_candidates.push(json!({
+                "recurrence_id": recurrence_id,
+                "start_at": resolved.instant,
+                "resolved_local": resolved.resolved_local,
+                "resolution": format!("{:?}", resolved.resolution)
+            }));
         }
     }
 
