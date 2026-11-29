@@ -218,7 +218,7 @@ The retry delays after failed attempts 1 through 9 MUST be 1, 5, 15, 30 minutes,
 
 ### Requirement: Use a fixed recovery window and recipient-specific watermark
 
-A recovery batch MUST cover the half-open interval `(last_successful_tick_at, current_tick_at]`. The scheduler MUST atomically persist the recovery window, missed occurrence records and watermark before dispatching summaries. The first run MUST use scheduler initialization time as its baseline unless an explicit import/recovery operation supplies another baseline. Each recipient summary MUST have a deterministic identity derived from project, window and recipient. Partial success MUST be isolated per recipient; successful recipients MUST never be resent because another recipient failed.
+A recovery batch MUST cover the half-open interval `(last_successful_tick_at, current_tick_at]`. The scheduler MUST atomically persist the recovery window, missed occurrence records and watermark before dispatching summaries. The first run MUST use scheduler initialization time as its baseline. No legacy reminder import or alternate import-supplied baseline is part of this change. Each recipient summary MUST have a deterministic identity derived from project, window and recipient. Partial success MUST be isolated per recipient; successful recipients MUST never be resent because another recipient failed.
 
 #### Scenario: Retry a partially delivered recovery batch
 
