@@ -31,7 +31,10 @@ impl std::fmt::Display for TimezoneError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SystemTimezoneUnavailable(message) => {
-                write!(f, "Cannot reliably determine the system IANA timezone: {message}")
+                write!(
+                    f,
+                    "Cannot reliably determine the system IANA timezone: {message}"
+                )
             }
             Self::InvalidTimezone(value) => write!(f, "Unknown IANA timezone: {value}"),
             Self::UnresolvableLocalTime(value) => {
@@ -74,8 +77,8 @@ pub fn resolve_local_datetime(
         LocalResult::None => {
             let before = find_valid_local(&timezone, local, -1, &requested_local)?;
             let after = find_valid_local(&timezone, local, 1, &requested_local)?;
-            let gap_seconds = after.offset().fix().local_minus_utc()
-                - before.offset().fix().local_minus_utc();
+            let gap_seconds =
+                after.offset().fix().local_minus_utc() - before.offset().fix().local_minus_utc();
             if gap_seconds <= 0 {
                 return Err(TimezoneError::UnresolvableLocalTime(requested_local));
             }
@@ -152,8 +155,7 @@ mod tests {
 
     #[test]
     fn resolves_normal_local_time_without_adjustment() {
-        let result = resolve_local_datetime("Europe/Berlin", local("2027-02-15T12:30:00"))
-            .unwrap();
+        let result = resolve_local_datetime("Europe/Berlin", local("2027-02-15T12:30:00")).unwrap();
         assert_eq!(result.resolution, LocalTimeResolution::Exact);
         assert_eq!(result.resolved_local, "2027-02-15T12:30:00");
         assert_eq!(result.instant, "2027-02-15T12:30:00+01:00");
@@ -161,8 +163,7 @@ mod tests {
 
     #[test]
     fn shifts_nonexistent_dst_time_by_the_exact_gap() {
-        let result = resolve_local_datetime("Europe/Berlin", local("2027-03-28T02:30:00"))
-            .unwrap();
+        let result = resolve_local_datetime("Europe/Berlin", local("2027-03-28T02:30:00")).unwrap();
         assert_eq!(result.resolution, LocalTimeResolution::GapShiftedForward);
         assert_eq!(result.resolved_local, "2027-03-28T03:30:00");
         assert_eq!(result.instant, "2027-03-28T03:30:00+02:00");
@@ -170,8 +171,7 @@ mod tests {
 
     #[test]
     fn chooses_first_occurrence_of_ambiguous_dst_time() {
-        let result = resolve_local_datetime("Europe/Berlin", local("2027-10-31T02:30:00"))
-            .unwrap();
+        let result = resolve_local_datetime("Europe/Berlin", local("2027-10-31T02:30:00")).unwrap();
         assert_eq!(
             result.resolution,
             LocalTimeResolution::AmbiguousFirstOccurrence
@@ -181,8 +181,8 @@ mod tests {
 
     #[test]
     fn supports_non_hour_dst_gaps() {
-        let result = resolve_local_datetime("Australia/Lord_Howe", local("2027-10-03T02:15:00"))
-            .unwrap();
+        let result =
+            resolve_local_datetime("Australia/Lord_Howe", local("2027-10-03T02:15:00")).unwrap();
         assert_eq!(result.resolution, LocalTimeResolution::GapShiftedForward);
         assert_eq!(result.resolved_local, "2027-10-03T02:45:00");
     }
