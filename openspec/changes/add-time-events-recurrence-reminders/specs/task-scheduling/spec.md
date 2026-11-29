@@ -95,3 +95,16 @@ Temporal task mutations MUST participate in the existing atomic task mutation, v
 - **WHEN** a task owner changes its schedule
 - **THEN** the new task version includes the temporal attributes
 - **AND** the operation history records the change atomically
+
+
+### Requirement: Correct a skipped occurrence
+
+The system MUST allow a skipped occurrence to be marked completed later. The current occurrence outcome MUST become completed, while the original skip and subsequent completion remain separately recorded in append-only history.
+
+#### Scenario: Complete a previously skipped occurrence
+
+- **WHEN** a user marks a previously skipped occurrence as completed
+- **THEN** the occurrence's current status becomes completed
+- **AND** the original skip record remains in history
+- **AND** a completion record is appended
+- **AND** no other occurrence or the recurrence rule is changed
