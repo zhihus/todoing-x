@@ -53,7 +53,7 @@ pub fn detect_system_region() -> SystemRegionDetection {
             return SystemRegionDetection {
                 country_code: Some(country),
                 subdivision_code: None,
-                source: Some(format!("locale:{name}")),
+                source: Some(name),
                 confidence: RegionConfidence::Candidate,
                 status: RegionDetectionStatus::Candidate,
             };
@@ -92,11 +92,49 @@ fn windows_explicit_country() -> Option<String> {
     is_iso_country_code(&country).then_some(country)
 }
 
-fn locale_sources() -> Vec<(&'static str, String)> {
-    ["LC_ALL", "LC_ADDRESS", "LC_MESSAGES", "LANG", "LANGUAGE"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok().map(|value| (name, value)))
-        .collect()
+fn locale_sources() -> Vec<(String, String)> {
+    let mut values: Vec<(String, String)> = [
+        "LC_ALL",
+        "LC_ADDRESS",
+        "LC_MESSAGES",
+        "LANG",
+        "LANGUAGE",
+    ]
+    .into_iter()
+    .filter_map(|name| {
+        std::env::var(name)
+            .ok()
+            .map(|value| (format!("env:{name}"), value))
+    })
+    .collect();
+
+    #[cfg(target_os = "linux")]
+    for path in ["/etc/locale.conf", "/etc/default/locale"] {
+        if let Ok(source) = std::fs::read_to_string(path) {
+            for line in source.lines() {
+                let Some((name, raw)) = line.split_once('=') else {
+                    continue;
+                };
+                let name = name.trim();
+                if matches!(name, "LC_ALL" | "LC_ADDRESS" | "LC_MESSAGES" | "LANG") {
+                    let value = raw.trim().trim_matches('"').trim_matches('\'');
+                    values.push((format!("system:{path}:{name}"), value.to_owned()));
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Ok(output) = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLocale"])
+        .output()
+        && output.status.success()
+        && let Ok(value) = String::from_utf8(output.stdout)
+    {
+        values.push(("macos:AppleLocale".into(), value.trim().to_owned()));
+    }
+
+    values
 }
 
 fn country_from_locale(raw: &str) -> Option<String> {
