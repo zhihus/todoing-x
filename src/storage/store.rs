@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, backup::Backu
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File},
-    io::Read,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -191,7 +191,7 @@ impl Store {
                 actual: project_id_raw,
             });
         }
-        migrate_schema(&mut connection)?;
+        migrate_schema(&mut connection, &todoing_dir, &project_id)?;
         drop(connection);
 
         let store = Self {
@@ -635,7 +635,11 @@ fn metadata_value(connection: &Connection, key: &str) -> Result<String, StoreErr
         .ok_or_else(|| StoreError::MissingMetadata(key.to_owned()))
 }
 
-fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
+fn migrate_schema(
+    connection: &mut Connection,
+    todoing_dir: &Path,
+    project_id: &ProjectId,
+) -> Result<(), StoreError> {
     let version_raw = metadata_value(connection, "schema_version")?;
     let version = version_raw
         .parse::<u32>()
@@ -644,7 +648,21 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
         return Err(StoreError::UnsupportedSchemaVersion(version));
     }
 
+    // The OS releases this lock automatically if the process exits unexpectedly.
+    let _migration_lock = if version < SCHEMA_VERSION {
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(todoing_dir.join("migration.lock"))?;
+        lock_file.lock()?;
+        Some(lock_file)
+    } else {
+        None
+    };
+
     if version == 1 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 1, 2)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let locked_version = metadata_value(&transaction, "schema_version")?
             .parse::<u32>()
@@ -670,6 +688,7 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
     }
 
     if version <= 2 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 2, 3)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let locked_version = metadata_value(&transaction, "schema_version")?
             .parse::<u32>()
@@ -695,6 +714,146 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
     }
 
     validate_schema(connection)
+}
+
+
+fn create_pre_upgrade_snapshot(
+    connection: &mut Connection,
+    todoing_dir: &Path,
+    project_id: &ProjectId,
+    from_version: u32,
+    to_version: u32,
+) -> Result<(), StoreError> {
+    let backup_dir = todoing_dir.join("backups");
+    fs::create_dir_all(&backup_dir)?;
+
+    // Hold a SQLite write reservation while the Online Backup API copies the database.
+    let migration_guard = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let source = Connection::open(todoing_dir.join("todoing.db"))?;
+    configure_connection(&source)?;
+
+    let temporary = NamedTempFile::new_in(&backup_dir)?;
+    let temporary_path = temporary.into_temp_path();
+    let mut target = Connection::open(&temporary_path)?;
+    configure_connection(&target)?;
+    {
+        let backup = Backup::new(&source, &mut target)?;
+        backup.run_to_completion(5, Duration::from_millis(100), None)?;
+    }
+    drop(target);
+    drop(source);
+
+    let snapshot = Connection::open(&temporary_path)?;
+    snapshot.busy_timeout(BUSY_TIMEOUT)?;
+    verify_pre_upgrade_snapshot(&snapshot, project_id, from_version)?;
+    drop(snapshot);
+
+    let (size_bytes, sha256) = file_digest(&temporary_path)?;
+    File::open(&temporary_path)?.sync_all()?;
+
+    let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.6fZ");
+    let file_name = format!(
+        "pre-upgrade-v{from_version}-to-v{to_version}-{stamp}-{}.db",
+        std::process::id()
+    );
+    let snapshot_path = backup_dir.join(&file_name);
+    temporary_path
+        .persist_noclobber(&snapshot_path)
+        .map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                StoreError::AlreadyExists(snapshot_path.clone())
+            } else {
+                StoreError::Io(error.error)
+            }
+        })?;
+    sync_directory(&backup_dir)?;
+
+    let manifest = serde_json::json!({
+        "from_schema_version": from_version,
+        "to_schema_version": to_version,
+        "created_at": created_at,
+        "application_version": env!("CARGO_PKG_VERSION"),
+        "snapshot_file": file_name,
+        "size_bytes": size_bytes,
+        "sha256": sha256,
+    });
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|error| StoreError::InvalidMetadata(format!("backup_manifest: {error}")))?;
+    let manifest_temp = NamedTempFile::new_in(&backup_dir)?;
+    let manifest_temp_path = manifest_temp.into_temp_path();
+    {
+        let mut manifest_file = File::create(&manifest_temp_path)?;
+        manifest_file.write_all(&manifest_bytes)?;
+        manifest_file.sync_all()?;
+    }
+    let manifest_path = backup_dir.join(format!("{file_name}.manifest.json"));
+    manifest_temp_path
+        .persist_noclobber(&manifest_path)
+        .map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                StoreError::AlreadyExists(manifest_path.clone())
+            } else {
+                StoreError::Io(error.error)
+            }
+        })?;
+    sync_directory(&backup_dir)?;
+
+    // A snapshot without a durable manifest does not satisfy the backup gate.
+    migration_guard.commit()?;
+    Ok(())
+}
+
+fn verify_pre_upgrade_snapshot(
+    connection: &Connection,
+    project_id: &ProjectId,
+    expected_version: u32,
+) -> Result<(), StoreError> {
+    let actual_project_id = metadata_value(connection, "project_id")?;
+    if actual_project_id != project_id.as_str() {
+        return Err(StoreError::ProjectIdMismatch {
+            expected: project_id.as_str().to_owned(),
+            actual: actual_project_id,
+        });
+    }
+
+    let version = metadata_value(connection, "schema_version")?
+        .parse::<u32>()
+        .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+    if version != expected_version {
+        return Err(StoreError::UnsupportedSchemaVersion(version));
+    }
+
+    let integrity: String =
+        connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if integrity != "ok" {
+        return Err(StoreError::IntegrityCheckFailed(integrity));
+    }
+
+    let mut statement = connection.prepare("PRAGMA foreign_key_check")?;
+    let rows = statement.query_map([], |_| Ok(()))?;
+    let mut violations = 0;
+    for row in rows {
+        row?;
+        violations += 1;
+    }
+    if violations != 0 {
+        return Err(StoreError::ForeignKeyViolations(violations));
+    }
+
+    verify_migration_checksum(connection, 1, initial_schema_checksum())?;
+    if expected_version >= 2 {
+        verify_migration_checksum(connection, 2, archive_schema_checksum())?;
+    }
+    if expected_version >= 3 {
+        verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
+    }
+    Ok(())
+}
+
+fn sync_directory(path: &Path) -> Result<(), StoreError> {
+    File::open(path)?.sync_all()?;
+    Ok(())
 }
 
 fn verify_migration_checksum(
