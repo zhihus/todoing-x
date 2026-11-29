@@ -177,7 +177,11 @@ fn task_time_blocking_defaults_false_and_rejects_non_boolean_values() {
         )
         .unwrap();
     let value: i64 = connection
-        .query_row("SELECT time_blocking FROM tasks WHERE task_id = 1", [], |row| row.get(0))
+        .query_row(
+            "SELECT time_blocking FROM tasks WHERE task_id = 1",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(value, 0);
     assert!(
