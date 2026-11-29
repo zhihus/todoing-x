@@ -88,6 +88,8 @@ enum Commands {
     Config,
     #[command(about = "Initialize a new project-local SQLite task store.")]
     Init(InitArgs),
+    #[command(about = "Refresh or inspect the local public-holiday dataset.")]
+    Holidays(HolidaysArgs),
     #[command(about = "Migrate legacy Markdown tasks to SQLite.")]
     Migrate(MigrateArgs),
     #[command(about = "Verify the SQLite task store.")]
@@ -324,6 +326,20 @@ struct InitArgs {
         help = "Explicit first-level subdivision, e.g. ES-MD"
     )]
     subdivision_code: Option<String>,
+}
+
+#[derive(Args)]
+struct HolidaysArgs {
+    #[command(subcommand)]
+    command: HolidayCommands,
+}
+
+#[derive(Subcommand)]
+enum HolidayCommands {
+    #[command(about = "Explicitly download and install one year's public holidays.")]
+    Refresh { year: i32 },
+    #[command(about = "List installed local holiday datasets.")]
+    Status,
 }
 
 #[derive(Args)]
@@ -914,6 +930,9 @@ fn run_legacy(cli: Cli) {
         Some(Commands::Api) => todoing::api::run(),
         Some(Commands::Init(_)) => {
             fail("The init command requires the SQLite initialization path.")
+        }
+        Some(Commands::Holidays(_)) => {
+            fail("Holiday datasets require the initialized SQLite project store.")
         }
         Some(Commands::Archive(_)) | Some(Commands::Restore(_)) => {
             cli_failure(
@@ -1993,6 +2012,34 @@ fn run_sqlite(cli: Cli) {
                 ),
             );
         }
+        Some(Commands::Holidays(args)) => match args.command {
+            HolidayCommands::Refresh { year } => {
+                let report = todoing::holiday::refresh_project_calendar(&root, year)
+                    .unwrap_or_else(|error| {
+                        cli_failure(json_output, error.code(), 2, error.to_string(), false)
+                    });
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&report).unwrap(),
+                    format!(
+                        "Installed {} public holidays for {} in {} (dataset {}).",
+                        report.holiday_count, report.country_code, report.year, report.dataset_version
+                    ),
+                );
+            }
+            HolidayCommands::Status => {
+                let report = todoing::holiday::list_project_calendars(&root)
+                    .unwrap_or_else(|error| {
+                        cli_failure(json_output, error.code(), 2, error.to_string(), false)
+                    });
+                let count = report.len();
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&report).unwrap(),
+                    format!("{count} local holiday datasets installed."),
+                );
+            }
+        },
         Some(Commands::SnapshotRestore(args)) => {
             let report = context
                 .store
@@ -2015,6 +2062,7 @@ fn run_sqlite(cli: Cli) {
             .unwrap_or_else(|error| cli_failure(json_output, "invalid_request", 2, error, false)),
         Some(Commands::Api)
         | Some(Commands::Init(_))
+        | Some(Commands::Holidays(_))
         | Some(Commands::Migrate(_))
         | Some(Commands::Ui(_))
         | None => {
@@ -2044,6 +2092,7 @@ fn run() {
             | Some(Commands::SnapshotRestore(_))
             | Some(Commands::Version(_))
             | Some(Commands::Ui(_))
+            | Some(Commands::Holidays(_))
     );
     let legacy_only = matches!(
         &cli.command,
