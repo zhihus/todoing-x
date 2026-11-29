@@ -2164,6 +2164,27 @@ mod sqlite_cli_tests {
     }
 
     #[test]
+    fn holiday_refresh_cli_requires_an_explicit_year() {
+        let parsed = Cli::try_parse_from([
+            "todoing",
+            "holidays",
+            "refresh",
+            "--year",
+            "2027",
+        ])
+        .unwrap();
+        match parsed.command {
+            Some(Commands::Holidays(HolidaysArgs {
+                command: HolidayCommands::Refresh { year },
+            })) => assert_eq!(year, 2027),
+            _ => panic!("expected holidays refresh command"),
+        }
+        assert!(
+            Cli::try_parse_from(["todoing", "holidays", "refresh"]).is_err()
+        );
+    }
+
+    #[test]
     fn sqlite_list_format_includes_task_identity_and_status() {
         let task = sample_task();
         let line = format_sqlite_list(&task);
