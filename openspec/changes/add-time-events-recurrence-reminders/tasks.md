@@ -7,8 +7,8 @@
 - [x] Use a stable idempotency key per alarm-occurrence-recipient delivery; retries reuse it and the sink deduplicates.
 - [x] Specify deterministic DST gap/overlap resolver.
 - [x] Specify recovery-summary grouping window and retry cap; exact backoff values and error classification remain open.
-- [ ] Approve expansion of Todoing from task-only storage to project-local tasks and schedule.
-- [ ] Reconcile accepted decisions in `docs/architecture/decisions.md` and update Product Definition.
+- [x] Product-boundary expansion approved 2026-11-29: Todoing is a project-local source of tasks, calendar events and schedules.
+- [ ] Reconcile all legacy task-only wording in architecture/Product Definition documents; do not treat approval as implementation authorization.
 
 ## Test first — contract and domain tests
 
@@ -34,7 +34,8 @@
 - [ ] Define structured needs_input responses for decisions that cannot be safely defaulted; verify unresolved mutations have no side effects.
 - [ ] Define trusted actor context, client identity, audit fields and structured before/after change records.
 - [ ] Define request-level idempotency keys, payload mismatch behavior, retention and replay semantics; distinguish them from outbound delivery keys.
-- [ ] Define project-scoped authorization and the confirmation policy for sensitive operations; prevent arbitrary command execution and secret disclosure through ordinary API calls.
+- [ ] Define trusted actor authentication and project-scoped permission matrix; prevent arbitrary command execution and secret disclosure through ordinary API calls.
+- [x] Product behavior: tasks are archived, never physically deleted. Series changes follow explicit domain rules; if rules do not determine one unique outcome, return `needs_input` and do not mutate.
 - [ ] Verify agents can complete all supported workflows without interactive terminal input.
 - [ ] Keep agent registration, dispatch, heartbeat, agent-run lifecycle and orchestration out of scope.
 
@@ -118,3 +119,11 @@
 - [ ] Define project-scoped authorization and confirmation policy for sensitive operations.
 - [ ] Verify agents can complete all supported workflows without interactive terminal input.
 - [ ] Add contract tests for delivery history and manual retry.
+
+
+## Owner-approved agent behavior (2026-11-29)
+
+- [x] No physical task deletion; archive instead, with restore governed by archive lifecycle.
+- [x] Agent performs an operation without asking only when the applicable rule and authorization determine one unambiguous outcome.
+- [x] Series edits follow the approved scopes and boundary rules. If the result is ambiguous or a required rule is not defined, ask the user through `needs_input`; no partial or speculative mutation is allowed.
+- [ ] Architect to specify deterministic series-edit rules and identify every unresolved branch before implementation.
