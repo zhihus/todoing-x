@@ -8,7 +8,8 @@
     "server": "node server.mjs",
     "vite": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "build:demo": "vite build --base=/todoing-x/"
   },
   "dependencies": {
     "@fastify/static": "^8.2.0",
