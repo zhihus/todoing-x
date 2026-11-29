@@ -2,11 +2,14 @@ use crate::{
     config::ProjectConfig,
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
     schedule_queries::{self, Exclusion},
+    recurrence::{self, LeapDayPolicy, MonthlyMissingDayPolicy, RecurrenceRule, TimedExpansionOptions, UntilBoundary},
     storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
 };
-use rusqlite::OptionalExtension;
+use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
+use rusqlite::{OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::{
     fs,
     io::{self, Read},
@@ -513,6 +516,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "schedule.agenda",
         "schedule.busy",
         "schedule.overlaps",
+        "recurrence.series.create",
+        "recurrence.series.get",
         "task.create",
         "task.list",
         "task.get",
@@ -821,6 +826,110 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut events=rows.collect::<Result<Vec<_>,_>>().map_err(|e|store_error(e.into()))?;
             if let Some(limit)=args.limit { events.truncate(limit); }
             Ok(json!({"events":events}))
+        }
+        "recurrence.series.create" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args {
+                series_id: String,
+                #[serde(default)] task_id: Option<i64>,
+                #[serde(default)] event_id: Option<String>,
+                recurrence_rule: String,
+                timezone_id: String,
+                dtstart: String,
+                duration_seconds: i64,
+                range_start: String,
+                range_end: String,
+                #[serde(default = "default_monthly_policy")] monthly_missing_day_policy: String,
+                #[serde(default = "default_leap_policy")] leap_day_policy: String,
+                #[serde(default = "default_max_occurrences")] max_results: usize,
+            }
+            fn default_monthly_policy() -> String { "skip".into() }
+            fn default_leap_policy() -> String { "february_28".into() }
+            fn default_max_occurrences() -> usize { 500 }
+            let args: Args = parse_args(request.args).map_err(invalid)?;
+            if args.series_id.trim().is_empty() || args.series_id.len() > 128
+                || args.task_id.is_some() == args.event_id.is_some()
+                || args.duration_seconds <= 0 || args.max_results == 0 || args.max_results > 5000 {
+                return Err(invalid("series_id, exactly one task_id/event_id, positive duration and max_results 1..5000 are required".into()));
+            }
+            let rule = RecurrenceRule::parse(&args.recurrence_rule).map_err(|error| invalid(error.to_string()))?;
+            let monthly_policy = match args.monthly_missing_day_policy.as_str() {
+                "ask" => MonthlyMissingDayPolicy::Ask, "last_day" => MonthlyMissingDayPolicy::LastDay,
+                "skip" => MonthlyMissingDayPolicy::Skip,
+                _ => return Err(invalid("monthly_missing_day_policy must be ask, last_day or skip".into())),
+            };
+            let leap_policy = match args.leap_day_policy.as_str() {
+                "ask" => LeapDayPolicy::Ask, "skip" => LeapDayPolicy::Skip,
+                "february_28" => LeapDayPolicy::February28, "march_1" => LeapDayPolicy::March1,
+                _ => return Err(invalid("leap_day_policy must be ask, skip, february_28 or march_1".into())),
+            };
+            let dtstart = NaiveDateTime::parse_from_str(&args.dtstart, "%Y-%m-%dT%H:%M:%S%.f")
+                .or_else(|_| NaiveDateTime::parse_from_str(&args.dtstart, "%Y-%m-%dT%H:%M:%S"))
+                .map_err(|error| invalid(format!("dtstart must be a local ISO date-time: {error}")))?;
+            let range_start = DateTime::parse_from_rfc3339(&args.range_start).map_err(|e| invalid(format!("range_start must be RFC3339: {e}")))?.with_timezone(&Utc);
+            let range_end = DateTime::parse_from_rfc3339(&args.range_end).map_err(|e| invalid(format!("range_end must be RFC3339: {e}")))?.with_timezone(&Utc);
+            let exdates = HashSet::new();
+            let expanded = recurrence::expand_timed(&rule, dtstart, &args.timezone_id, TimedExpansionOptions {
+                range_start, range_end, exdates: &exdates, monthly_missing_day_policy: monthly_policy,
+                leap_day_policy: leap_policy, holidays: None, max_results: args.max_results,
+            }).map_err(|error| invalid(error.to_string()))?;
+            let until_at = match &rule.until {
+                Some(UntilBoundary::Date(date)) => Some(date.to_string()),
+                Some(UntilBoundary::Instant(value)) => Some(value.to_rfc3339()),
+                None => None,
+            };
+            let occurrence_count = rule.count.map(i64::from);
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+            let mut connection = store.connection().map_err(store_error)?;
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| store_error(StoreError::from(e)))?;
+            if let Some(task_id) = args.task_id {
+                let exists: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id = ?1 AND archived_at IS NULL)", [task_id], |row| row.get(0)).map_err(|e| store_error(StoreError::from(e)))?;
+                if !exists { return Err(invalid(format!("task #{task_id} does not exist or is archived"))); }
+            }
+            if let Some(event_id) = args.event_id.as_deref() {
+                let exists: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM calendar_events WHERE event_id = ?1 AND status = 'active')", [event_id], |row| row.get(0)).map_err(|e| store_error(StoreError::from(e)))?;
+                if !exists { return Err(invalid(format!("active calendar event {event_id} was not found"))); }
+            }
+            transaction.execute(
+                "INSERT INTO recurrence_series(series_id, task_id, event_id, recurrence_rule, timezone_id, dtstart, occurrence_count, until_at, created_at, updated_at, all_day, duration_seconds, monthly_missing_day_policy, leap_day_policy) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, 0, ?10, ?11, ?12)",
+                rusqlite::params![args.series_id, args.task_id, args.event_id, args.recurrence_rule, args.timezone_id, args.dtstart, occurrence_count, until_at, now, args.duration_seconds, args.monthly_missing_day_policy, args.leap_day_policy],
+            ).map_err(|e| invalid(format!("cannot create recurrence series: {e}")))?;
+            let mut inserted = Vec::new();
+            for occurrence in expanded.occurrences {
+                let occurrence_id = recurrence::stable_occurrence_id(&args.series_id, &occurrence.recurrence_id).map_err(|e| invalid(e.to_string()))?;
+                let end_at = occurrence.start_at + chrono::Duration::seconds(args.duration_seconds);
+                let start_text = occurrence.start_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+                let end_text = end_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+                transaction.execute(
+                    "INSERT INTO occurrences(occurrence_id, series_id, recurrence_id, task_id, event_id, start_at, end_at, due_at, status, created_at, updated_at, holiday_dataset_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, 'pending', ?8, ?8, ?9)",
+                    rusqlite::params![occurrence_id, args.series_id, occurrence.recurrence_id, args.task_id, args.event_id, start_text, end_text, now, expanded.holiday_dataset_version],
+                ).map_err(|e| invalid(format!("cannot materialize occurrence: {e}")))?;
+                let after = json!({"occurrence_id": occurrence_id, "series_id": args.series_id, "recurrence_id": occurrence.recurrence_id, "start_at": start_text, "end_at": end_text, "resolution": occurrence.resolution});
+                transaction.execute(
+                    "INSERT INTO occurrence_history(occurrence_id, actor_id, operation, occurred_at, before_json, after_json) VALUES (?1, ?2, 'created', ?3, NULL, ?4)",
+                    rusqlite::params![occurrence_id, request.actor_id, now, after.to_string()],
+                ).map_err(|e| store_error(StoreError::from(e)))?;
+                inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id, "start_at": start_text, "end_at": end_text, "resolution": occurrence.resolution}));
+            }
+            transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
+            Ok(json!({"series_id": args.series_id, "materialized_count": inserted.len(), "occurrences": inserted, "holiday_dataset_version": expanded.holiday_dataset_version}))
+        }
+        "recurrence.series.get" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args { series_id: String }
+            let args: Args = parse_args(request.args).map_err(invalid)?;
+            let connection = store.connection().map_err(store_error)?;
+            let series: Value = connection.query_row(
+                "SELECT json_object('series_id', series_id, 'task_id', task_id, 'event_id', event_id, 'recurrence_rule', recurrence_rule, 'timezone_id', timezone_id, 'dtstart', dtstart, 'occurrence_count', occurrence_count, 'until_at', until_at, 'all_day', all_day, 'duration_seconds', duration_seconds, 'duration_days', duration_days, 'monthly_missing_day_policy', monthly_missing_day_policy, 'leap_day_policy', leap_day_policy, 'created_at', created_at, 'updated_at', updated_at) FROM recurrence_series WHERE series_id = ?1",
+                [&args.series_id], |row| row.get(0)
+            ).optional().map_err(|e| store_error(StoreError::from(e)))?.ok_or_else(|| invalid(format!("recurrence series {} was not found", args.series_id)))?;
+            let occurrences: Value = connection.query_row(
+                "SELECT COALESCE(json_group_array(json_object('occurrence_id', occurrence_id, 'recurrence_id', recurrence_id, 'start_at', start_at, 'end_at', end_at, 'due_at', due_at, 'status', status)), json('[]')) FROM occurrences WHERE series_id = ?1 ORDER BY start_at, recurrence_id",
+                [&args.series_id], |row| row.get(0)
+            ).map_err(|e| store_error(StoreError::from(e)))?;
+            Ok(json!({"series": series, "occurrences": occurrences}))
         }
         "schedule.agenda" | "schedule.busy" => {
             let args: ScheduleRangeArgs = parse_args(request.args).map_err(invalid)?;
