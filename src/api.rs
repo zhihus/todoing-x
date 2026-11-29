@@ -1148,7 +1148,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     {
                         let mut statement = transaction.prepare(
                             "SELECT recurrence_id FROM recurrence_exdates
-                             WHERE series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?2)
+                             WHERE series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR series_id=?2 OR parent_series_id=?2)
                                AND NOT EXISTS (SELECT 1 FROM occurrence_overrides v JOIN occurrences o ON o.occurrence_id=v.occurrence_id
                                                WHERE o.series_id=recurrence_exdates.series_id AND o.recurrence_id=recurrence_exdates.recurrence_id)"
                         ).map_err(|e| store_error(StoreError::from(e)))?;
@@ -1187,7 +1187,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                         let end_date = occurrence.end_date.format("%Y-%m-%d").to_string();
                         let already_materialized: bool = transaction.query_row(
                             "SELECT EXISTS(SELECT 1 FROM occurrences o JOIN recurrence_series s ON s.series_id=o.series_id
-                             WHERE o.recurrence_id=?1 AND (s.series_id=?2 OR s.parent_series_id=?3))",
+                             WHERE o.recurrence_id=?1 AND (s.series_id=?2 OR s.series_id=?3 OR s.parent_series_id=?3))",
                             rusqlite::params![occurrence.recurrence_id, args.series_id, root_series_id],
                             |row| row.get(0)
                         ).map_err(|e| store_error(StoreError::from(e)))?;
@@ -1272,7 +1272,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 let end_text = end_at.to_rfc3339_opts(SecondsFormat::Micros,true);
                 let already_materialized: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM occurrences o JOIN recurrence_series s ON s.series_id=o.series_id
-                     WHERE o.recurrence_id=?1 AND (s.series_id=?2 OR s.parent_series_id=?3))",
+                     WHERE o.recurrence_id=?1 AND (s.series_id=?2 OR s.series_id=?3 OR s.parent_series_id=?3))",
                     rusqlite::params![occurrence.recurrence_id, args.series_id, root_series_id],
                     |row| row.get(0)
                 ).map_err(|e| store_error(StoreError::from(e)))?;
