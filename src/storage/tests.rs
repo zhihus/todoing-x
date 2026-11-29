@@ -93,7 +93,7 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 4);
+    assert_eq!(report.schema_version, 5);
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
             .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
             .is_err()
     );
-    assert_eq!(store.verify().unwrap().schema_version, 4);
+    assert_eq!(store.verify().unwrap().schema_version, 5);
 }
 
 #[test]
@@ -658,7 +658,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect();
-    assert_eq!(backup_files.len(), 3);
+    assert_eq!(backup_files.len(), 4);
     for backup_path in &backup_files {
         let manifest_path = backup_path.with_file_name(format!(
             "{}.manifest.json",
@@ -674,7 +674,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
     }
 
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 4);
+    assert_eq!(report.schema_version, 5);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -854,7 +854,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 4);
+    assert_eq!(report.schema_version, 5);
 
     let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
         .unwrap()
@@ -862,7 +862,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 2);
+    assert_eq!(backup_files.len(), 3);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
@@ -889,6 +889,12 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
             .iter()
             .any(|manifest| manifest["from_schema_version"] == 3
                 && manifest["to_schema_version"] == 4)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 4
+                && manifest["to_schema_version"] == 5)
     );
 
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
