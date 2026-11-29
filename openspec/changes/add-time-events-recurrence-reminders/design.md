@@ -106,4 +106,4 @@ These decisions override any conflicting provisional examples above:
 
 ## Agent autonomy boundary
 
-This design does not implement agent registration, dispatch, permissions, approvals, independent review, handoff or agent execution scheduling. Todoing's tick dispatches reminders, not agents. See `docs/architecture/agent-autonomy-gap-analysis.md`; do not treat this schedule change as full agent orchestration.
+Agents are ordinary clients of Todoing and must be able to use the complete task, event, schedule, recurrence, reminder and delivery interface through non-interactive CLI/JSON API. Todoing does not register, dispatch or supervise agents; tick dispatches reminders only. Client authentication, trusted actor attribution, permission rules and confirmation policy are specified as machine-client contracts, not as an agent orchestration subsystem.
