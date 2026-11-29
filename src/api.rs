@@ -1126,6 +1126,10 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
                 ).optional().map_err(|e| store_error(StoreError::from(e)))?;
                 if let Some(series) = series {
+                    let root_series_id: String = transaction.query_row(
+                        "SELECT COALESCE(parent_series_id, series_id) FROM recurrence_series WHERE series_id=?1",
+                        [&args.series_id], |row| row.get(0)
+                    ).map_err(|error| store_error(StoreError::from(error)))?;
                     let range_start = chrono::NaiveDate::parse_from_str(&args.range_start, "%Y-%m-%d")
                         .map_err(|e| invalid(format!("all-day range_start must be YYYY-MM-DD: {e}")))?;
                     let range_end = chrono::NaiveDate::parse_from_str(&args.range_end, "%Y-%m-%d")
@@ -1139,9 +1143,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     let mut exdates = HashSet::new();
                     {
                         let mut statement = transaction.prepare(
-                            "SELECT recurrence_id FROM recurrence_exdates WHERE series_id=?1 AND NOT EXISTS (SELECT 1 FROM occurrence_overrides v JOIN occurrences o ON o.occurrence_id=v.occurrence_id WHERE o.series_id=recurrence_exdates.series_id AND o.recurrence_id=recurrence_exdates.recurrence_id)"
+                            "SELECT recurrence_id FROM recurrence_exdates
+                             WHERE series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?2)
+                               AND NOT EXISTS (SELECT 1 FROM occurrence_overrides v JOIN occurrences o ON o.occurrence_id=v.occurrence_id
+                                               WHERE o.series_id=recurrence_exdates.series_id AND o.recurrence_id=recurrence_exdates.recurrence_id)"
                         ).map_err(|e| store_error(StoreError::from(e)))?;
-                        let rows = statement.query_map([&args.series_id], |row| row.get::<_, String>(0))
+                        let rows = statement.query_map(rusqlite::params![args.series_id, root_series_id], |row| row.get::<_, String>(0))
                             .map_err(|e| store_error(StoreError::from(e)))?;
                         for row in rows {
                             let value = row.map_err(|e| store_error(StoreError::from(e)))?;
@@ -1174,6 +1181,13 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                             .map_err(|e| invalid(e.to_string()))?;
                         let start_date = occurrence.start_date.format("%Y-%m-%d").to_string();
                         let end_date = occurrence.end_date.format("%Y-%m-%d").to_string();
+                        let already_materialized: bool = transaction.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM occurrences o JOIN recurrence_series s ON s.series_id=o.series_id
+                             WHERE o.recurrence_id=?1 AND (s.series_id=?2 OR s.parent_series_id=?3))",
+                            rusqlite::params![occurrence.recurrence_id, args.series_id, root_series_id],
+                            |row| row.get(0)
+                        ).map_err(|e| store_error(StoreError::from(e)))?;
+                        if already_materialized { preserved += 1; continue; }
                         let changed = transaction.execute(
                             "INSERT INTO occurrences(occurrence_id, series_id, recurrence_id, task_id, event_id, start_date, end_date, status, created_at, updated_at, holiday_dataset_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?8, ?9) ON CONFLICT(series_id, recurrence_id) DO NOTHING",
                             rusqlite::params![occurrence_id, args.series_id, occurrence.recurrence_id, series.5, series.6, start_date, end_date, now, holiday_dataset_version],
@@ -1210,6 +1224,10 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?))
             ).optional().map_err(|e| store_error(StoreError::from(e)))?
                 .ok_or_else(|| invalid(format!("timed recurrence series {} was not found",args.series_id)))?;
+            let root_series_id: String = transaction.query_row(
+                "SELECT COALESCE(parent_series_id, series_id) FROM recurrence_series WHERE series_id=?1",
+                [&args.series_id], |row| row.get(0)
+            ).map_err(|error| store_error(StoreError::from(error)))?;
             let rule = RecurrenceRule::parse(&series.0).map_err(|e| invalid(e.to_string()))?;
             let dtstart = NaiveDateTime::parse_from_str(&series.2,"%Y-%m-%dT%H:%M:%S%.f")
                 .or_else(|_| NaiveDateTime::parse_from_str(&series.2,"%Y-%m-%dT%H:%M:%S"))
@@ -1217,9 +1235,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut exdates = HashSet::new();
             {
                 let mut statement = transaction.prepare(
-                    "SELECT x.recurrence_id FROM recurrence_exdates x WHERE x.series_id=?1 AND NOT EXISTS (SELECT 1 FROM occurrences o JOIN occurrence_overrides v ON v.occurrence_id=o.occurrence_id WHERE o.series_id=x.series_id AND o.recurrence_id=x.recurrence_id)"
+                    "SELECT x.recurrence_id FROM recurrence_exdates x
+                     WHERE x.series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?2)
+                       AND NOT EXISTS (SELECT 1 FROM occurrences o JOIN occurrence_overrides v ON v.occurrence_id=o.occurrence_id
+                                       WHERE o.series_id=x.series_id AND o.recurrence_id=x.recurrence_id)"
                 ).map_err(|e| store_error(StoreError::from(e)))?;
-                let rows = statement.query_map([&args.series_id],|row| row.get::<_,String>(0))
+                let rows = statement.query_map(rusqlite::params![args.series_id, root_series_id],|row| row.get::<_,String>(0))
                     .map_err(|e| store_error(StoreError::from(e)))?;
                 for row in rows { exdates.insert(row.map_err(|e| store_error(StoreError::from(e)))?); }
             }
@@ -1245,6 +1266,13 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 let end_at = occurrence.start_at + chrono::Duration::seconds(series.3);
                 let start_text = occurrence.start_at.to_rfc3339_opts(SecondsFormat::Micros,true);
                 let end_text = end_at.to_rfc3339_opts(SecondsFormat::Micros,true);
+                let already_materialized: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM occurrences o JOIN recurrence_series s ON s.series_id=o.series_id
+                     WHERE o.recurrence_id=?1 AND (s.series_id=?2 OR s.parent_series_id=?3))",
+                    rusqlite::params![occurrence.recurrence_id, args.series_id, root_series_id],
+                    |row| row.get(0)
+                ).map_err(|e| store_error(StoreError::from(e)))?;
+                if already_materialized { preserved += 1; continue; }
                 let changed = transaction.execute(
                     "INSERT INTO occurrences(occurrence_id,series_id,recurrence_id,task_id,event_id,start_at,end_at,due_at,status,created_at,updated_at,holiday_dataset_version) VALUES (?1,?2,?3,?4,?5,?6,?7,NULL,'pending',?8,?8,NULL) ON CONFLICT(series_id,recurrence_id) DO NOTHING",
                     rusqlite::params![occurrence_id,args.series_id,occurrence.recurrence_id,series.6,series.7,start_text,end_text,now]
