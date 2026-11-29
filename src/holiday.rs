@@ -124,7 +124,7 @@ struct ApiHoliday {
 
 impl HolidayDataset {
     pub fn to_calendar(&self) -> Result<crate::recurrence::HolidayCalendar, HolidayError> {
-        validate_dataset(self)?;
+        validate_dataset(self).map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
         let dates = self
             .holidays
             .iter()
@@ -360,7 +360,7 @@ fn install_dataset(root: &Path, dataset: HolidayDataset) -> Result<HolidayRefres
         let bytes = fs::read(&version_path).map_err(|error| HolidayError::Io(error.to_string()))?;
         let existing: HolidayDataset = serde_json::from_slice(&bytes)
             .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
-        validate_dataset(&existing)?;
+        validate_dataset(&existing).map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
         if existing.dataset_version != dataset.dataset_version {
             return Err(HolidayError::CacheCorrupt("holiday dataset version does not match its immutable path".into()));
         }
@@ -432,7 +432,7 @@ fn load_current_dataset(
     }
     let dataset: HolidayDataset = serde_json::from_slice(&bytes)
         .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
-    validate_dataset(&dataset)?;
+    validate_dataset(&dataset).map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
     if dataset.dataset_version != pointer.dataset_version
         || dataset.country_code != country_code
         || dataset.subdivision_code.as_deref() != subdivision_code
