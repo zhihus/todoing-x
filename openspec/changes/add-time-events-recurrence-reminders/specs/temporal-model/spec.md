@@ -2,6 +2,22 @@
 
 ## ADDED Requirements
 
+### Requirement: Discover timezone from operating system settings
+
+At project initialization, the system MUST detect the operating system's configured timezone and country/region settings. It MUST map the configured timezone to an IANA TZID and use that TZID as the authoritative basis for local time and regional transition rules. It MUST use the IANA timezone database rather than country-level assumptions or hard-coded DST rules. If the OS settings cannot be mapped reliably, the system MUST ask the user to select or confirm a timezone instead of guessing.
+
+#### Scenario: Initialize from OS timezone
+
+- **WHEN** a project is initialized on a machine with a supported OS timezone setting
+- **THEN** the project stores the corresponding IANA TZID as its timezone context
+- **AND** future local-time calculations use the TZDB rules for that region
+
+#### Scenario: OS timezone cannot be mapped
+
+- **WHEN** the OS timezone setting is missing, invalid or ambiguous
+- **THEN** initialization asks the user to select or confirm an IANA timezone
+- **AND** does not silently infer it from IP address or country alone
+
 ### Requirement: Preserve instants and timezone context
 
 Timed schedule values MUST preserve the UTC instant and the IANA timezone used for local interpretation. Recurrence MUST preserve local wall-clock time and timezone. User-facing CLI/API output MUST include enough information to interpret the instant in the applicable timezone.
@@ -19,7 +35,7 @@ Timed schedule values MUST preserve the UTC instant and the IANA timezone used f
 
 ### Requirement: Represent all-day values as local dates
 
-All-day task and event values MUST be represented as local calendar dates with explicit timezone context, not as UTC midnight instants.
+All-day task and event values MUST be represented as local calendar dates with an exclusive end date, not as UTC midnight instants.
 
 #### Scenario: Convert all-day interval for busy calculations
 
@@ -27,16 +43,18 @@ All-day task and event values MUST be represented as local calendar dates with e
 - **THEN** the system derives its UTC interval from its local dates and timezone
 - **AND** preserves the original local dates in API output
 
-### Requirement: Resolve daylight-saving transitions deterministically
+### Requirement: Apply regional daylight-saving rules deterministically
 
-The system MUST apply one documented deterministic policy for nonexistent and ambiguous local times during recurrence expansion. The policy MUST be covered by tests and exposed consistently by CLI and API.
+The system MUST use the selected IANA TZID's database rules for daylight-saving and other regional UTC-offset transitions, including rules that differ between regions of one country. The resolver for nonexistent and ambiguous local wall times MUST be deterministic, documented and tested; the exact gap/overlap resolution remains an implementation contract to finalize.
 
-#### Scenario: Expand through a DST gap
+#### Scenario: Expand through a regional transition
 
-- **WHEN** a recurrence falls on a nonexistent local wall-clock time
-- **THEN** the system applies the approved gap policy and records the resolved instant
+- **WHEN** a recurrence crosses a timezone transition defined by the selected TZID
+- **THEN** the system applies the TZDB transition for that region
+- **AND** does not substitute a country-wide or hard-coded rule
 
-#### Scenario: Expand through a DST overlap
+#### Scenario: Expand through a DST gap or overlap
 
-- **WHEN** a recurrence falls on an ambiguous local wall-clock time
-- **THEN** the system applies the approved overlap policy and records the resolved instant
+- **WHEN** a recurrence falls on a nonexistent or ambiguous local wall-clock time
+- **THEN** the system applies the documented deterministic resolver
+- **AND** records the resolved instant and policy outcome
