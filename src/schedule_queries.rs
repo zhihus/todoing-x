@@ -289,7 +289,8 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 start_date.as_deref(),
                 end_date.as_deref(),
                 &timezone_id,
-            )?;
+            )?
+            .ok_or_else(|| ScheduleQueryError::Invalid("active event has no interval".into()))?;
             let due_instant = end_at
                 .as_deref()
                 .map(|value| parse_instant(value, "event end_at"))
@@ -353,6 +354,11 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 due_date,
                 time_blocking,
             ) = row?;
+            if all_day != (start_date.is_some() || due_date.is_some()) {
+                return Err(ScheduleQueryError::Invalid(format!(
+                    "task {task_id} has inconsistent all_day temporal fields"
+                )));
+            }
             let interval = interval_from_optional_parts(
                 start_at.as_deref(),
                 due_at.as_deref(),
