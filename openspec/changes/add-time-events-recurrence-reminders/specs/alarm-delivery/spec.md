@@ -79,6 +79,22 @@ A delivery MUST use automatic retries with increasing delays for transient failu
 - **AND** automatic retries stop
 - **AND** a manual retry remains available
 
+### Requirement: Surface exhausted delivery failures and use configured fallback
+
+When a delivery reaches `failed` because of a permanent error or exhausted retries, the system MUST expose the failure and its reason in delivery history and make it visible to the user through the application interface. If an explicit fallback channel is configured, the system MUST issue a failure notification through that channel. The system MUST NOT select, infer or invent an unconfigured fallback channel. Failure state and fallback outcome MUST remain auditable.
+
+#### Scenario: Final failure without fallback
+
+- **WHEN** a delivery reaches `failed` and no fallback channel is configured
+- **THEN** the failure is visible in the application interface and delivery history
+- **AND** no alternate channel is selected automatically
+
+#### Scenario: Final failure with configured fallback
+
+- **WHEN** a delivery reaches `failed` and an explicit fallback channel is configured
+- **THEN** Todoing sends a failure notification through that configured channel
+- **AND** records the fallback delivery outcome separately
+
 ### Requirement: Snapshot recipients for each delivery
 
 Each delivery MUST persist an immutable snapshot of its recipient. Changing an alarm's recipient list MUST affect only deliveries created after the change. Delivery status MUST be tracked independently for each recipient.
