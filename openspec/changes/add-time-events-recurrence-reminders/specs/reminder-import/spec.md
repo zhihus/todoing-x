@@ -33,3 +33,12 @@ The system MUST provide a non-destructive import path for the documented legacy 
 - **WHEN** a line is malformed or ambiguous
 - **THEN** the importer reports the line number and reason
 - **AND** does not silently discard the line or alter the source file
+
+
+### Requirement: Deduplicate repeated imports
+
+The importer MUST use a stable source record ID when present. Otherwise it MUST derive a deterministic SHA-256 key from normalized record fields and source-file identity. Reimporting an unchanged source record MUST be a no-op. A changed record MUST be imported as a new record and MUST NOT silently overwrite the prior imported record.
+
+### Requirement: Require strict preview before import
+
+The importer MUST accept UTF-8 input and MUST NOT guess missing dates, times or timezones. It MUST preview all accepted records and report each rejected or ambiguous line with its line number and reason. The source file MUST remain unchanged. The exact accepted line grammar remains the existing documented set: DAILY time, WEEKDAYS time, WEEKEND time, MONTHLY day/time, and one-off ISO date/time entries with recipient/chat lists. The grammar MUST be checked against the real legacy file before implementation.
