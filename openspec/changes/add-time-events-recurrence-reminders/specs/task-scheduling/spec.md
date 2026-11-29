@@ -58,6 +58,14 @@ The system MUST represent a recurring task as a series definition with stable oc
 - **AND** the next occurrence remains on its original scheduled date
 - **AND** the series is not shifted or backfilled
 
+#### Scenario: Expire a date-only occurrence
+
+- **WHEN** an occurrence has a due date but no due time
+- **AND** the end of that local date passes in the project timezone without completion
+- **THEN** the occurrence is automatically marked skipped
+- **AND** the skipped outcome is retained in occurrence history
+- **AND** the next occurrence remains on its original scheduled date
+
 #### Scenario: Edit one occurrence
 
 - **WHEN** a user edits one generated occurrence
