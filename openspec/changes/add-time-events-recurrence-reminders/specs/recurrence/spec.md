@@ -8,7 +8,7 @@ This capability defines the supported recurring schedule grammar and the stable 
 
 ### Requirement: Validate a documented recurrence subset
 
-The system MUST support DAILY, WEEKLY with BYDAY, and MONTHLY with BYMONTHDAY rules, plus WEEKDAYS and WEEKEND input aliases. COUNT and UNTIL MUST be mutually exclusive. Unsupported recurrence components MUST be rejected with a stable error; the system MUST NOT claim full RFC 5545 compatibility.
+The system MUST support DAILY, WEEKLY with BYDAY, and MONTHLY with BYMONTHDAY rules, plus WEEKDAYS and WEEKEND input aliases. WEEKDAYS MUST exclude public holidays according to the configured project country/region holiday calendar. COUNT and UNTIL MUST be mutually exclusive. Unsupported recurrence components MUST be rejected with a stable error; the system MUST NOT claim full RFC 5545 compatibility.
 
 #### Scenario: Apply COUNT inclusively
 
@@ -27,6 +27,13 @@ The system MUST support DAILY, WEEKLY with BYDAY, and MONTHLY with BYMONTHDAY ru
 - **WHEN** a user creates a recurring task with a weekly rule on a Wednesday and selects Monday
 - **THEN** the first occurrence is scheduled for the upcoming Monday
 - **AND** the task creation date is not added as an occurrence
+
+#### Scenario: Exclude public holidays from weekdays
+
+- **WHEN** a recurring task is configured for WEEKDAYS
+- **AND** a date is a public holiday in the configured project country/region
+- **THEN** no occurrence is generated for that holiday
+- **AND** normal weekday occurrences continue on other non-holiday weekdays
 
 #### Scenario: Expand a weekly rule
 
