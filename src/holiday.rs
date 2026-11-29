@@ -678,8 +678,17 @@ mod tests {
       {"date":"2026-04-02","name":"School Day","countryCode":"ES","nationalHoliday":true,"subdivisionCodes":null,"holidayTypes":["School"]}
     ]"#;
 
+    const NATIONAL_PAYLOAD: &str = r#"[
+      {"date":"2026-01-01","name":"New Year","countryCode":"ES","nationalHoliday":true,"subdivisionCodes":null,"holidayTypes":["Public"]}
+    ]"#;
+
     fn parse(subdivision: Option<&str>) -> HolidayDataset {
-        parse_api_payload(PAYLOAD.as_bytes(), "ES", subdivision, 2026).unwrap()
+        let payload = if subdivision.is_some() {
+            PAYLOAD
+        } else {
+            NATIONAL_PAYLOAD
+        };
+        parse_api_payload(payload.as_bytes(), "ES", subdivision, 2026).unwrap()
     }
 
     #[test]
@@ -753,6 +762,28 @@ mod tests {
     }
 
     #[test]
+    fn country_only_dataset_requires_confirmation_when_regional_public_holidays_exist() {
+        assert_eq!(
+            parse_api_payload(PAYLOAD.as_bytes(), "ES", None, 2026)
+                .unwrap_err()
+                .code(),
+            "holiday.region_required"
+        );
+    }
+
+    #[test]
+    fn valid_empty_source_dataset_still_confirms_full_year_coverage() {
+        let dataset = parse_api_payload(b"[]", "AQ", None, 2026).unwrap();
+        assert!(dataset.holidays.is_empty());
+        let calendar = dataset.to_calendar().unwrap();
+        assert!(calendar.dates.is_empty());
+        assert_eq!(
+            calendar.covered_from,
+            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
+        );
+    }
+
+    #[test]
     fn rejects_country_year_and_regional_coverage_mismatches() {
         let wrong_country = PAYLOAD.replace("\"countryCode\":\"ES\"", "\"countryCode\":\"PT\"");
         assert_eq!(
@@ -807,7 +838,7 @@ mod tests {
         let first_version = first.dataset_version.clone();
         install_dataset(root.path(), first).unwrap();
 
-        let changed_payload = PAYLOAD.replace("New Year", "New Year's Day");
+        let changed_payload = NATIONAL_PAYLOAD.replace("New Year", "New Year's Day");
         let second = parse_api_payload(changed_payload.as_bytes(), "ES", None, 2026).unwrap();
         let second_version = second.dataset_version.clone();
         assert_ne!(first_version, second_version);
