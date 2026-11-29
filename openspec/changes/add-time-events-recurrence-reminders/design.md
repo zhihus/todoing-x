@@ -62,9 +62,19 @@ Todoing emits a versioned JSON payload to a configured executable with fixed arg
 
 The payload includes a stable per-recipient idempotency key. A separate adapter may translate the generic payload to Telegram Bot API and must implement deduplication for that key. Todoing itself remains transport-agnostic.
 
+## Machine clients and agent access
+
+Agents are ordinary Todoing clients, not entities orchestrated by Todoing. Every task, event, recurrence, alarm, recipient, schedule-query and delivery operation required by this change MUST be available through the documented JSON API; equivalent non-interactive CLI commands MUST be provided where applicable. API calls MUST never block waiting for terminal input. When user intent is required (for example, choosing how to resolve a missing monthly date), return a structured needs_input result with a stable code, explanation, options and relevant context, and do not apply the unresolved mutation. Explicitly approved defaults remain applicable.
+
+Every mutation MUST carry a trusted actor context and request/correlation identity into the audit record. The audit MUST identify the actor and client, timestamp, operation, target and outcome; material changes MUST retain a structured before/after diff. Mutating API requests MUST support idempotency keys so retries cannot apply the same effect twice. Reusing a key with a different normalized payload MUST return a stable conflict error. API request idempotency is distinct from outbound delivery idempotency.
+
+Agents MUST be able to inspect delivery status/history and invoke manual retry for eligible failed deliveries. Retry MUST preserve the delivery's logical identity and delivery idempotency key while creating an auditable retry attempt. All operations remain project-scoped and subject to an explicit authorization policy. The concrete local authentication mechanism, actor identity trust boundary, permission matrix and confirmation policy remain open technical contracts; do not infer that every agent is automatically authorized for every operation.
+
+Todoing does not register, dispatch, schedule or supervise agents. Tick dispatches reminders only. Do not add agent registry, heartbeat, agent sessions, role orchestration, handoff or agent-run lifecycle to this change.
+
 ## API and storage
 
-Extend JSON API v1 additively. Keep the existing envelope and numeric `api_version: 1`. Add per-operation request/response schemas, capability discovery and stable error codes. New operations cover event/task scheduling, recurrence, alarms, agenda, busy/overlap, tick, acknowledgement, completion, snooze and skip.
+Extend JSON API v1 additively. Keep the existing envelope and numeric `api_version: 1`. Add per-operation request/response schemas, capability discovery and stable error codes. New operations cover event/task scheduling, recurrence, alarms, recipients, agenda, busy/overlap, tick, delivery status/history, acknowledgement, completion, snooze, skip and manual retry. All mutations support request-level idempotency and trusted actor attribution. Machine clients receive structured needs_input responses instead of interactive prompts.
 
 Use additive numbered SQLite migrations after inspecting the current migration head. Preserve existing rows and task invariants. All schedule and delivery state remains inside the project-local private `.todoing/` store.
 
