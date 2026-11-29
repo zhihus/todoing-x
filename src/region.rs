@@ -4,7 +4,7 @@ use serde::Serialize;
 ///
 /// Locale-derived values are candidates only. They are never authoritative
 /// country settings and must be confirmed before being persisted.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct SystemRegionDetection {
     pub country_code: Option<String>,
     pub subdivision_code: Option<String>,
@@ -175,4 +175,130 @@ mod tests {
         assert_eq!(result.confidence, RegionConfidence::Candidate);
         assert_eq!(result.status, RegionDetectionStatus::Candidate);
     }
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRegionConfig {
+    pub format_version: u32,
+    pub project_country_code: Option<String>,
+    pub project_subdivision_code: Option<String>,
+    pub system_region_at_init: SystemRegionDetection,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ProjectRegionStatus {
+    pub project_country_code: Option<String>,
+    pub project_subdivision_code: Option<String>,
+    pub current_system_region: SystemRegionDetection,
+    pub system_region_changed: bool,
+    pub warning: Option<String>,
+}
+
+impl ProjectRegionConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.format_version != 1 {
+            return Err(format!("unsupported region config format_version {}", self.format_version));
+        }
+        if let Some(country) = &self.project_country_code
+            && !is_iso_country_code(country)
+        {
+            return Err(format!("invalid ISO 3166-1 alpha-2 country code: {country}"));
+        }
+        if let Some(subdivision) = &self.project_subdivision_code {
+            let Some(country) = self.project_country_code.as_deref() else {
+                return Err("subdivision requires an explicit project country code".into());
+            };
+            let prefix = format!("{country}-");
+            if !subdivision.starts_with(&prefix) || subdivision.len() <= prefix.len() {
+                return Err(format!("invalid ISO 3166-2 subdivision code: {subdivision}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn initialize_project_region(
+    root: &std::path::Path,
+    requested_country_code: Option<&str>,
+    requested_subdivision_code: Option<&str>,
+) -> Result<ProjectRegionConfig, String> {
+    use std::io::Write;
+
+    let directory = root.join(".todoing");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let path = directory.join("region.toml");
+    if path.exists() {
+        let existing = read_project_region(root)?
+            .ok_or_else(|| "region configuration file disappeared".to_string())?;
+        if requested_country_code.is_some_and(|value| Some(value) != existing.project_country_code.as_deref())
+            || requested_subdivision_code.is_some_and(|value| Some(value) != existing.project_subdivision_code.as_deref())
+        {
+            return Err("existing project region is configured; refusing to replace it during init".into());
+        }
+        return Ok(existing);
+    }
+
+    let country = requested_country_code.map(str::to_ascii_uppercase);
+    let subdivision = requested_subdivision_code.map(str::to_ascii_uppercase);
+    let config = ProjectRegionConfig {
+        format_version: 1,
+        project_country_code: country,
+        project_subdivision_code: subdivision,
+        system_region_at_init: detect_system_region(),
+    };
+    config.validate()?;
+    let source = toml::to_string_pretty(&config).map_err(|error| error.to_string())?;
+    let mut temporary = tempfile::NamedTempFile::new_in(&directory).map_err(|error| error.to_string())?;
+    temporary.write_all(source.as_bytes()).map_err(|error| error.to_string())?;
+    temporary.as_file().sync_all().map_err(|error| error.to_string())?;
+    match temporary.persist_noclobber(&path) {
+        Ok(_) => Ok(config),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing = read_project_region(root)?
+                .ok_or_else(|| "region configuration file disappeared".to_string())?;
+            Ok(existing)
+        }
+        Err(error) => Err(error.error.to_string()),
+    }
+}
+
+pub fn read_project_region(
+    root: &std::path::Path,
+) -> Result<Option<ProjectRegionConfig>, String> {
+    let path = root.join(".todoing").join("region.toml");
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let config: ProjectRegionConfig = toml::from_str(&source).map_err(|error| error.to_string())?;
+    config.validate()?;
+    Ok(Some(config))
+}
+
+pub fn project_region_status(
+    root: &std::path::Path,
+) -> Result<Option<ProjectRegionStatus>, String> {
+    let Some(config) = read_project_region(root)? else {
+        return Ok(None);
+    };
+    let current = detect_system_region();
+    let initial = &config.system_region_at_init;
+    let changed = initial.country_code != current.country_code
+        || initial.subdivision_code != current.subdivision_code;
+    let warning = changed.then(|| {
+        format!(
+            "System region changed from {:?} to {:?}. Project region remains unchanged.",
+            initial.country_code, current.country_code
+        )
+    });
+    Ok(Some(ProjectRegionStatus {
+        project_country_code: config.project_country_code,
+        project_subdivision_code: config.project_subdivision_code,
+        current_system_region: current,
+        system_region_changed: changed,
+        warning,
+    }))
 }
