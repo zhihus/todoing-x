@@ -7,11 +7,12 @@ use crate::{
 use std::{fs, io::Write, path::Path};
 use tempfile::NamedTempFile;
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct InitializationReport {
     pub project_id: String,
     pub schema_version: u32,
     pub timezone_id: String,
+    pub region_detection: crate::region::SystemRegionDetection,
 }
 
 pub fn initialize(
@@ -44,6 +45,7 @@ pub fn initialize(
         project_id: store.project_id().as_str().to_owned(),
         schema_version: integrity.schema_version,
         timezone_id: timezone.project_timezone_id,
+        region_detection: crate::region::detect_system_region(),
     })
 }
 
