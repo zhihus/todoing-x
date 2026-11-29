@@ -542,6 +542,54 @@ mod tests {
     }
 
     #[test]
+    fn bounded_http_fetch_reads_payload_and_rejects_non_success_status() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let address = server.server_addr().to_ip().unwrap();
+        let thread = std::thread::spawn(move || {
+            let request = server.recv().unwrap();
+            request
+                .respond(tiny_http::Response::from_string(PAYLOAD))
+                .unwrap();
+        });
+        let payload = fetch_payload(&format!("http://{address}/holidays")).unwrap();
+        thread.join().unwrap();
+        assert_eq!(payload, PAYLOAD.as_bytes());
+
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let address = server.server_addr().to_ip().unwrap();
+        let thread = std::thread::spawn(move || {
+            let request = server.recv().unwrap();
+            request
+                .respond(
+                    tiny_http::Response::from_string("unavailable")
+                        .with_status_code(tiny_http::StatusCode(503)),
+                )
+                .unwrap();
+        });
+        assert_eq!(
+            fetch_payload(&format!("http://{address}/holidays")).unwrap_err().code(),
+            "holiday.source_unavailable"
+        );
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn bounded_http_fetch_rejects_oversized_response() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let address = server.server_addr().to_ip().unwrap();
+        let body = "x".repeat((MAX_RESPONSE_BYTES + 1) as usize);
+        let thread = std::thread::spawn(move || {
+            let request = server.recv().unwrap();
+            request.respond(tiny_http::Response::from_string(body)).unwrap();
+        });
+        assert_eq!(
+            fetch_payload(&format!("http://{address}/holidays")).unwrap_err().code(),
+            "holiday.dataset_invalid"
+        );
+        thread.join().unwrap();
+    }
+
+    #[test]
     fn filters_only_public_holidays_applicable_to_selected_region() {
         let national = parse(None);
         assert_eq!(national.holidays.len(), 1);
