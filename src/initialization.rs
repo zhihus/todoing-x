@@ -11,11 +11,13 @@ use tempfile::NamedTempFile;
 pub struct InitializationReport {
     pub project_id: String,
     pub schema_version: u32,
+    pub timezone_id: String,
 }
 
 pub fn initialize(
     root: &Path,
     requested_project_id: Option<ProjectId>,
+    requested_timezone_id: Option<&str>,
 ) -> Result<InitializationReport, StoreError> {
     crate::git_safety::protect_private_project_data(root)?;
     let todoing_dir = root.join(TODOING_DIR);
@@ -28,6 +30,8 @@ pub fn initialize(
 
     reject_legacy_store(root)?;
     ensure_project_config(&todoing_dir)?;
+    let timezone = crate::timezone::initialize_project_timezone(root, requested_timezone_id)
+        .map_err(|error| StoreError::InvalidConfig(error.to_string()))?;
 
     let project_id = match requested_project_id {
         Some(project_id) => project_id,
@@ -39,6 +43,7 @@ pub fn initialize(
     Ok(InitializationReport {
         project_id: store.project_id().as_str().to_owned(),
         schema_version: integrity.schema_version,
+        timezone_id: timezone.project_timezone_id,
     })
 }
 
@@ -115,7 +120,7 @@ mod tests {
     #[test]
     fn initializes_new_store_and_generates_project_id_when_omitted() {
         let root = tempdir().unwrap();
-        let report = initialize(root.path(), None).unwrap();
+        let report = initialize(root.path(), None, None).unwrap();
         assert!(report.project_id.starts_with("p-"));
         assert_eq!(report.project_id.len(), 34);
         assert_eq!(report.schema_version, 5);
@@ -136,7 +141,7 @@ mod tests {
         let source = ProjectConfig::default().to_toml().unwrap();
         fs::write(&config_path, &source).unwrap();
 
-        initialize(root.path(), Some(ProjectId::new("test-project").unwrap())).unwrap();
+        initialize(root.path(), Some(ProjectId::new("test-project").unwrap()), None).unwrap();
 
         assert_eq!(fs::read_to_string(config_path).unwrap(), source);
     }
@@ -149,7 +154,7 @@ mod tests {
         fs::write(config_dir.join("config.toml"), "not = [valid").unwrap();
 
         assert!(matches!(
-            initialize(root.path(), Some(ProjectId::new("test-project").unwrap())),
+            initialize(root.path(), Some(ProjectId::new("test-project").unwrap()), None),
             Err(StoreError::InvalidConfig(_))
         ));
         assert!(!config_dir.join("todoing.db").exists());
@@ -161,7 +166,7 @@ mod tests {
         let id = ProjectId::new("test-project").unwrap();
         Store::initialize(root.path(), id.clone()).unwrap();
         assert!(matches!(
-            initialize(root.path(), Some(id)),
+            initialize(root.path(), Some(id), None),
             Err(StoreError::AlreadyExists(_))
         ));
     }
@@ -173,12 +178,12 @@ mod tests {
         let root_b = root.path().to_path_buf();
 
         let first = std::thread::spawn(move || {
-            initialize(&root_a, Some(ProjectId::new("project-a").unwrap()))
+            initialize(&root_a, Some(ProjectId::new("project-a").unwrap()), None)
                 .map(|report| report.project_id)
                 .map_err(|error| error.to_string())
         });
         let second = std::thread::spawn(move || {
-            initialize(&root_b, Some(ProjectId::new("project-b").unwrap()))
+            initialize(&root_b, Some(ProjectId::new("project-b").unwrap()), None)
                 .map(|report| report.project_id)
                 .map_err(|error| error.to_string())
         });
@@ -208,7 +213,7 @@ mod tests {
         fs::write(tasks.join("1.md"), "legacy task").unwrap();
 
         assert!(matches!(
-            initialize(root.path(), Some(ProjectId::new("test-project").unwrap())),
+            initialize(root.path(), Some(ProjectId::new("test-project").unwrap()), None),
             Err(StoreError::InvalidTask(_))
         ));
         assert!(!root.path().join(TODOING_DIR).join("todoing.db").exists());
