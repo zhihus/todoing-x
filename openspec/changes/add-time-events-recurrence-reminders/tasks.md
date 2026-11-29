@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-Schema v4 implementation and verification are complete; Windows/Linux CI Run #752 passed. Schema v5 adds event participants and immutable event history. Task temporal and calendar event API implementation added; CI verification pending for the task temporal and calendar API operations; latest implementation commit is `54f9889`. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The timezone lifecycle implementation is verified on Windows and Linux by CI Run #46268532559 (`b1d962c`); OpenSpec validation passed. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
 
 ### 1. Tests first
 
@@ -46,9 +46,9 @@ Schema v4 implementation and verification are complete; Windows/Linux CI Run #75
 
 ### 3. Verification and completion
 
-- [ ] Run OpenSpec validation after specification changes.
-- [ ] Run formatting, linting and the full Rust test suite.
-- [ ] Run relevant integration tests on Windows and Linux.
+- [x] Run OpenSpec validation after specification changes (CI Run #46268532559).
+- [x] Run formatting, Clippy and the full Rust test suite on Windows and Linux (CI Run #46268532559).
+- [x] Run relevant Windows and Linux CI integration, release-build, install and smoke-test jobs (CI Run #46268532559).
 - [ ] Verify API v1 compatibility with existing contract fixtures.
 - [ ] Verify migration using a copy of a representative pre-change v3 database; preserve the source snapshot.
 - [ ] Verify repeated and concurrent `todoing tick` runs do not create duplicate deliveries or recovery summaries.
