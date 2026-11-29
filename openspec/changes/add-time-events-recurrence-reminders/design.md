@@ -115,3 +115,19 @@ Agents are ordinary clients of Todoing and must be able to use the complete task
 - An authorized agent proceeds without a separate confirmation when the applicable domain rule determines one unambiguous result.
 - A recurrence-series edit follows its selected scope and boundary rules. If the treatment of any affected occurrence is not uniquely determined, return structured `needs_input`; do not partially update the rule or occurrences.
 - This is not an agent approval workflow. Todoing remains a client-facing domain service, not an agent orchestrator.
+
+
+## Resolved technical contracts
+
+The normative decisions T1–T11 are in docs/architecture/time-events-decisions.md.
+
+- Recurrence remains a constrained subset, not full RFC 5545. DTSTART is included when matching and counts as occurrence one. COUNT and UNTIL are inclusive and mutually exclusive. EXDATE suppresses an occurrence unless a specific override exists; override wins and preserves the original recurrence ID.
+- Materialized future occurrences, overrides and planned deliveries remain unchanged after series edits. The new rule applies only beyond the preserved materialized horizon and selected boundary. The client previews the affected set. Ambiguity returns needs_input with no mutation.
+- Holiday data is local and versioned by country/region/year. Missing coverage returns needs_input. Source and license must be selected before implementation.
+- Retry uses the agreed sequence 1/5/15/30 minutes, then 1/2/4/8/16 hours; 10 total attempts. Network, timeout, HTTP 408/429/5xx are transient; other 4xx and invalid configuration are permanent unless the adapter explicitly classifies otherwise. Exhausted records remain in dead-letter history. Manual retry is auditable and retains logical delivery identity/key.
+- Recovery summaries are per recipient with deterministic identity. Partial success never resends to successful recipients. Fallback occurs only after terminal failure, on an explicitly configured channel, with one hop and no recursion.
+- Sink contract is todoing.sink.v1. Executables require absolute allowlisted paths and argument arrays; no shell. Webhooks require HTTPS and explicit host allowlisting; private/reserved destinations are blocked after DNS resolution and on every request. Secrets are referenced, not logged or persisted in plaintext.
+- Import is UTF-8, strict, preview-first and non-destructive; exact grammar must be checked against the real source file.
+- SQLite changes are additive and transactional. The actual migration head must be inspected in source; sqlite-schema-v1.sql is only the v1 baseline.
+- Local OS permissions are the initial trust boundary; actor_id is attribution, not authentication. No network API exposure is introduced.
+- Windows and Linux are mandatory targets; migration recovery uses a verified snapshot, not assumed reverse SQL.
