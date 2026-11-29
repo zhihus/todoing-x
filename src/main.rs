@@ -2061,7 +2061,8 @@ fn run_sqlite(cli: Cli) {
                     format!(
                         "Project region set to {}{}.",
                         config.project_country_code.as_deref().unwrap_or("unknown"),
-                        config.project_subdivision_code
+                        config
+                            .project_subdivision_code
                             .as_deref()
                             .map(|code| format!(" ({code})"))
                             .unwrap_or_default()
@@ -2088,7 +2089,8 @@ fn run_sqlite(cli: Cli) {
                     format!(
                         "Project region: {}{}; system region changed: {}.",
                         status.project_country_code.as_deref().unwrap_or("unknown"),
-                        status.project_subdivision_code
+                        status
+                            .project_subdivision_code
                             .as_deref()
                             .map(|code| format!(" ({code})"))
                             .unwrap_or_default(),
@@ -2288,10 +2290,11 @@ mod sqlite_cli_tests {
         .unwrap();
         match parsed.command {
             Some(Commands::Region(RegionArgs {
-                command: RegionCommands::Set {
-                    country_code,
-                    subdivision_code,
-                },
+                command:
+                    RegionCommands::Set {
+                        country_code,
+                        subdivision_code,
+                    },
             })) => {
                 assert_eq!(country_code, "ES");
                 assert_eq!(subdivision_code.as_deref(), Some("ES-MD"));
