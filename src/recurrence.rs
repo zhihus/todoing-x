@@ -226,7 +226,10 @@ impl RecurrenceRule {
                     }
                     Frequency::MonthlyDay { day }
                 } else {
-                    let (ordinal, weekday) = parse_ordinal_weekday(byday.as_deref().unwrap())?;
+                    let value = byday.ok_or_else(|| {
+                        RecurrenceError::InvalidRule("MONTHLY requires BYDAY or BYMONTHDAY".into())
+                    })?;
+                    let (ordinal, weekday) = parse_ordinal_weekday(&value)?;
                     Frequency::MonthlyOrdinalWeekday { ordinal, weekday }
                 }
             }
