@@ -166,17 +166,41 @@ The system MUST distinguish delivery, acknowledgement, completion, snooze and sk
 
 Network failures, timeouts and HTTP 408/429/5xx MUST be classified as transient. Other HTTP 4xx, invalid configuration and invalid recipients MUST be permanent unless an adapter returns an explicit classification. After the tenth total attempt, the delivery MUST enter failed/dead-letter state; its record and attempt history MUST be retained. Manual retry MUST create an auditable retry cycle for the same logical delivery and preserve its idempotency key.
 
+#### Scenario: Retain a permanently failed delivery
+
+- **WHEN** a sink returns a permanent error
+- **THEN** the delivery enters failed/dead-letter state without another automatic attempt
+- **AND** its error classification and complete attempt history remain available
+
 ### Requirement: Isolate recovery summary partial success
 
 A recovery summary MUST have a deterministic identity derived from its recovery window and recipient. Each recipient's summary delivery MUST be independent. A successful recipient MUST NOT receive the summary again because another recipient failed; only unsuccessful recipient deliveries may be retried, using their original summary identity and key.
+
+#### Scenario: One recovery recipient fails
+
+- **WHEN** a recovery summary succeeds for one recipient and fails for another
+- **THEN** the successful recipient remains delivered
+- **AND** only the failed recipient is retried with its original summary identity
 
 ### Requirement: Bound fallback delivery
 
 Fallback MUST run only after the primary delivery reaches terminal failed state, and only through an explicitly configured channel. Fallback MUST be one hop, have its own delivery history and idempotency key, and MUST NOT trigger another fallback if it fails.
 
+#### Scenario: Fallback delivery fails
+
+- **WHEN** the configured fallback channel also fails
+- **THEN** Todoing records the fallback failure
+- **AND** does not create another fallback delivery
+
 ### Requirement: Enforce the versioned sink security contract
 
 The sink contract MUST be versioned as todoing.sink.v1. Executables MUST use absolute allowlisted paths and separate argument arrays without shell interpretation. Webhooks MUST use HTTPS and an explicit host allowlist; loopback, private, link-local, multicast and reserved IP destinations MUST be blocked after DNS resolution and on every request. Timeouts and response-size limits are mandatory. Secrets MUST be referenced through environment/secret references and MUST NOT be stored in plaintext configuration or logs.
+
+#### Scenario: Reject an unsafe webhook destination
+
+- **WHEN** a configured webhook resolves to a loopback, private, link-local, multicast or reserved IP address
+- **THEN** Todoing rejects the request before sending data
+- **AND** records a safe configuration error without exposing secrets
 
 
 ### Requirement: Apply retry limits per retry cycle
@@ -206,6 +230,18 @@ A recovery batch MUST cover the half-open interval `(last_successful_tick_at, cu
 
 Every sink request MUST include schema, delivery/idempotency/attempt/cycle IDs, kind, project/alarm/entity/occurrence IDs, scheduled instant, IANA timezone, text, opaque recipient and creation timestamp. The response MUST be a versioned JSON object with accepted, classification, stable error code and safe diagnostic fields. Executable stdout MUST contain only the response JSON; stderr is diagnostic only. Executables MUST use absolute allowlisted paths, fixed argument arrays and no shell. Default limits: 30-second executable timeout, 256 KiB request and 64 KiB response. Webhooks MUST use HTTPS, host allowlist, TLS validation, no redirects by default, per-request DNS/IP validation and SSRF blocking; limits are 15-second timeout, 256 KiB request and 64 KiB response. Secrets MUST be injected by reference and never stored or logged in plaintext.
 
+#### Scenario: Reject an invalid sink response
+
+- **WHEN** a sink returns malformed JSON or omits required response fields
+- **THEN** Todoing classifies the attempt as a sink protocol failure
+- **AND** stores a safe diagnostic without treating the delivery as accepted
+
 ### Requirement: Bound fallback to one transition
 
 A fallback delivery MUST be created only after the primary delivery reaches terminal failed state and only when an explicit fallback sink is configured. It MUST have separate history and idempotency key. A fallback failure MUST NOT create another fallback.
+
+#### Scenario: Do not chain fallback deliveries
+
+- **WHEN** a fallback delivery reaches terminal failed state
+- **THEN** its failure is retained in history
+- **AND** no further delivery is created
