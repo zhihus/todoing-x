@@ -116,3 +116,18 @@
 - [x] Agent performs an operation without asking only when the applicable rule and authorization determine one unambiguous outcome.
 - [x] Series edits follow the approved scopes and boundary rules. If the result is ambiguous or a required rule is not defined, ask the user through `needs_input`; no partial or speculative mutation is allowed.
 - [ ] Architect to specify deterministic series-edit rules and identify every unresolved branch before implementation.
+
+
+## Architect-resolved technical contracts (2026-11-29)
+
+- [x] Define constrained recurrence grammar and DTSTART/COUNT/UNTIL/EXDATE/override semantics; no full RFC 5545 claim.
+- [x] Preserve materialized future occurrences and overrides during series edits; preview exact impact and return needs_input on ambiguity.
+- [x] Define local versioned holiday-calendar behavior; source/license and missing coverage remain implementation blockers.
+- [x] Define retry classification, exact backoff, dead-letter retention and manual retry identity.
+- [x] Define per-recipient recovery-summary identity and partial-success behavior.
+- [x] Define one-hop fallback activation and loop prevention.
+- [x] Define sink v1 contract, executable/webhook allowlists, SSRF protections and secret references.
+- [x] Define strict preview-first import and deduplication requirements; exact line grammar awaits comparison with source reminders.txt.
+- [x] Define additive transactional migration/API rules and index requirements; actual migration-head audit remains a pre-implementation blocker.
+- [x] Define local OS trust boundary, actor attribution, permission separation and audit requirements.
+- [x] Define Windows/Linux migration acceptance and snapshot-based recovery.
