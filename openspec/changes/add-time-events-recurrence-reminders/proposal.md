@@ -9,8 +9,10 @@ Todoing currently stores tasks but does not own a schedule or durable reminder l
 - Extend tasks with planned start, deadline, end, all-day and time-zone semantics.
 - Add first-class calendar events, separate from tasks.
 - Add bounded recurrence support, stable occurrence identity, exceptions and per-occurrence overrides.
+- Present a recurring task as one task/series; maintain independent occurrence instances, statuses and history internally.
 - Add multiple alarms, recipient routing data and explicit busy policies.
 - Add durable per-recipient reminder delivery, retries, acknowledgement, completion, snooze and skip.
+- Add a recovery summary: after downtime, send one separate message per configured recipient summarizing the number of missed reminders and reasons, rather than replaying each stale reminder individually.
 - Add agenda, next-alarm, busy and overlap queries for CLI and JSON API v1.
 - Add `todoing tick` as the initial scheduler entry point; the operating system invokes it. No daemon is required initially.
 - Keep message transport external through a configured command or webhook. Todoing owns scheduling decisions, not Telegram or another messaging provider.
@@ -30,18 +32,14 @@ This proposal expands Todoing from a task-only store into a project-local task a
 - No full RFC 5545 recurrence implementation.
 - No central database shared by unrelated projects.
 
-## Decisions and open questions
+## Accepted decisions
 
-The proposed architecture is in `docs/architecture/time-events-recurrence-reminders.md`. Before implementation approval, explicitly settle:
-- whether the default timezone remains `Europe/Ulyanovsk` or is configurable per project and how it is initialized;
-- DST gap/overlap resolution policy;
-- recurrence-series behavior when a recurring task occurrence is completed, cancelled, reopened or edited;
-- whether conflict detection defaults to allow-and-report or reject;
-- catch-up window and retry/backoff defaults;
-- exact sink configuration and security allow-list;
-- whether one recipient delivery is the unit of idempotency (proposed) and how sink deduplication is documented.
-
-Preliminary values in the architecture document are not accepted defaults until these gates are resolved.
+- **Timezone discovery:** detect the user's country/region settings and current timezone from the operating system during project initialization. Use the OS timezone identifier, mapped to an IANA TZID, as the authoritative source for local time rules. Use the IANA timezone database so region-specific rules apply where they differ from country-wide assumptions. Do not hard-code a country or timezone. If the OS settings do not identify a reliable timezone, ask the user instead of guessing.
+- **DST:** apply the transition rules of the detected IANA TZID, including regional exceptions. The exact deterministic resolution of nonexistent and ambiguous local wall times remains an implementation contract to specify and test; do not infer it from country alone.
+- **Recurring tasks:** one logical task/series in the user-facing interface, with separate occurrence instances internally. Each occurrence has its own status and history. Completing, skipping or rescheduling one occurrence does not complete or alter other occurrences or the recurrence rule unless the user explicitly edits the series.
+- **Conflicts:** allow overlapping schedule items and return a warning with conflict details. Keep conflict detection/reporting separable so the algorithm can be refined later; do not reject creation by default.
+- **Recovery after downtime:** do not replay every stale reminder individually. Send one separate recovery summary per recipient, reporting the count of missed reminders and the reason(s) they were missed. Preserve individual missed-delivery records for audit.
+- **Idempotency:** use a stable idempotency key for each logical alarm-occurrence-recipient delivery. Retries reuse the same key. The external sink/adapter is responsible for deduplicating repeated requests with that key.
 
 ## Compatibility and safety
 
@@ -49,5 +47,5 @@ Preliminary values in the architecture document are not accepted defaults until 
 - API v1 envelope remains numeric `api_version: 1`; new operations are additive.
 - SQLite migrations MUST preserve task IDs, versions, history, locks and existing project identity.
 - No existing user data may be deleted or silently rewritten.
-- Delivery is at-least-once. A sink must deduplicate the stable idempotency key to provide effectively-once user-visible delivery.
+- Delivery to the external sink is at-least-once. Stable sink-side deduplication provides effectively-once user-visible delivery where supported.
 - Project schedule data remains local and private under `.todoing/`; it must never be committed to Git.
