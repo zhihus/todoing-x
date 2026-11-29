@@ -785,6 +785,20 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     let report = store.verify().unwrap();
     assert_eq!(report.schema_version, 3);
 
+    let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
+        .collect::<Vec<_>>();
+    assert_eq!(backup_files.len(), 1);
+    let backup_name = backup_files[0].file_name().unwrap().to_string_lossy();
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(todoing_dir.join("backups").join(format!("{backup_name}.manifest.json"))).unwrap()
+    ).unwrap();
+    assert_eq!(manifest["from_schema_version"], 2);
+    assert_eq!(manifest["to_schema_version"], 3);
+
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
     let legacy_version_diff = repository
         .compare_versions(TaskId::new(42).unwrap(), 1, 1)
