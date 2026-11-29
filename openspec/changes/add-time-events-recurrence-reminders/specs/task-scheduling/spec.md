@@ -50,6 +50,28 @@ The system MUST represent a recurring task as a series definition with stable oc
 - **THEN** the system stores an override keyed by its original recurrence identity
 - **AND** moving the occurrence does not change that identity
 
+### Requirement: Support recurring series edit scopes and pause lifecycle
+
+The system MUST let a client edit one occurrence, the selected occurrence and all subsequent occurrences, or the whole series. Editing the series MUST update future occurrences while preserving completed occurrence history. A series MUST support pause, resume and finish actions. While paused, no new occurrences or alarms are generated. Resume MUST continue from the original calendar rule without backfilling missed occurrences. Finishing a series MUST stop future generation while retaining history.
+
+#### Scenario: Pause and resume a series
+
+- **WHEN** a client pauses a recurring task series
+- **THEN** no new occurrences or alarms are generated while paused
+- **AND** when resumed, recurrence continues from the original calendar rule without creating past missed occurrences
+
+#### Scenario: Finish a series
+
+- **WHEN** a client finishes a recurring series
+- **THEN** no future occurrences are generated
+- **AND** all existing history is retained
+
+#### Scenario: Edit the whole series
+
+- **WHEN** a client edits the whole series
+- **THEN** the recurrence rule and future occurrences are recalculated
+- **AND** completed occurrence history remains unchanged
+
 ### Requirement: Preserve task history and version semantics
 
 Temporal task mutations MUST participate in the existing atomic task mutation, version and append-only history contract. Each persisted occurrence MUST expose its series identity and occurrence identity.
