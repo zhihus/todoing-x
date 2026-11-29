@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-SQLite schema v4–v10, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 10`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed expansion, date-native all-day expansion, date overrides, EXDATE/status, durable occurrences and agenda/busy integration are implemented; see checked tasks below. CI Run #46298168298 passed OpenSpec and JSON Schema validation, formatting, Clippy, full Rust tests, SQLite locking, and Linux/Windows release packaging and smoke tests. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`; single-occurrence override and series preview/commit responsibilities are explicitly separated. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+SQLite schema v4–v11, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 11`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed/all-day expansion, single-occurrence override, both series-edit scopes, segment lineage/activation, EXDATE/status, durable occurrences and agenda/busy integration are implemented. CI Run #46307350324 passed OpenSpec validation, formatting, Clippy, full Rust tests, SQLite locking, Linux/Windows release packaging and smoke tests. Architecture and product decisions are closed; single-occurrence override and series preview/commit responsibilities remain separate. The remaining work is in reminders/delivery, scheduler, security and other unchecked tasks; no further product approval is required for decisions already recorded.
 
 ### 1. Tests first
 
@@ -11,17 +11,17 @@ SQLite schema v4–v10, task temporal/calendar event API, IANA timezone initiali
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
 - [x] Add unit tests for date-native all-day recurrence expansion: exclusive query end, exclusive occurrence end, duration, COUNT and EXDATE.
 - [x] Add API/storage tests for durable all-day occurrence creation, bounded materialization, local-date identity, repeated-expansion idempotency, date overrides, exclusion, status transitions, agenda and busy intervals. Busy fixture explicitly enables `time_blocking`; task default remains false.
-- [ ] Add focused tests proving single-occurrence override and series-edit preview/commit are separate paths: override changes exactly one occurrence; preview is read-only; commit accepts only the exact non-stale proposal; stale/ambiguous previews cause no mutation.
-- [x] Add schema v10 linked recurrence-segment metadata and root-only task/event uniqueness; existing occurrences remain attached to their original segment.
-- [ ] Implement read-only `recurrence.series.edit.preview` for `this_and_following` and `series` scopes with deterministic fingerprint and pinned/new occurrence preview; single-occurrence edits remain on the existing override API.
-- [ ] Implement transactional `recurrence.series.edit.commit` with stale-preview recheck, idempotency, append-only audit, and no physical deletion.
+- [x] Add focused tests proving single-occurrence override and series-edit preview/commit are separate paths: override changes exactly one occurrence; preview is read-only; commit accepts only the exact non-stale proposal; stale/ambiguous previews cause no mutation.
+- [x] Add schema v10 linked recurrence-segment metadata and root-only task/event uniqueness; schema v11 adds segment activation; existing occurrences remain attached to their original segment.
+- [x] Implement read-only `recurrence.series.edit.preview` for `this_and_following` and `series` scopes with deterministic fingerprint and pinned/new occurrence preview; single-occurrence edits remain on the existing override API.
+- [x] Implement transactional `recurrence.series.edit.commit` with stale-preview recheck, exact-request idempotency, append-only audit, and no physical deletion.
 - [x] Keep one-occurrence edits on the existing `recurrence.occurrence.override` operation; series preview/commit does not expose a duplicate occurrence scope.
-- [ ] Implement this-and-following edits using the selected last-unchanged original recurrence ID; pin all already materialized occurrences, including those after the boundary.
-- [ ] Implement whole-series edits while pinning every already-materialized occurrence, override, EXDATE, planned delivery, and lifecycle history.
+- [x] Implement this-and-following edits using the selected last-unchanged original recurrence ID; pin all already materialized occurrences, including those after the boundary. Repeated splits are restricted to the latest active segment.
+- [x] Implement whole-series edits while pinning every already-materialized occurrence, override, EXDATE, planned delivery, and lifecycle history. Prior child segments are deactivated, not deleted.
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
 - [x] Add recurring task series identity, independent occurrence lifecycle/history, EXDATE/override behavior and idempotent bounded timed-expansion tests.
-- [ ] Add preview/commit tests for both series scopes (`this_and_following`, `series`), including all-day dates, DST, bounded expansion and stale-preview rejection.
-- [ ] Add tests proving completed history and materialized future occurrences/overrides are preserved during series edits; ambiguous edits return `needs_input` without mutation.
+- [x] Add preview/commit tests for both series scopes (`this_and_following`, `series`), including all-day dates, DST gap resolution, bounded expansion, invalid boundary and stale-preview rejection.
+- [x] Add tests proving completed/in-progress history and materialized future occurrences/overrides are preserved during series edits; ambiguous edits return `needs_input` without mutation.
 - [x] Add focused agenda, busy interval, half-open overlap and non-blocking mutation-warning API tests. Continuous-defer behavior remains pending.
 - [ ] Add alarm planning, recipient snapshots, per-recipient partial-success and stable delivery-idempotency tests.
 - [ ] Add recovery-window, summary aggregation, atomic watermark and duplicate-summary prevention tests.
@@ -48,7 +48,7 @@ SQLite schema v4–v10, task temporal/calendar event API, IANA timezone initiali
 - [x] Implement constrained recurrence parsing, timed expansion, stable occurrence identity, EXDATE/override operations, occurrence lifecycle/history and idempotent bounded timed-series expansion.
 - [x] Implement all-day recurrence API creation, bounded expansion/materialization, local-date override, exclusion and status operations using start_date/end_date (not UTC timestamps). Schema v9 enforces strict date-only override shape.
 - [x] Integrate materialized all-day occurrences into agenda and busy interval queries; local dates resolve through the series IANA timezone and DST resolver.
-- [ ] Implement `recurrence.series.edit.preview/commit` for `this_and_following` and `series` scopes only; single-occurrence edits remain exclusively on `recurrence.occurrence.override`.
+- [x] Implement `recurrence.series.edit.preview/commit` for `this_and_following` and `series` scopes only; single-occurrence edits remain exclusively on `recurrence.occurrence.override`.
 - [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration includes materialized timed and all-day occurrences; bounded series expansion is an explicit operation, not yet scheduler-driven.
 - [x] Implement holiday dataset download, local versioning and explicit refresh. Nager.Date coverage for each configured project country/region and supported year remains a separate verification task; enable holiday-based WEEKDAYS only where coverage is confirmed, otherwise fail closed with `holiday.coverage_missing`.
 - [x] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
@@ -64,7 +64,7 @@ SQLite schema v4–v10, task temporal/calendar event API, IANA timezone initiali
 - [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
 - [ ] Implement trusted local actor context, role permissions, OS ACL enforcement and mutation audit.
 - [ ] Implement request-level idempotency and the complete non-interactive CLI/JSON API v1, including capability discovery and structured `needs_input`.
-- [ ] Update user, API, architecture and migration documentation. Architecture contract now documents schema v8/v9 and the `time_blocking` prerequisite; remaining user and migration docs are pending.
+- [ ] Finish user-facing documentation and migration/recovery guidance. API and architecture documentation now cover series preview/commit, schema v10/v11 segment behavior and the `time_blocking` prerequisite.
 
 ### 3. Verification and completion
 
