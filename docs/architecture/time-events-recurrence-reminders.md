@@ -1,6 +1,6 @@
 # Architecture: Time, Events, Recurrence and Reminders
 
-**Status:** Proposed architecture — requires product/architecture approval before implementation.  
+**Status:** Product boundary approved 2026-11-29; architecture baseline remains subject to unresolved technical contracts before implementation.  
 **Date:** 2026-11-29  
 **Scope:** Extension of Todoing Core (Rust, SQLite, CLI and JSON API).  
 **Related documents:** `target-architecture.md`, `implementation-contract.md`, `decisions.md`.  
@@ -12,7 +12,7 @@ Todoing becomes the single local source of truth for tasks, scheduled events, re
 
 The delivery transport remains external. Todoing decides **what is due, when, for whom and with what policy**; a configured command or webhook performs delivery. Todoing does not contain Telegram-specific code, cloud dependencies, a mobile client, calendar synchronization or a mandatory MCP layer.
 
-This is a material expansion of the current task-only product boundary. The accepted decision in `decisions.md` §1 (“Todoing manages tasks only”) must be explicitly superseded before implementation.
+This is a material expansion of the former task-only product boundary. The product owner approved project-local tasks, events and schedules on 2026-11-29; `docs/architecture/decisions.md` §1 records the superseding boundary.
 
 ## 2. Core architectural decisions
 
@@ -406,22 +406,22 @@ Estimates are rough engineering ranges for one experienced Rust developer; they 
 9. **Single-user assumption:** recipients are not Todoing accounts. No authentication or multi-user authorization is implied.
 10. **Scope expansion:** this is a substantial new product capability, not a small task-field addition. Keep the delivery stages independently releasable.
 
-## 14. Decisions required before implementation
+## 14. Unresolved technical contracts before implementation
 
-The following are approval gates, not implementation details:
+The product-boundary approval and behavioral decisions are complete. The following items are engineering contracts, not questions to reopen with the product owner unless technical analysis finds a genuine product ambiguity:
 
-1. Supersede the current “tasks only” responsibility boundary and authorize events/reminders as core Todoing domains.
-2. Confirm separate `tasks` and `events` tables.
-3. Confirm `<project_iana_tzid>` as the project default timezone, with per-entity IANA TZID.
-4. Confirm DST gap/overlap behavior.
-5. Confirm whether scheduled tasks block time by default or only with explicit `blocks_time=true`.
-6. Confirm default conflict policy (`allow` with conflict report vs `reject`).
-7. Confirm tick-first scheduling (no daemon in the first release).
-8. Confirm at-least-once delivery with sink idempotency requirement.
-9. Confirm the recipient/routing-key storage and secret-handling policy.
-10. Confirm whether task temporal fields belong in task version snapshots (recommended: yes).
+1. Final recurrence grammar: DTSTART semantics, COUNT/UNTIL inclusivity, EXDATE/override precedence and ordinal-weekday syntax.
+2. Series edits: treatment of already materialized but incomplete future occurrences when the rule or boundary changes.
+3. Holiday calendar: source, regional coverage, update policy and behavior when data is unavailable or incomplete.
+4. Delivery retries: exact delay schedule, transient/permanent error classification, dead-letter behavior and manual retry semantics.
+5. Recovery summaries: aggregation and retry identity when delivery succeeds for only some recipients.
+6. Sink contract: payload schema/versioning, executable and URL allowlists, SSRF defenses and secret injection.
+7. Legacy import: exact `reminders.txt` grammar and deterministic deduplication key.
+8. Storage/API: inspect actual migration head; finalize DDL, indexes, schemas and stable error codes.
+9. Machine identity/security: local authentication, trusted actor identity, project-scoped permission matrix and audit contract.
+10. Platform acceptance: Windows/Linux matrix and migration rollback/recovery behavior.
 
-This document remains a proposal until the product-boundary change is explicitly approved. The accepted behavioral decisions are recorded in `docs/architecture/time-events-decisions.md`; unresolved technical contracts remain listed there and in the OpenSpec tasks.
+The full tracked list is in `docs/architecture/time-events-decisions.md` and `openspec/changes/add-time-events-recurrence-reminders/tasks.md`. Implementation remains blocked until these contracts and their tests are resolved; product approval is not pending.
 
 
 ## 12. Уточнения, согласованные владельцем продукта (2026-11-29)
@@ -446,11 +446,11 @@ This document remains a proposal until the product-boundary change is explicitly
 
 Текущий change делает Todoing системой задач/расписания, доступной агентам через CLI/JSON. Он **не** добавляет регистрацию и диспетчеризацию агентов, выбор исполнителя, agent heartbeat, управление разрешениями, approvals, независимый review, handoff или запуск агента по расписанию. `tick` отправляет уведомления и не запускает агента. Полный аудит находится в `docs/architecture/agent-autonomy-gap-analysis.md`.
 
-Пока владелец продукта явно не выбрал и не утвердил расширение границы, orchestration остаётся внешней ответственностью Manifest. Не добавлять фиктивные требования полного управления агентами в текущий change.
+Оркестрация остаётся внешней ответственностью Manifest. Не добавлять фиктивные требования полного управления агентами в текущий change.
 
 
 ## 12. Owner-approved decisions and agent boundary
 
 The product decisions recorded in `docs/architecture/time-events-decisions.md` supersede conflicting provisional text in earlier sections of this document. In particular, they define project timezone stability, DST gap/overlap resolution, monthly missing-date prompts, annual leap-day handling, series edit scopes, pause/resume/finish, allow-and-warn conflicts, recovery-summary boundaries, recipient snapshots, retry limits, alarm triggers, busy defaults, import, history retention and sink security.
 
-The current change does not implement full agent orchestration. It provides task/schedule data and machine operations to agent clients. Agent registration, dispatch, selection, permission enforcement, approvals, independent review, handoff and agent-run scheduling remain outside Todoing unless the product boundary is explicitly changed. See `docs/architecture/agent-autonomy-gap-analysis.md`.
+The current change does not implement full agent orchestration. It provides task/schedule data and machine operations to agent clients. Agent registration, dispatch, selection, permission enforcement, approvals, independent review, handoff and agent-run scheduling remain outside Todoing. Tasks are archived rather than physically deleted. Agents apply a domain rule without confirmation only when it determines one unambiguous result; otherwise they return `needs_input` and make no mutation. Authentication and the permission matrix remain technical contracts. See `docs/architecture/agent-autonomy-gap-analysis.md`.
