@@ -395,7 +395,7 @@ mod tests {
 
     fn date(value: &str) -> NaiveDate { NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap() }
 
-    fn expand(rule: &str, start: &str, end: &str, exdates: &[&str], monthly: MonthlyMissingDayPolicy, leap: LeapDayPolicy, holidays: Option<HashSet<NaiveDate>>) -> Result<Vec<NaiveDate>, RecurrenceError> {
+    fn expand(rule: &str, start: &str, end: &str, exdates: &[&str], monthly: MonthlyMissingDayPolicy, leap: LeapDayPolicy, holidays: Option<HolidayCalendar>) -> Result<ExpandedDates, RecurrenceError> {
         let parsed = RecurrenceRule::parse(rule)?;
         let exclusions = exdates.iter().map(|value| date(value)).collect();
         expand_dates(&parsed, date(start), date(start), date(end), &exclusions, monthly, leap, holidays.as_ref(), 100)
@@ -425,14 +425,14 @@ mod tests {
     fn count_includes_dtstart_and_exdate_does_not_extend_series() {
         let dates = expand("DAILY;COUNT=3", "2026-12-01", "2026-12-10", &["2026-12-02"],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap();
-        assert_eq!(dates, vec![date("2026-12-01"), date("2026-12-03")]);
+        assert_eq!(dates.dates, vec![date("2026-12-01"), date("2026-12-03")]);
     }
 
     #[test]
     fn until_is_inclusive() {
         let dates = expand("DAILY;UNTIL=2026-12-03", "2026-12-01", "2026-12-10", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap();
-        assert_eq!(dates, vec![date("2026-12-01"), date("2026-12-02"), date("2026-12-03")]);
+        assert_eq!(dates.dates, vec![date("2026-12-01"), date("2026-12-02"), date("2026-12-03")]);
     }
 
     #[test]
@@ -441,10 +441,10 @@ mod tests {
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap_err().code(), "recurrence.monthly_missing_day");
         let skipped = expand("MONTHLY;BYMONTHDAY=31", "2027-01-31", "2027-04-30", &[],
             MonthlyMissingDayPolicy::Skip, LeapDayPolicy::Ask, None).unwrap();
-        assert_eq!(skipped, vec![date("2027-01-31"), date("2027-03-31")]);
+        assert_eq!(skipped.dates, vec![date("2027-01-31"), date("2027-03-31")]);
         let last = expand("MONTHLY;BYMONTHDAY=31", "2027-01-31", "2027-04-30", &[],
             MonthlyMissingDayPolicy::LastDay, LeapDayPolicy::Ask, None).unwrap();
-        assert_eq!(last, vec![date("2027-01-31"), date("2027-02-28"), date("2027-03-31"), date("2027-04-30")]);
+        assert_eq!(last.dates, vec![date("2027-01-31"), date("2027-02-28"), date("2027-03-31"), date("2027-04-30")]);
     }
 
     #[test]
@@ -453,29 +453,38 @@ mod tests {
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap_err().code(), "recurrence.leap_day_policy_required");
         let feb28 = expand("YEARLY;BYMONTH=2;BYMONTHDAY=29", "2028-02-29", "2030-03-01", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::February28, None).unwrap();
-        assert_eq!(feb28, vec![date("2028-02-29"), date("2029-02-28"), date("2030-02-28")]);
+        assert_eq!(feb28.dates, vec![date("2028-02-29"), date("2029-02-28"), date("2030-02-28")]);
         let mar1 = expand("YEARLY;BYMONTH=2;BYMONTHDAY=29", "2028-02-29", "2029-03-01", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::March1, None).unwrap();
-        assert_eq!(mar1, vec![date("2028-02-29"), date("2029-03-01")]);
+        assert_eq!(mar1.dates, vec![date("2028-02-29"), date("2029-03-01")]);
     }
 
     #[test]
     fn weekdays_requires_holiday_coverage_and_excludes_public_holidays() {
         assert_eq!(expand("WEEKDAYS", "2026-12-24", "2026-12-28", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap_err().code(), "holiday.coverage_missing");
-        let holidays = HashSet::from([date("2026-12-25")]);
+        let holidays = HolidayCalendar {
+            country_code: "ES".into(),
+            subdivision_code: None,
+            dataset_version: "2026.1".into(),
+            covered_from: date("2026-12-24"),
+            covered_through: date("2026-12-28"),
+            dates: HashSet::from([date("2026-12-25")]),
+        };
         let dates = expand("WEEKDAYS", "2026-12-24", "2026-12-28", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, Some(holidays)).unwrap();
-        assert_eq!(dates, vec![date("2026-12-24"), date("2026-12-28")]);
+        assert_eq!(dates.dates, vec![date("2026-12-24"), date("2026-12-28")]);
+        assert_eq!(dates.holiday_dataset_version.as_deref(), Some("2026.1"));
+        assert_eq!(dates.holiday_country_code.as_deref(), Some("ES"));
     }
 
     #[test]
     fn ordinal_weekday_and_weekend_rules_expand() {
         let last_friday = expand("MONTHLY;BYDAY=-1FR", "2026-10-01", "2026-12-31", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap();
-        assert_eq!(last_friday, vec![date("2026-10-30"), date("2026-11-27"), date("2026-12-25")]);
+        assert_eq!(last_friday.dates, vec![date("2026-10-30"), date("2026-11-27"), date("2026-12-25")]);
         let weekend = expand("WEEKEND", "2026-12-26", "2026-12-28", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap();
-        assert_eq!(weekend, vec![date("2026-12-26"), date("2026-12-27")]);
+        assert_eq!(weekend.dates, vec![date("2026-12-26"), date("2026-12-27")]);
     }
 }
