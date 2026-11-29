@@ -701,7 +701,8 @@ mod tests {
                 .unwrap();
         });
         let client = Client::builder().no_proxy().build().unwrap();
-        let payload = fetch_payload_with_client(&client, &format!("http://{address}/holidays")).unwrap();
+        let payload =
+            fetch_payload_with_client(&client, &format!("http://{address}/holidays")).unwrap();
         thread.join().unwrap();
         assert_eq!(payload, PAYLOAD.as_bytes());
 
