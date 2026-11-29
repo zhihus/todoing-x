@@ -6,11 +6,7 @@
 //! build needs no Node.js/Fastify bridge — the front-end talks to the same
 //! business logic as the CLI.
 
-use crate::{
-    api,
-    config::ProjectConfig,
-    storage::Store,
-};
+use crate::{api, config::ProjectConfig, storage::Store};
 use serde_json::{Value, json};
 use std::path::Path;
 use tiny_http::{Header, Response, Server};
@@ -43,8 +39,7 @@ pub fn run(port: u16, root: &Path) -> Result<(), String> {
     };
 
     let addr = format!("127.0.0.1:{port}");
-    let server = Server::http(&addr)
-        .map_err(|error| format!("Cannot bind {addr}: {error}"))?;
+    let server = Server::http(&addr).map_err(|error| format!("Cannot bind {addr}: {error}"))?;
 
     println!("Todoing UI listening at http://{addr} (loopback only)");
     for mut request in server.incoming_requests() {
@@ -56,9 +51,17 @@ pub fn run(port: u16, root: &Path) -> Result<(), String> {
             Ok(text) => text.to_string(),
             Err(_) => {
                 // Malformed request encoding: reject instead of corrupting storage.
-                let response = Response::from_string(json!({ "error": "Request body is not valid UTF-8" }).to_string())
-                    .with_status_code(400)
-                    .with_header(Header::from_bytes(&b"content-type"[..], &b"application/json; charset=utf-8"[..]).expect("valid header"));
+                let response = Response::from_string(
+                    json!({ "error": "Request body is not valid UTF-8" }).to_string(),
+                )
+                .with_status_code(400)
+                .with_header(
+                    Header::from_bytes(
+                        &b"content-type"[..],
+                        &b"application/json; charset=utf-8"[..],
+                    )
+                    .expect("valid header"),
+                );
                 let _ = request.respond(response);
                 continue;
             }
@@ -181,7 +184,7 @@ fn board(query: &str, ctx: &Ctx) -> (u16, String, String) {
             return err(
                 400,
                 format!("Cannot read {}: {error}", config_path.display()),
-            )
+            );
         }
     };
     let config = match ProjectConfig::from_toml(&config_text) {
@@ -207,9 +210,18 @@ fn board(query: &str, ctx: &Ctx) -> (u16, String, String) {
     let args = json!({ "archive_state": archive_state });
     let (status, data) = call(ctx, "task.list", args, None);
     if status != 200 {
-        return err(status, data.get("error").and_then(Value::as_str).unwrap_or("Task list failed").to_string());
+        return err(
+            status,
+            data.get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Task list failed")
+                .to_string(),
+        );
     }
-    let tasks = data.get("tasks").cloned().unwrap_or(Value::Array(Vec::new()));
+    let tasks = data
+        .get("tasks")
+        .cloned()
+        .unwrap_or(Value::Array(Vec::new()));
     json_ok(json!({ "statuses": statuses, "tasks": tasks }))
 }
 
@@ -245,12 +257,7 @@ fn task_update(task_id: Option<&str>, body: &str, ctx: &Ctx) -> (u16, String, St
 }
 
 /// Build a JSON API v1 request and run it in-process via `api::handle`.
-fn call(
-    ctx: &Ctx,
-    operation: &str,
-    args: Value,
-    lock_token: Option<&str>,
-) -> (u16, Value) {
+fn call(ctx: &Ctx, operation: &str, args: Value, lock_token: Option<&str>) -> (u16, Value) {
     let mut request = json!({
         "api_version": 1,
         "project_id": ctx.project_id,
@@ -259,7 +266,10 @@ fn call(
         "args": args,
     });
     if let Some(token) = lock_token {
-        request.as_object_mut().expect("request object").insert("lock_token".into(), json!(token));
+        request
+            .as_object_mut()
+            .expect("request object")
+            .insert("lock_token".into(), json!(token));
     }
     api::handle(&request.to_string(), &ctx.root)
 }
@@ -281,11 +291,7 @@ fn static_file(path: &str, _ctx: &Ctx) -> (u16, String, String) {
         return serve_index();
     }
     if relative.contains("..") {
-        return (
-            403,
-            "text/plain; charset=utf-8".into(),
-            "Forbidden".into(),
-        );
+        return (403, "text/plain; charset=utf-8".into(), "Forbidden".into());
     }
     if let Some(file) = Assets::get(relative) {
         let content_type = content_type_for(relative);
@@ -299,11 +305,7 @@ fn static_file(path: &str, _ctx: &Ctx) -> (u16, String, String) {
     if !relative.contains('.') {
         return serve_index();
     }
-    (
-        404,
-        "text/plain; charset=utf-8".into(),
-        "Not found".into(),
-    )
+    (404, "text/plain; charset=utf-8".into(), "Not found".into())
 }
 
 fn serve_index() -> (u16, String, String) {
@@ -316,7 +318,8 @@ fn serve_index() -> (u16, String, String) {
         None => (
             500,
             "text/plain; charset=utf-8".into(),
-            "UI assets are not embedded in this build. Run the UI build step before `cargo build`.".into(),
+            "UI assets are not embedded in this build. Run the UI build step before `cargo build`."
+                .into(),
         ),
     }
 }
@@ -351,9 +354,12 @@ fn json_ok(value: Value) -> (u16, String, String) {
 }
 
 fn err(status: u16, message: String) -> (u16, String, String) {
-    (status, json_content_type().into(), json!({ "error": message }).to_string())
+    (
+        status,
+        json_content_type().into(),
+        json!({ "error": message }).to_string(),
+    )
 }
-
 
 #[cfg(test)]
 mod tests {
