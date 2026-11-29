@@ -2368,9 +2368,8 @@ fn recurrence_series_edit_preview(
     };
 
     if args.scope == "series"
-        && proposed_local_start.is_some_and(|value| {
-            value.format("%Y-%m-%dT%H:%M:%S").to_string() != series.2
-        })
+        && proposed_local_start
+            .is_some_and(|value| value.format("%Y-%m-%dT%H:%M:%S").to_string() != series.2)
     {
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
