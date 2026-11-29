@@ -1,5 +1,9 @@
 # Alarm delivery
 
+## Purpose
+
+This capability defines durable, recipient-specific reminder delivery, recovery reporting, retry identity and user acknowledgement actions.
+
 ## ADDED Requirements
 
 ### Requirement: Configure multiple alarms and recipients
