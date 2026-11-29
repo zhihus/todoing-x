@@ -43,6 +43,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [ ] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
 - [ ] Add immutable SHA-256 source-payload versions, atomic current pointer, cache integrity checks and failed-refresh preservation tests.
 - [ ] Add explicit `holidays refresh/status` CLI, local-only calendar loading and `store.info` coverage/version metadata.
+- [ ] Add explicit post-init `region set/status` commands so users can confirm/change subdivision without altering timezone or system-detection baseline.
 - [ ] Implement alarms, recipient snapshots and durable per-recipient delivery records.
 - [ ] Implement `todoing tick`: atomic planning/claims, dispatch, recovery summaries, deduplication and retry.
 - [ ] Implement the `todoing.sink.v1` command/webhook adapters and their execution, network and secret-handling protections.
