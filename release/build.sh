@@ -80,6 +80,16 @@ done
 
 # --- Build ----------------------------------------------------------------
 if [[ $SKIP_BUILD -eq 0 ]]; then
+  # The Kanban UI is embedded into the binary (rust-embed), so the front-end
+  # must be built before cargo. Node is only needed on the build host — the
+  # portable artifact itself contains no Node.js dependency.
+  echo ">> npm run build (ui/dist, embedded into the binary)"
+  (
+    cd ui
+    [[ -d node_modules ]] || npm install --no-audit --no-fund
+    npm run build
+  ) || fail "UI build failed"
+  [[ -f ui/dist/index.html ]] || fail "ui/dist/index.html not found; UI assets would be missing from the binary"
   echo ">> cargo build --release"
   cargo build --release
 fi

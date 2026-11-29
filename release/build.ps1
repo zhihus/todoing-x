@@ -42,6 +42,17 @@ $Exe = ".exe"
 
 # --- Build ----------------------------------------------------------------
 if (-not $SkipBuild) {
+  # The Kanban UI is embedded into the binary (rust-embed), so the front-end
+  # must be built before cargo. Node is only needed on the build host — the
+  # portable artifact itself contains no Node.js dependency.
+  Write-Host ">> npm run build (ui/dist, embedded into the binary)"
+  Push-Location ui
+  try {
+    if (-not (Test-Path "node_modules")) { npm install --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { Fail "npm install failed" } }
+    npm run build
+    if ($LASTEXITCODE -ne 0) { Fail "UI build failed" }
+  } finally { Pop-Location }
+  if (-not (Test-Path "ui/dist/index.html")) { Fail "ui/dist/index.html not found; UI assets would be missing from the binary" }
   Write-Host ">> cargo build --release"
   cargo build --release
   if ($LASTEXITCODE -ne 0) { Fail "cargo build failed" }
@@ -139,7 +150,9 @@ $manifest = [ordered]@{
   portable_sha256 = $PortableSha256
   sha256_file = $Sha256Name
 }
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $Out $ManifestName) -Encoding UTF8
+# Write without BOM — verify-manifest.sh parses this JSON from Python.
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $Root (Join-Path $Out $ManifestName)), ($manifest | ConvertTo-Json -Depth 5) + "`n", $utf8NoBom)
 
 Remove-Item $Stage -Recurse -Force
 

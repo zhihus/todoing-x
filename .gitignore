@@ -7,3 +7,9 @@ temp/
 /ui/node_modules/
 /ui/dist/
 /ui/.env
+
+# Session/test scratch
+/.tmp-*/
+/.playwright-mcp/
+/.manifest/
+/ui/tsconfig.tsbuildinfo

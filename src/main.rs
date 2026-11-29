@@ -104,6 +104,19 @@ enum Commands {
     InternalHook(InternalHookArgs),
     #[command(about = "Process one JSON API v1 request from stdin.")]
     Api,
+    #[command(about = "Start the embedded Kanban UI on a loopback port.")]
+    Ui(UiArgs),
+}
+
+#[derive(Args)]
+struct UiArgs {
+    #[arg(
+        short = 'p',
+        long = "port",
+        default_value_t = 4174,
+        help = "Loopback port to listen on"
+    )]
+    port: u16,
 }
 
 #[derive(Args)]
@@ -904,7 +917,8 @@ fn run_legacy(cli: Cli) {
         | Some(Commands::Verify)
         | Some(Commands::Snapshot(_))
         | Some(Commands::SnapshotVerify(_))
-        | Some(Commands::SnapshotRestore(_)) => fail(
+        | Some(Commands::SnapshotRestore(_))
+        | Some(Commands::Ui(_)) => fail(
             "This command requires the SQLite store. Run 'todoing migrate --project-id <id>' first.",
         ),
         None => {}
@@ -1278,6 +1292,13 @@ fn run_sqlite(cli: Cli) {
     }
     if matches!(&cli.command, Some(Commands::Api)) {
         todoing::api::run();
+        return;
+    }
+    if let Some(Commands::Ui(args)) = &cli.command {
+        match todoing::ui_server::run(args.port, &root) {
+            Ok(()) => {}
+            Err(message) => cli_failure(json_output, "io_error", 5, message, false),
+        }
         return;
     }
     if let Some(Commands::Version(args)) = &cli.command
@@ -1949,9 +1970,13 @@ fn run_sqlite(cli: Cli) {
         },
         Some(Commands::InternalHook(args)) => run_internal_hook(&args.name)
             .unwrap_or_else(|error| cli_failure(json_output, "invalid_request", 2, error, false)),
-        Some(Commands::Api) | Some(Commands::Init(_)) | Some(Commands::Migrate(_)) | None => {
-            unreachable!()
-        }
+        Some(Commands::Api)
+            | Some(Commands::Init(_))
+            | Some(Commands::Migrate(_))
+            | Some(Commands::Ui(_))
+            | None => {
+                unreachable!()
+            }
     }
 }
 
@@ -1975,6 +2000,7 @@ fn run() {
             | Some(Commands::SnapshotVerify(_))
             | Some(Commands::SnapshotRestore(_))
             | Some(Commands::Version(_))
+            | Some(Commands::Ui(_))
     );
     let legacy_only = matches!(
         &cli.command,

@@ -1253,6 +1253,48 @@ pub fn run() {
     }
 }
 
+/// Execute a JSON API v1 request (the same format `todoing api` reads from
+/// stdin) and return the HTTP status code plus the response body.
+///
+/// On success the body is the `data` field of the API response; on failure it
+/// is `{"error": message}`. This lets the embedded UI server reuse the exact
+/// same business logic as the CLI without spawning a subprocess.
+pub fn handle(input: &str, root: &Path) -> (u16, Value) {
+    let parsed: Result<Request, _> = serde_json::from_str(input);
+    let (request_id, result) = match parsed {
+        Ok(request) => (request.request_id.clone(), execute(request, root)),
+        Err(error) => (None, Err(invalid(format!("Invalid JSON request: {error}")))),
+    };
+    match result {
+        Ok(data) => (200, data),
+        Err(error) => {
+            let _ = request_id;
+            let status = match error.code {
+                "invalid_request"
+                | "unsupported_api_version"
+                | "config_invalid"
+                | "migration_required" => 400,
+                "task_not_found"
+                | "version_not_found"
+                | "dependency_not_found"
+                | "external_ref_not_found"
+                | "review_version_not_found" => 404,
+                "task_terminal"
+                | "task_archived"
+                | "task_locked"
+                | "lock_expired"
+                | "stale_lock"
+                | "invalid_status_transition"
+                | "dependency_cycle"
+                | "external_ref_conflict"
+                | "review_id_conflict" => 409,
+                _ => 500,
+            };
+            (status, json!({ "error": error.message }))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

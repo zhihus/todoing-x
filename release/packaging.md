@@ -23,6 +23,14 @@ One top-level `todoing-<VERSION>-<PLATFORM>-<ARCH>-portable/` directory:
 No task store, config or absolute paths. Extraction needs no installer, admin
 rights, Rust, Python or PATH changes.
 
+## Embedded UI
+Since 1.3.0 the binary embeds the built Kanban front-end (`ui/dist`, via
+rust-embed). Release scripts must run the UI build (`npm run build` in `ui/`)
+before `cargo build`, or the binary cannot serve the board. At runtime
+`todoing ui` starts a loopback-only HTTP server (default port 4174); the
+portable artifact has no Node.js/npm dependency — Node is required only on the
+build host.
+
 ## Integrity
 Each platform directory contains the binary, portable ZIP, one SHA256 sidecar
 per artifact (`<64-hex-digest>  <basename>`) and

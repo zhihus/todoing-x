@@ -5,6 +5,7 @@ mod git_safety;
 pub mod initialization;
 pub mod migration;
 pub mod storage;
+pub mod ui_server;
 
 use chrono::{DateTime, FixedOffset, Local, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
