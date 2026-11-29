@@ -950,12 +950,9 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
             .any(|manifest| manifest["from_schema_version"] == 6
                 && manifest["to_schema_version"] == 7)
     );
-    assert!(
-        manifests
-            .iter()
-            .any(|manifest| manifest["from_schema_version"] == 9
-                && manifest["to_schema_version"] == 10)
-    );
+    assert!(manifests.iter().any(
+        |manifest| manifest["from_schema_version"] == 9 && manifest["to_schema_version"] == 10
+    ));
 
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
     let legacy_version_diff = repository
