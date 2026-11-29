@@ -695,10 +695,15 @@ mod tests {
     #[test]
     fn all_day_expansion_rejects_zero_duration_and_empty_window() {
         let rule = RecurrenceRule::parse("DAILY").unwrap();
+        let empty_exdates = HashSet::new();
         let options = |start, end| ExpansionOptions {
-            range_start: date(start), range_end: date(end), exdates: &HashSet::new(),
+            range_start: date(start),
+            range_end: date(end),
+            exdates: &empty_exdates,
             monthly_missing_day_policy: MonthlyMissingDayPolicy::Skip,
-            leap_day_policy: LeapDayPolicy::February28, holidays: None, max_results: 10,
+            leap_day_policy: LeapDayPolicy::February28,
+            holidays: None,
+            max_results: 10,
         };
         assert_eq!(expand_all_day(&rule, date("2027-01-01"), 0, options("2027-01-01","2027-01-03")).unwrap_err().code(), "validation.invalid_interval");
         assert!(expand_all_day(&rule, date("2027-01-01"), 1, options("2027-01-03","2027-01-03")).is_err());
