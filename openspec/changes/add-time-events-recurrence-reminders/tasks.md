@@ -11,12 +11,12 @@ SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initializ
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
 - [x] Add unit tests for date-native all-day recurrence expansion: exclusive query end, exclusive occurrence end, duration, COUNT and EXDATE.
 - [x] Add API/storage tests for durable all-day occurrence creation, bounded materialization, local-date identity, repeated-expansion idempotency, date overrides, exclusion, status transitions, agenda and busy intervals. Busy fixture explicitly enables `time_blocking`; task default remains false.
-- [ ] Add series-edit preview/commit tests for all three scopes, stale-preview rejection, bounded expansion, all-day dates, DST, and no-mutation `needs_input`.
-- [ ] Implement read-only `recurrence.series.edit.preview` with deterministic proposal/series fingerprint and preserved/changed/new occurrence preview.
+- [ ] Add focused tests proving single-occurrence override and series-edit preview/commit are separate paths: override changes exactly one occurrence; preview is read-only; commit accepts only the exact non-stale proposal; stale/ambiguous previews cause no mutation.
+- [ ] Implement read-only `recurrence.series.edit.preview` for `this_and_following` and `series` scopes with deterministic fingerprint and pinned/new occurrence preview; single-occurrence edits remain on the existing override API.
 - [ ] Implement transactional `recurrence.series.edit.commit` with stale-preview recheck, idempotency, append-only audit, and no physical deletion.
-- [ ] Implement one-occurrence edit through the existing override contract without changing the series rule.
-- [ ] Implement this-and-following edits using the selected last-unchanged recurrence boundary.
-- [ ] Implement whole-series edits while pinning every already-materialized occurrence, override, planned delivery, and completed/skipped history.
+- [x] Keep one-occurrence edits on the existing `recurrence.occurrence.override` operation; series preview/commit does not expose a duplicate occurrence scope.
+- [ ] Implement this-and-following edits using the selected last-unchanged original recurrence ID; pin all already materialized occurrences, including those after the boundary.
+- [ ] Implement whole-series edits while pinning every already-materialized occurrence, override, EXDATE, planned delivery, and lifecycle history.
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
 - [x] Add recurring task series identity, independent occurrence lifecycle/history, EXDATE/override behavior and idempotent bounded timed-expansion tests.
 - [ ] Add one/this-and-following/whole-series edit preview and commit tests.
