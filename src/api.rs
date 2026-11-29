@@ -555,6 +555,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "recurrence.series.create",
         "recurrence.series.get",
         "recurrence.series.expand",
+        "recurrence.series.edit.preview",
+        "recurrence.series.edit.commit",
         "recurrence.occurrence.exclude",
         "recurrence.occurrence.override",
         "recurrence.occurrence.status.set",
