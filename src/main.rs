@@ -2079,7 +2079,7 @@ fn run_sqlite(cli: Cli) {
                             json_output,
                             "holiday.region_required",
                             2,
-                            "Project region is not configured.".into(),
+                            "Project region is not configured.",
                             false,
                         )
                     });
