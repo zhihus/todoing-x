@@ -5158,16 +5158,20 @@ mod contract_tests {
         .unwrap();
         let store = Store::open(root.path(), None).unwrap();
         let connection = store.connection().unwrap();
-        let completed_history_before: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
-            [completed_occurrence_id],
-            |row| row.get(0),
-        ).unwrap();
-        let in_progress_history_before: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
-            [in_progress_occurrence_id],
-            |row| row.get(0),
-        ).unwrap();
+        let completed_history_before: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
+                [completed_occurrence_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let in_progress_history_before: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
+                [in_progress_occurrence_id],
+                |row| row.get(0),
+            )
+            .unwrap();
         drop(connection);
         let preview_args = json!({
             "series_id":"series-edit-whole",
