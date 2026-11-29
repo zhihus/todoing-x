@@ -1,5 +1,9 @@
 # Recurrence
 
+## Purpose
+
+This capability defines the supported recurring schedule grammar and the stable behavior of generated task and event occurrences.
+
 ## ADDED Requirements
 
 ### Requirement: Validate a documented recurrence subset
