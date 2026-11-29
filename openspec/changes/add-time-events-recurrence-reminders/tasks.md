@@ -5,8 +5,8 @@
 - [x] Allow overlapping schedule items and return conflict warnings/details by default.
 - [x] After downtime, send one separate missed-reminder summary per recipient with count and reasons; retain per-reminder audit records.
 - [x] Use a stable idempotency key per alarm-occurrence-recipient delivery; retries reuse it and the sink deduplicates.
-- [ ] Specify deterministic DST gap/overlap resolver.
-- [ ] Specify recovery-summary grouping window and retry/retention defaults.
+- [x] Specify deterministic DST gap/overlap resolver.
+- [x] Specify recovery-summary grouping window and retry cap; exact backoff values and error classification remain open.
 - [ ] Approve expansion of Todoing from task-only storage to project-local tasks and schedule.
 - [ ] Reconcile accepted decisions in `docs/architecture/decisions.md` and update Product Definition.
 
