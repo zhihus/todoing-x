@@ -2218,7 +2218,7 @@ fn recurrence_series_edit_preview(
     if series.11 == 0 {
         return Ok(series_edit_needs_input(
             "recurrence.segment_inactive",
-            "The selected recurrence segment has been superseded by a whole-series edit."
+            "The selected recurrence segment has been superseded by a whole-series edit.",
         ));
     }
     let root_series_id = series.10.clone().unwrap_or_else(|| args.series_id.clone());
@@ -2493,19 +2493,27 @@ fn recurrence_series_edit_preview(
         ));
     }
     if args.scope == "this_and_following" && series.10.is_some() {
-        let current_start: Option<String> = connection.query_row(
-            "SELECT segment_start_recurrence_id FROM recurrence_series WHERE series_id=?1",
-            [&args.series_id], |row| row.get(0)
-        ).map_err(|error| invalid(format!("cannot inspect current segment boundary: {error}")))?;
-        let latest_start: Option<String> = connection.query_row(
-            "SELECT MAX(segment_start_recurrence_id) FROM recurrence_series
+        let current_start: Option<String> = connection
+            .query_row(
+                "SELECT segment_start_recurrence_id FROM recurrence_series WHERE series_id=?1",
+                [&args.series_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| {
+                invalid(format!("cannot inspect current segment boundary: {error}"))
+            })?;
+        let latest_start: Option<String> = connection
+            .query_row(
+                "SELECT MAX(segment_start_recurrence_id) FROM recurrence_series
              WHERE parent_series_id=?1 AND segment_active=1",
-            [&root_series_id], |row| row.get(0)
-        ).map_err(|error| invalid(format!("cannot inspect latest active segment: {error}")))?;
+                [&root_series_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| invalid(format!("cannot inspect latest active segment: {error}")))?;
         if current_start != latest_start {
             return Ok(series_edit_needs_input(
                 "recurrence.segment_not_latest",
-                "Only the latest active segment can be edited with this_and_following."
+                "Only the latest active segment can be edited with this_and_following.",
             ));
         }
     }
@@ -2812,11 +2820,17 @@ fn apply_recurrence_series_edit(
                 ],
             )
             .map_err(|error| invalid(format!("cannot update recurrence series: {error}")))?;
-        let superseded_segments = transaction.execute(
-            "UPDATE recurrence_series SET segment_active=0, updated_at=?2
+        let superseded_segments = transaction
+            .execute(
+                "UPDATE recurrence_series SET segment_active=0, updated_at=?2
              WHERE parent_series_id=?1 AND segment_active=1",
-            rusqlite::params![args.series_id, now],
-        ).map_err(|error| invalid(format!("cannot supersede previous recurrence segments: {error}")))?;
+                rusqlite::params![args.series_id, now],
+            )
+            .map_err(|error| {
+                invalid(format!(
+                    "cannot supersede previous recurrence segments: {error}"
+                ))
+            })?;
         json!({
             "status": "committed", "scope": "series", "series_id": args.series_id,
             "preview_id": preview_id, "superseded_segments": superseded_segments,
@@ -5402,7 +5416,10 @@ mod contract_tests {
             root.path(),
         )
         .unwrap();
-        assert_eq!(root_after_first_split["segments"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            root_after_first_split["segments"].as_array().unwrap().len(),
+            1
+        );
         assert_eq!(root_after_first_split["segments"][0]["segment_active"], 1);
 
         let second_preview_args = json!({
@@ -5448,8 +5465,17 @@ mod contract_tests {
             root.path(),
         )
         .unwrap();
-        assert_eq!(root_after_second_split["segments"].as_array().unwrap().len(), 2);
-        assert_eq!(root_after_second_split["segments"][1]["series_id"], second_series_id);
+        assert_eq!(
+            root_after_second_split["segments"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            root_after_second_split["segments"][1]["series_id"],
+            second_series_id
+        );
         assert_eq!(root_after_second_split["segments"][1]["segment_active"], 1);
 
         let whole_preview_args = json!({
@@ -5470,7 +5496,13 @@ mod contract_tests {
         )
         .unwrap();
         assert_eq!(whole_preview["status"], "preview");
-        assert_eq!(whole_preview["pinned_occurrences"].as_array().unwrap().len(), 6);
+        assert_eq!(
+            whole_preview["pinned_occurrences"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
         let mut whole_commit_args = whole_preview_args;
         whole_commit_args["preview_id"] = whole_preview["preview_id"].clone();
         let whole_committed = execute(
@@ -5493,10 +5525,18 @@ mod contract_tests {
             root.path(),
         )
         .unwrap();
-        assert_eq!(after_whole_edit["series"]["recurrence_rule"], "DAILY;COUNT=30");
+        assert_eq!(
+            after_whole_edit["series"]["recurrence_rule"],
+            "DAILY;COUNT=30"
+        );
         assert_eq!(after_whole_edit["segments"].as_array().unwrap().len(), 2);
-        assert!(after_whole_edit["segments"].as_array().unwrap().iter()
-            .all(|segment| segment["segment_active"] == 0));
+        assert!(
+            after_whole_edit["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|segment| segment["segment_active"] == 0)
+        );
 
         let inactive_expand = execute(
             request(
