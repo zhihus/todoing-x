@@ -181,7 +181,7 @@ Webhook: только HTTPS, host allowlist; запрещены loopback, privat
 - unique `(alarm_id, occurrence_id, recipient_key)` для логической доставки;
 - unique `(project_id, actor_key, operation, request_key)` для API idempotency;
 - индексы due deliveries по `status,next_attempt_at`;
-- индексы occurrences по `project_id,start_at` и `project_id,due_at`;
+- индексы occurrences по `project_id,start_at` и `project_id,due_at`;\n- all-day recurrence occurrences хранят `start_date` и exclusive `end_date` как ISO `YYYY-MM-DD`; эти поля взаимоисключаются с timestamp-полями и имеют отдельные индексы по series/task/event; SQLite triggers проверяют форму записи относительно `recurrence_series.all_day`.
 - индексы delivery attempts по `delivery_id,cycle_id,attempt_number`;
 - foreign keys с явной политикой сохранения истории; физическое удаление задач не добавляется.
 
