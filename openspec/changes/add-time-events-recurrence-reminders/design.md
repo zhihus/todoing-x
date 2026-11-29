@@ -75,3 +75,25 @@ Write automated tests before implementation tasks. Cover OS timezone discovery a
 ## Remaining implementation contract
 
 Before implementation, specify and test the deterministic resolver for nonexistent and ambiguous local wall times, plus recovery-summary grouping window and retry/retention defaults. Do not reopen accepted product decisions above without an explicit product-owner decision.
+
+
+## Owner-approved behavioral decisions (2026-11-29)
+
+These decisions override any conflicting provisional examples above:
+
+- Project timezone is detected from OS timezone and country/region at init, mapped to IANA TZID. Later OS timezone changes only produce a warning; project timezone is changed only by explicit user action.
+- DST gap: shift forward by the gap. DST overlap: choose the first occurrence. Use regional TZDB rules.
+- Monthly recurrence on day 28 means literal day 28. For day 29/30/31 when absent, ask whether to interpret as last day; if declined, skip the missing month. Annual 29 February asks the user; default in non-leap years is 28 February, with 1 March and skip as alternatives.
+- One series is shown in UI; internal occurrences have independent lifecycle/history. Editing options are one occurrence, this and subsequent occurrences, or whole series. Series changes affect future occurrences; completed history is immutable. The treatment of already materialized but incomplete occurrences still requires a precise technical contract.
+- Overlaps are allowed and returned as warnings; do not reject by default.
+- Recovery batch is bounded by the last successful tick and current tick. It yields one summary per recipient; an unsuccessful summary retry reuses the same summary identity. Individual missed records and reasons remain auditable.
+- Per-recipient delivery; recipient snapshots are immutable for an already-created delivery. Changed recipient lists affect only future deliveries.
+- Trigger types: absolute, relative to start, relative to end. Reschedule pending deliveries; cancel unsent deliveries when the source is cancelled.
+- Busy policy defaults to deliver anyway; skip and defer-until-free are per-alarm alternatives.
+- Retry: transient failures use increasing delays; permanent failures stop; maximum 10 attempts; manual retry is supported. Exact backoff intervals and error classification remain open.
+- Import legacy reminders with preview, non-destructive diagnostics and duplicate protection. History is indefinite by default; explicit cleanup only.
+- Command/webhook safety: no shell interpolation, URL/SSRF validation, execution/response bounds and secret redaction.
+
+## Agent autonomy boundary
+
+This design does not implement agent registration, dispatch, permissions, approvals, independent review, handoff or agent execution scheduling. Todoing's tick dispatches reminders, not agents. See `docs/architecture/agent-autonomy-gap-analysis.md`; do not treat this schedule change as full agent orchestration.
