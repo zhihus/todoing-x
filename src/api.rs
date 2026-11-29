@@ -5750,11 +5750,14 @@ mod contract_tests {
             .unwrap();
         assert_eq!(gap_candidate["resolved_local"], "2027-03-28T03:30:00");
         assert_eq!(gap_candidate["resolution"], "GapShiftedForward");
-        assert!(
-            gap_candidate["start_at"]
-                .as_str()
-                .unwrap()
-                .contains("01:30:00")
+        let resolved_instant = chrono::DateTime::parse_from_rfc3339(
+            gap_candidate["start_at"].as_str().unwrap(),
+        )
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+        assert_eq!(
+            resolved_instant.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            "2027-03-28T01:30:00"
         );
         let after_preview = execute(
             request(
