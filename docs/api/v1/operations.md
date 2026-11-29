@@ -355,13 +355,33 @@ No lock token is accepted. Recovery succeeds only after lease expiry plus the co
 
 Returns the new owner_id, lock_token, fencing_generation, and expires_at. There is no automatic takeover and no force-recovery operation in the MVP.
 
-## 9. No-op semantics
+## 9. Schedule queries
+
+### schedule.agenda / schedule.busy
+
+Both operations require RFC3339 `start_at` and `end_at` query bounds. The range is half-open `[start_at,end_at)`; start must precede end.
+
+- `schedule.agenda` returns active calendar events, scheduled active tasks, and materialized active occurrences in the range. Deadline-only tasks are included when the deadline falls in the range.
+- `schedule.busy` returns only active calendar events and tasks/occurrences marked `time_blocking=true`.
+- Tasks default to `time_blocking=false`; events are always busy.
+- All-day ranges are converted from local dates to UTC using the entity timezone and shared DST resolver.
+- Results are sorted by start instant, then kind and stable ID.
+
+### schedule.overlaps
+
+Requires either `start_at`/`end_at` or `start_date`/`end_date`, plus `timezone_id` for all-day ranges. Optional `task_id`, `event_id`, and `occurrence_id` exclude the entity being edited. Returns all intersecting busy intervals.
+
+### Mutation conflict warnings
+
+`task.temporal.set` accepts optional `time_blocking`. If omitted, the current value is preserved. Setting it to true requires a complete interval. `calendar.event.create`, `calendar.event.update`, and blocking `task.temporal.set` always persist valid mutations, even when overlaps exist. Responses include `warning: "schedule_overlap"` and all matching `conflicts[]`; no conflict is a write rejection.
+
+## 10. No-op semantics
 
 A successful request that does not change task state (for example, adding an already-present label or commit reference) returns the current task and no_op=true. The accepted operation is recorded in operation history, but no task version is created because no task state was saved.
 
 Lock heartbeat is not a task save. Lock events are recorded in operation history but do not create task versions.
 
-## 10. Contract test requirements
+## 11. Contract test requirements
 
 For every operation, tests must cover:
 - Valid request and exact response schema.

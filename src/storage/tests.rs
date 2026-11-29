@@ -93,7 +93,7 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 5);
+    assert_eq!(report.schema_version, 6);
 }
 
 #[test]
@@ -161,7 +161,34 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
             .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
             .is_err()
     );
-    assert_eq!(store.verify().unwrap().schema_version, 5);
+    assert_eq!(store.verify().unwrap().schema_version, 6);
+}
+
+#[test]
+fn task_time_blocking_defaults_false_and_rejects_non_boolean_values() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    connection
+        .execute(
+            "INSERT INTO tasks(title, status_id, created_at, updated_at)
+             VALUES ('non-blocking by default', 'todo', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let value: i64 = connection
+        .query_row(
+            "SELECT time_blocking FROM tasks WHERE task_id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(value, 0);
+    assert!(
+        connection
+            .execute("UPDATE tasks SET time_blocking = 2 WHERE task_id = 1", [])
+            .is_err()
+    );
 }
 
 #[test]
@@ -293,14 +320,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '6' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '7' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(6))
+        Err(StoreError::UnsupportedSchemaVersion(7))
     ));
 }
 
@@ -658,7 +685,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect();
-    assert_eq!(backup_files.len(), 4);
+    assert_eq!(backup_files.len(), 5);
     for backup_path in &backup_files {
         let manifest_path = backup_path.with_file_name(format!(
             "{}.manifest.json",
@@ -674,7 +701,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
     }
 
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 5);
+    assert_eq!(report.schema_version, 6);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -854,7 +881,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 5);
+    assert_eq!(report.schema_version, 6);
 
     let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
         .unwrap()
@@ -862,7 +889,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 3);
+    assert_eq!(backup_files.len(), 4);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
@@ -895,6 +922,12 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
             .iter()
             .any(|manifest| manifest["from_schema_version"] == 4
                 && manifest["to_schema_version"] == 5)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 5
+                && manifest["to_schema_version"] == 6)
     );
 
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
@@ -1094,7 +1127,7 @@ fn failed_archive_schema_migration_rolls_back_all_ddl_and_version_changes() {
 }
 
 #[test]
-fn opening_a_representative_v3_store_preserves_source_and_data_through_v5() {
+fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
     let root = tempdir().unwrap();
     let todoing_dir = root.path().join(".todoing");
     std::fs::create_dir_all(&todoing_dir).unwrap();
@@ -1239,7 +1272,7 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v5() {
     let source_hash = hex::encode(sha2::Sha256::digest(std::fs::read(&source_copy).unwrap()));
 
     let store = Store::open(root.path(), Some(&ProjectId::new(project).unwrap())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 5);
+    assert_eq!(store.verify().unwrap().schema_version, 6);
 
     let source_after = std::fs::read(&source_copy).unwrap();
     assert_eq!(
@@ -1310,5 +1343,10 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v5() {
         manifests
             .iter()
             .any(|m| m["from_schema_version"] == 4 && m["to_schema_version"] == 5)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 5 && m["to_schema_version"] == 6)
     );
 }

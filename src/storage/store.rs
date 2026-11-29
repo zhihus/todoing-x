@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 6;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -21,6 +21,8 @@ const CALENDAR_SCHEMA: &str =
     include_str!("../../migrations/0004_calendar_recurrence_delivery.sql");
 const EVENT_PARTICIPANTS_SCHEMA: &str =
     include_str!("../../migrations/0005_calendar_event_participants.sql");
+const TASK_TIME_BLOCKING_SCHEMA: &str =
+    include_str!("../../migrations/0006_task_time_blocking.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -52,6 +54,7 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("index", "idx_tasks_status"),
     ("index", "idx_tasks_due_at"),
     ("index", "idx_tasks_start_at"),
+    ("index", "idx_tasks_time_blocking_start"),
     ("index", "idx_task_labels_key"),
     ("index", "idx_task_commit_refs_sha"),
     ("index", "idx_tasks_outcome"),
@@ -206,6 +209,15 @@ impl Store {
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (5, ?1, ?2)",
             params![event_participants_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(TASK_TIME_BLOCKING_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '6' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (6, ?1, ?2)",
+            params![task_time_blocking_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -826,6 +838,32 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 5 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 5, 6)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 5 {
+            verify_migration_checksum(&transaction, 5, event_participants_schema_checksum())?;
+            transaction.execute_batch(TASK_TIME_BLOCKING_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '6' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (6, ?1, ?2)",
+                params![
+                    task_time_blocking_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -949,6 +987,9 @@ fn verify_pre_upgrade_snapshot(
     if expected_version >= 4 {
         verify_migration_checksum(connection, 4, calendar_schema_checksum())?;
     }
+    if expected_version >= 5 {
+        verify_migration_checksum(connection, 5, event_participants_schema_checksum())?;
+    }
     Ok(())
 }
 
@@ -1060,6 +1101,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
     verify_migration_checksum(connection, 4, calendar_schema_checksum())?;
     verify_migration_checksum(connection, 5, event_participants_schema_checksum())?;
+    verify_migration_checksum(connection, 6, task_time_blocking_schema_checksum())?;
     Ok(())
 }
 
@@ -1081,4 +1123,8 @@ fn calendar_schema_checksum() -> String {
 
 fn event_participants_schema_checksum() -> String {
     hex::encode(Sha256::digest(EVENT_PARTICIPANTS_SCHEMA.as_bytes()))
+}
+
+fn task_time_blocking_schema_checksum() -> String {
+    hex::encode(Sha256::digest(TASK_TIME_BLOCKING_SCHEMA.as_bytes()))
 }

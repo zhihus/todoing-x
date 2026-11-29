@@ -13,7 +13,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
 - [ ] Add recurring task series identity, independent occurrence lifecycle/history, and one/this-and-following/whole-series edit tests.
 - [ ] Add tests proving completed history and materialized future occurrences/overrides are preserved during series edits; ambiguous edits return `needs_input` without mutation.
-- [ ] Add busy interval, agenda, overlap-warning and continuous-defer tests.
+- [x] Add focused agenda, busy interval, half-open overlap and non-blocking mutation-warning API tests. Continuous-defer behavior remains pending.
 - [ ] Add alarm planning, recipient snapshots, per-recipient partial-success and stable delivery-idempotency tests.
 - [ ] Add recovery-window, summary aggregation, atomic watermark and duplicate-summary prevention tests.
 - [ ] Add concurrent tick, atomic claim, lease expiry and stale-claim fencing tests.
@@ -21,7 +21,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Add pre-upgrade SQLite backup-gate tests for schema transitions v1→v2 and v2→v3, including backup manifests and integrity metadata. Verified in CI on Windows and Linux.
 - [x] Add SQLite v3-to-v4 migration test with backup-gate and existing-data preservation. Windows/Linux CI Run #752 passed.
 - [ ] Add migration failure/restart and checksum-mismatch recovery tests.
-- [x] Add a representative schema-v3 database migration test with tasks, labels, commit refs, versions, external references, reviews and operation history; verify v3→v4→v5 backups and an unchanged independent source copy.
+- [x] Add a representative schema-v3 database migration test with tasks, labels, commit refs, versions, external references, reviews and operation history; verify v3→v4→v5→v6 backups and an unchanged independent source copy.
 - [ ] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry.
 - [x] Add a legacy API v1 compatibility fixture covering the pre-existing store/task request envelope and response fields; the repository had no prior API contract fixture (the only existing fixture was unrelated Python index data).
 - [ ] Add authorization, OS actor identity, ACL and secret-redaction tests.
@@ -38,7 +38,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [ ] Implement OS country/region discovery and remaining all-day date semantics.
 - [ ] Implement recurrence parsing/expansion, stable occurrence identity, exceptions, overrides and series-edit preview/behavior.
 - [x] Implement the pure constrained recurrence parser and bounded date-only expansion core. Timed expansion, stable occurrence persistence, overrides and series editing remain separate open tasks.
-- [ ] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts.
+- [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration remains limited to already materialized occurrences.
 - [ ] Implement holiday dataset download, local versioning and explicit refresh. During implementation, verify Nager.Date coverage for each configured project country/region and supported year. Enable holiday-based WEEKDAYS only where coverage is confirmed; otherwise fail closed with `holiday.coverage_missing`.
 - [x] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
 - [x] Add immutable SHA-256 source-payload versions, atomic current pointer, cache integrity checks and failed-refresh preservation tests.
@@ -52,7 +52,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
 - [ ] Implement trusted local actor context, role permissions, OS ACL enforcement and mutation audit.
 - [ ] Implement request-level idempotency and the complete non-interactive CLI/JSON API v1, including capability discovery and structured `needs_input`.
-- [ ] Update user, API, architecture and migration documentation.
+- [ ] Update user, API, architecture and migration documentation. API contract for agenda/busy/overlap added; remaining user and migration docs are pending.
 
 ### 3. Verification and completion
 
