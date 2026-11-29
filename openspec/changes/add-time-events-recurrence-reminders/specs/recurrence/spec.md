@@ -8,7 +8,7 @@ This capability defines the supported recurring schedule grammar and the stable 
 
 ### Requirement: Validate a documented recurrence subset
 
-The system MUST support DAILY, WEEKLY with BYDAY, and MONTHLY with BYMONTHDAY rules, plus WEEKDAYS and WEEKEND input aliases. WEEKDAYS MUST exclude public holidays according to the configured project country/region holiday calendar. COUNT and UNTIL MUST be mutually exclusive. Unsupported recurrence components MUST be rejected with a stable error; the system MUST NOT claim full RFC 5545 compatibility.
+The system MUST support DAILY; WEEKLY with BYDAY; MONTHLY by month-day or ordinal weekday; YEARLY by date; and WEEKDAYS/WEEKEND input aliases. This is a constrained product grammar, not full RFC 5545. WEEKDAYS MUST exclude public holidays according to the configured project country/region holiday calendar. COUNT and UNTIL MUST be mutually exclusive. Unsupported recurrence components MUST be rejected with a stable error; the system MUST NOT claim full RFC 5545 compatibility.
 
 #### Scenario: Apply COUNT inclusively
 
@@ -183,3 +183,18 @@ A skipped occurrence MUST first be explicitly reopened to `in_progress` before i
 - **AND** its earlier skipped event and reopening event remain in history
 - **AND** a completion event is appended to history
 - **AND** other occurrences and the recurrence rule remain unchanged
+
+
+### Requirement: Use local versioned holiday calendars
+
+WEEKDAYS recurrence MUST exclude public holidays using a versioned local calendar selected by project country and region. Runtime expansion MUST NOT depend on a live external holiday service. The calendar version used for an expansion MUST be traceable. If the required region/year is unavailable, the machine API MUST return needs_input and MUST NOT silently treat the date as an ordinary workday.
+
+#### Scenario: Holiday data is unavailable
+
+- **WHEN** WEEKDAYS expansion requires a country/region/year not covered by the installed calendar data
+- **THEN** the operation returns needs_input with the missing coverage details
+- **AND** does not create occurrences using an assumed non-holiday calendar
+
+### Requirement: Support annual recurrence by date
+
+The system MUST support yearly recurrence by calendar date. A 29 February rule MUST ask how to behave in non-leap years, preselect 28 February, and offer 1 March or skip as alternatives.
