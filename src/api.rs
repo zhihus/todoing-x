@@ -4026,6 +4026,22 @@ mod contract_tests {
         )
         .unwrap();
         let task_id = task["task"]["id"].as_i64().unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "task.temporal.set",
+                json!({
+                    "task_id": task_id,
+                    "all_day": true,
+                    "start_date": "2027-03-27",
+                    "due_date": "2027-03-29",
+                    "timezone_id": "Europe/Brussels",
+                    "time_blocking": true
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
         let created = execute(
             request(
                 "api-test-project",
