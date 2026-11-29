@@ -32,18 +32,17 @@ The system MUST provide busy and overlap queries over active events and tasks ex
 - **WHEN** a client queries overlap for a proposed interval
 - **THEN** the system returns every conflicting active interval with stable entity and occurrence references
 
-### Requirement: Report scheduling conflicts explicitly
+### Requirement: Report scheduling conflicts without rejecting by default
 
-Event and blocking-task create/update operations MUST support an explicit conflict policy. Under allow-and-report, the item is persisted and conflict details are returned. Under reject, the mutation fails without partial persistence.
+Event and blocking-task create/update operations MUST allow overlapping intervals by default. When an overlap exists, the mutation MUST persist and return a warning containing all detected conflicts. Conflict detection/reporting MUST remain modular so its algorithm can be refined later without changing the domain model.
 
 #### Scenario: Allow and report a conflict
 
-- **WHEN** a caller chooses allow-and-report for an overlapping interval
+- **WHEN** a caller creates or updates an overlapping interval
 - **THEN** the item is persisted
-- **AND** the response contains all detected conflicts
+- **AND** the response contains a warning and all detected conflicts
 
-#### Scenario: Reject a conflict
+#### Scenario: Refine conflict detection later
 
-- **WHEN** a caller chooses reject and a conflict exists
-- **THEN** the mutation is rejected with a stable schedule-conflict error
-- **AND** no partial mutation or history record is committed
+- **WHEN** the conflict detection algorithm is improved
+- **THEN** the revised algorithm can be introduced without changing task/event identity or recurrence semantics
