@@ -93,7 +93,7 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 9);
+    assert_eq!(report.schema_version, 11);
 }
 
 #[test]
@@ -118,6 +118,21 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
          VALUES ('series-1', 'event-1', 'FREQ=DAILY', 'Europe/Tallinn', '2026-11-30T09:00:00', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
         [],
     ).unwrap();
+    assert!(connection.execute(
+        "INSERT INTO recurrence_series(series_id, event_id, recurrence_rule, timezone_id, dtstart, created_at, updated_at)
+         VALUES ('series-duplicate-root', 'event-1', 'FREQ=WEEKLY', 'Europe/Tallinn', '2026-12-01T09:00:00', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+        [],
+    ).is_err());
+    connection.execute(
+        "INSERT INTO recurrence_series(series_id, event_id, recurrence_rule, timezone_id, dtstart, created_at, updated_at, parent_series_id, segment_start_recurrence_id, segment_boundary_recurrence_id)
+         VALUES ('series-2', 'event-1', 'FREQ=WEEKLY', 'Europe/Tallinn', '2026-12-07T09:00:00', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z', 'series-1', '2026-12-07T09:00:00', '2026-11-30T09:00:00')",
+        [],
+    ).unwrap();
+    assert!(connection.execute(
+        "INSERT INTO recurrence_series(series_id, event_id, recurrence_rule, timezone_id, dtstart, created_at, updated_at, parent_series_id)
+         VALUES ('series-invalid-segment', 'event-1', 'FREQ=WEEKLY', 'Europe/Tallinn', '2026-12-07T09:00:00', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z', 'series-1')",
+        [],
+    ).is_err());
     connection.execute(
         "INSERT INTO occurrences(occurrence_id, series_id, recurrence_id, event_id, start_at, end_at, created_at, updated_at)
          VALUES ('occ-1', 'series-1', '2026-11-30T09:00:00', 'event-1', '2026-11-30T09:00:00Z', '2026-11-30T10:00:00Z', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
@@ -161,7 +176,7 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
             .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
             .is_err()
     );
-    assert_eq!(store.verify().unwrap().schema_version, 9);
+    assert_eq!(store.verify().unwrap().schema_version, 11);
 }
 
 #[test]
@@ -320,14 +335,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '10' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '12' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(10))
+        Err(StoreError::UnsupportedSchemaVersion(12))
     ));
 }
 
@@ -685,7 +700,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect();
-    assert_eq!(backup_files.len(), 8);
+    assert_eq!(backup_files.len(), 10);
     for backup_path in &backup_files {
         let manifest_path = backup_path.with_file_name(format!(
             "{}.manifest.json",
@@ -701,7 +716,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
     }
 
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 9);
+    assert_eq!(report.schema_version, 11);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -881,7 +896,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 9);
+    assert_eq!(report.schema_version, 11);
 
     let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
         .unwrap()
@@ -889,7 +904,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 7);
+    assert_eq!(backup_files.len(), 9);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
@@ -935,6 +950,12 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
             .any(|manifest| manifest["from_schema_version"] == 6
                 && manifest["to_schema_version"] == 7)
     );
+    assert!(manifests.iter().any(
+        |manifest| manifest["from_schema_version"] == 9 && manifest["to_schema_version"] == 10
+    ));
+    assert!(manifests.iter().any(
+        |manifest| manifest["from_schema_version"] == 10 && manifest["to_schema_version"] == 11
+    ));
 
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
     let legacy_version_diff = repository
@@ -1278,7 +1299,7 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
     let source_hash = hex::encode(sha2::Sha256::digest(std::fs::read(&source_copy).unwrap()));
 
     let store = Store::open(root.path(), Some(&ProjectId::new(project).unwrap())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 9);
+    assert_eq!(store.verify().unwrap().schema_version, 11);
 
     let source_after = std::fs::read(&source_copy).unwrap();
     assert_eq!(
@@ -1359,5 +1380,15 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
         manifests
             .iter()
             .any(|m| m["from_schema_version"] == 6 && m["to_schema_version"] == 7)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 9 && m["to_schema_version"] == 10)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 10 && m["to_schema_version"] == 11)
     );
 }
