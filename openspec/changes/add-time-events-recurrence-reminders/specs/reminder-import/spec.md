@@ -39,13 +39,23 @@ The system MUST provide a non-destructive import path for the documented legacy 
 
 The importer MUST use a stable source record ID when present. Otherwise it MUST derive a deterministic SHA-256 key from normalized record fields and source-file identity. Reimporting an unchanged source record MUST be a no-op. A changed record MUST be imported as a new record and MUST NOT silently overwrite the prior imported record.
 
+#### Scenario: Import the same source twice
+
+- **WHEN** a user imports an unchanged source record a second time
+- **THEN** the importer reports it as already imported
+- **AND** creates no duplicate schedule or alarm
+
 ### Requirement: Require strict preview before import
 
-The importer MUST accept UTF-8 input and MUST NOT guess missing dates, times or timezones. It MUST preview all accepted records and report each rejected or ambiguous line with its line number and reason. The source file MUST remain unchanged. The exact accepted line grammar remains the existing documented set: DAILY time, WEEKDAYS time, WEEKEND time, MONTHLY day/time, and one-off ISO date/time entries with recipient/chat lists. The grammar MUST be checked against the real legacy file before implementation.
+The importer MUST accept UTF-8 input and MUST NOT guess missing dates, times or timezones. It MUST preview all accepted records and report each rejected or ambiguous line with its line number and reason. The source file MUST remain unchanged. The exact accepted line grammar is limited to DAILY time, WEEKDAYS time, WEEKEND time, MONTHLY day/time, and one-off ISO date/time entries with recipient/chat lists. The importer implementation MUST be tested using synthetic fixtures for every supported form and malformed input.
 
 
 ### Requirement: Never infer undocumented legacy syntax
 
-The importer MUST accept only the documented DAILY, WEEKDAYS, WEEKEND, MONTHLY and one-off ISO date/time forms until the actual legacy source file has been inspected. It MUST NOT infer delimiters, quoting, escaping, alternate encodings or recipient syntax from guesswork. Every unrecognized line MUST be reported with line number and reason. Import MUST remain preview-first and non-destructive.
+The importer MUST accept only the documented DAILY, WEEKDAYS, WEEKEND, MONTHLY and one-off ISO date/time forms. It MUST NOT infer delimiters, quoting, escaping, alternate encodings or recipient syntax from guesswork. Every unrecognized line MUST be reported with line number and reason. Import MUST remain preview-first and non-destructive.
 
-The actual legacy reminders.txt is not present in the repository or available materials. Therefore exact compatibility with the user's historical file is an explicit pre-implementation verification prerequisite, not a completed claim.
+#### Scenario: Reject an undocumented line format
+
+- **WHEN** an input line uses syntax outside the documented import grammar
+- **THEN** the importer reports its line number and rejection reason
+- **AND** does not import the line or modify the source file
