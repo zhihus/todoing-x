@@ -71,9 +71,25 @@ Mutating API operations MUST accept a request idempotency key. Repeating the sam
 - **THEN** the API returns a stable idempotency conflict error
 - **AND** leaves the previously committed operation unchanged
 
+### Requirement: Apply archive semantics and unambiguous domain rules
+
+Task deletion MUST NOT be exposed as a physical-delete operation. Agents MUST use the archive lifecycle; archived tasks retain their identity, history and relationships and can be restored according to the archive contract. For ordinary mutations, an authorized agent MAY proceed without a separate confirmation when the applicable product rule determines exactly one outcome. Recurrence-series edits MUST follow the approved edit scopes and boundary rules. If those rules do not uniquely determine the result, the API MUST return structured `needs_input` and MUST NOT apply any part of the mutation. This requirement defines product behavior; it does not introduce an agent approval workflow.
+
+#### Scenario: Agent archives a task
+
+- **WHEN** an authorized agent requests removal of a task from active work
+- **THEN** Todoing archives the task rather than physically deleting it
+- **AND** preserves its identity, history and relationships
+
+#### Scenario: Agent encounters an ambiguous series edit
+
+- **WHEN** an authorized agent edits a recurrence series and existing rules do not uniquely determine how an affected occurrence is treated
+- **THEN** Todoing returns `needs_input` with the unresolved choice and relevant context
+- **AND** leaves the series and all occurrences unchanged
+
 ### Requirement: Enforce project scope and operation permissions
 
-Machine clients MUST be restricted to the active project and the configured permissions of their authenticated actor. Ordinary task or schedule operations MUST NOT expose sink secrets or implicitly authorize external command execution, sink reconfiguration or other privileged settings changes. The permission matrix and confirmation policy MUST be explicit and testable.
+Machine clients MUST be restricted to the active project and the configured permissions of their authenticated actor. Ordinary task or schedule operations MUST NOT expose sink secrets or implicitly authorize external command execution, sink reconfiguration or other privileged settings changes. The actor permission matrix MUST be explicit and testable. Confirmation is not a blanket prerequisite: apply approved domain rules automatically when unambiguous; request user input only when the rules leave a material choice unresolved.
 
 #### Scenario: Agent attempts cross-project access
 
