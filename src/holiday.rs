@@ -656,6 +656,38 @@ mod tests {
     }
 
     #[test]
+    fn installed_dataset_drives_weekday_expansion_without_network() {
+        let root = tempfile::tempdir().unwrap();
+        crate::region::initialize_project_region(root.path(), Some("ES"), Some("ES-MD")).unwrap();
+        install_dataset(root.path(), parse(Some("ES-MD"))).unwrap();
+        let calendar = read_project_calendar(root.path(), 2026).unwrap();
+        let rule = crate::recurrence::RecurrenceRule::parse("WEEKDAYS").unwrap();
+        let exclusions = std::collections::HashSet::new();
+        let expanded = crate::recurrence::expand_dates(
+            &rule,
+            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            crate::recurrence::ExpansionOptions {
+                range_start: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+                range_end: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+                exdates: &exclusions,
+                monthly_missing_day_policy: crate::recurrence::MonthlyMissingDayPolicy::Ask,
+                leap_day_policy: crate::recurrence::LeapDayPolicy::Ask,
+                holidays: Some(&calendar),
+                max_results: 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            expanded.dates,
+            vec![NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()]
+        );
+        assert_eq!(
+            expanded.holiday_dataset_version.as_deref(),
+            Some(calendar.dataset_version.as_str())
+        );
+    }
+
+    #[test]
     fn missing_cache_is_not_fetched_implicitly() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
