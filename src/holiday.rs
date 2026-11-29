@@ -337,12 +337,6 @@ fn parse_api_payload(
 ) -> Result<HolidayDataset, HolidayError> {
     let source: Vec<ApiHoliday> = serde_json::from_slice(payload)
         .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
-    if source.is_empty() {
-        return Err(HolidayError::InvalidDataset(
-            "holiday source returned an empty dataset".into(),
-        ));
-    }
-
     let mut holidays = Vec::new();
     for item in source {
         if item.country_code != country_code {
