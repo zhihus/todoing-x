@@ -85,3 +85,15 @@ The API MUST allow an agent client to create, inspect, update and transition tas
 - **WHEN** an authorized agent submits a valid task lifecycle operation
 - **THEN** the operation is applied atomically
 - **AND** actor identity and resulting version are recorded
+
+
+### Requirement: Expose delivery history and manual retry
+
+The JSON API and CLI MUST expose per-recipient delivery status and history, including attempts, timestamps, outcomes and failure reasons. An authorized client MUST be able to request manual retry for an eligible failed delivery. Manual retry MUST preserve the logical delivery identity and outbound idempotency key and MUST create an auditable retry attempt.
+
+#### Scenario: Agent retries a failed reminder
+
+- **WHEN** an authorized agent requests manual retry for an eligible failed recipient delivery
+- **THEN** Todoing schedules a retry using the existing delivery identity and idempotency key
+- **AND** records the actor, request identity and retry attempt
+- **AND** does not resend deliveries already successful for other recipients
