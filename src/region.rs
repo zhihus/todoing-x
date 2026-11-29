@@ -525,6 +525,7 @@ mod persistence_tests {
     fn rejects_system_subdivision_without_country_or_with_wrong_prefix() {
         let root = tempfile::tempdir().unwrap();
         let mut config = initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        config.system_region_at_init.country_code = None;
         config.system_region_at_init.subdivision_code = Some("ES-MD".into());
         assert!(
             config
