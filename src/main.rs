@@ -337,7 +337,10 @@ struct HolidaysArgs {
 #[derive(Subcommand)]
 enum HolidayCommands {
     #[command(about = "Explicitly download and install one year's public holidays.")]
-    Refresh { year: i32 },
+    Refresh {
+        #[arg(long)]
+        year: i32,
+    },
     #[command(about = "List installed local holiday datasets.")]
     Status,
 }
@@ -2016,7 +2019,9 @@ fn run_sqlite(cli: Cli) {
             HolidayCommands::Refresh { year } => {
                 let report = todoing::holiday::refresh_project_calendar(&root, year)
                     .unwrap_or_else(|error| {
-                        cli_failure(json_output, error.code(), 2, error.to_string(), false)
+                        let exit = if matches!(error.code(), "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt") { 5 } else { 2 };
+                        let retryable = error.code() == "holiday.source_unavailable";
+                        cli_failure(json_output, error.code(), exit, error.to_string(), retryable)
                     });
                 cli_success(
                     json_output,
