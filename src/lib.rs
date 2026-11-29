@@ -5,6 +5,7 @@ mod git_safety;
 pub mod initialization;
 pub mod migration;
 pub mod region;
+pub mod recurrence;
 pub mod storage;
 pub mod timezone;
 pub mod ui_server;
