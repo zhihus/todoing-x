@@ -716,7 +716,6 @@ fn migrate_schema(
     validate_schema(connection)
 }
 
-
 fn create_pre_upgrade_snapshot(
     connection: &mut Connection,
     todoing_dir: &Path,
@@ -824,8 +823,7 @@ fn verify_pre_upgrade_snapshot(
         return Err(StoreError::UnsupportedSchemaVersion(version));
     }
 
-    let integrity: String =
-        connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    let integrity: String = connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
     if integrity != "ok" {
         return Err(StoreError::IntegrityCheckFailed(integrity));
     }
