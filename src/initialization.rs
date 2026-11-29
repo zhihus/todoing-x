@@ -133,6 +133,36 @@ mod tests {
     }
 
     #[test]
+    fn initializes_project_timezone_from_explicit_iana_id() {
+        let root = tempdir().unwrap();
+        let report = initialize(
+            root.path(),
+            Some(ProjectId::new("timezone-project").unwrap()),
+            Some("Europe/Berlin"),
+        )
+        .unwrap();
+
+        assert_eq!(report.timezone_id, "Europe/Berlin");
+        let timezone = crate::timezone::read_project_timezone(root.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(timezone.project_timezone_id, "Europe/Berlin");
+    }
+
+    #[test]
+    fn preserves_existing_project_timezone_when_system_timezone_may_differ() {
+        let root = tempdir().unwrap();
+        let original =
+            crate::timezone::initialize_project_timezone(root.path(), Some("Europe/Berlin"))
+                .unwrap();
+        let reopened =
+            crate::timezone::initialize_project_timezone(root.path(), None).unwrap();
+
+        assert_eq!(reopened, original);
+        assert_eq!(reopened.project_timezone_id, "Europe/Berlin");
+    }
+
+    #[test]
     fn preserves_valid_existing_configuration_byte_for_byte() {
         let root = tempdir().unwrap();
         let config_dir = root.path().join(TODOING_DIR);
