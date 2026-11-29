@@ -4,9 +4,11 @@ Schema v4 implementation and verification are complete; Windows/Linux CI Run #75
 
 ### 1. Tests first
 
-- [ ] Add OS timezone/country/region discovery and OS-to-IANA mapping tests, including unreliable or unmappable settings.
+- [x] Add tests for system IANA timezone detection, project timezone persistence/explicit override, and timezone-change warning without automatic project-timezone mutation.
+- [ ] Add OS country/region discovery tests and explicit handling for unreliable or unmappable system settings.
 - [ ] Add temporal validation and serialization tests, including all-day local dates and timezone output.
-- [ ] Add regional TZDB transition, DST gap/overlap resolver and timezone database update tests.
+- [x] Add DST gap/overlap resolver tests, including Europe/Berlin transitions and the non-hour Australia/Lord_Howe transition.
+- [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
 - [ ] Add recurrence parser and expansion tests for the supported grammar, DTSTART, COUNT/UNTIL, EXDATE, overrides, ordinal weekdays and missing calendar dates.
 - [ ] Add recurring task series identity, independent occurrence lifecycle/history, and one/this-and-following/whole-series edit tests.
 - [ ] Add tests proving completed history and materialized future occurrences/overrides are preserved during series edits; ambiguous edits return `needs_input` without mutation.
@@ -28,7 +30,9 @@ Schema v4 implementation and verification are complete; Windows/Linux CI Run #75
 - [x] Implement additive SQLite schema v4 migration and required indexes.
 - [x] Implement task temporal fields API and first-class calendar event create/read/update/list/cancel operations, including ordered participants and append-only event audit records.
 - [x] Add schema v5 storage for ordered event participants and immutable event audit history; migration uses the mandatory v4→v5 backup gate.
-- [ ] Implement OS timezone/country/region discovery, OS-to-IANA mapping, timezone conversion and all-day date semantics.
+- [x] Implement system IANA timezone detection and project timezone persistence at init (.todoing/timezone.toml), including --timezone-id override and warnings when the system timezone changes; never change the project timezone automatically.
+- [x] Implement IANA TZDB local-time resolution: DST gaps shift by the gap size and overlaps choose the first occurrence.
+- [ ] Implement OS country/region discovery and remaining all-day date semantics.
 - [ ] Implement recurrence parsing/expansion, stable occurrence identity, exceptions, overrides and series-edit preview/behavior.
 - [ ] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts.
 - [ ] Implement holiday dataset download, local versioning and explicit refresh. During implementation, verify Nager.Date coverage for each configured project country/region and supported year. Enable holiday-based WEEKDAYS only where coverage is confirmed; otherwise fail closed with `holiday.coverage_missing`.
