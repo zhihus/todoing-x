@@ -211,6 +211,34 @@ struct EventIdArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RecurrenceSeriesEditArgs {
+    series_id: String,
+    scope: String,
+    #[serde(default)]
+    boundary_recurrence_id: Option<String>,
+    recurrence_rule: String,
+    #[serde(default)]
+    timezone_id: Option<String>,
+    #[serde(default)]
+    dtstart: Option<String>,
+    #[serde(default)]
+    duration_seconds: Option<i64>,
+    #[serde(default)]
+    duration_days: Option<u32>,
+    #[serde(default)]
+    monthly_missing_day_policy: Option<String>,
+    #[serde(default)]
+    leap_day_policy: Option<String>,
+    range_start: String,
+    range_end: String,
+    #[serde(default = "default_series_edit_max_results")]
+    max_results: usize,
+}
+
+fn default_series_edit_max_results() -> usize { 500 }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EventListArgs {
     #[serde(default)]
     include_cancelled: bool,
@@ -997,6 +1025,50 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             }
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
             Ok(json!({"series_id": args.series_id, "materialized_count": inserted.len(), "occurrences": inserted, "holiday_dataset_version": expanded.holiday_dataset_version}))
+        }
+        "recurrence.series.edit.preview" => {
+            let args: RecurrenceSeriesEditArgs = parse_args(request.args).map_err(invalid)?;
+            let connection = store.connection().map_err(store_error)?;
+            recurrence_series_edit_preview(&connection, &args)
+        }
+        "recurrence.series.edit.commit" => {
+            let args: RecurrenceSeriesEditArgs = parse_args(request.args).map_err(invalid)?;
+            let mut connection = store.connection().map_err(store_error)?;
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(StoreError::from(error)))?;
+            let preview = recurrence_series_edit_preview(&transaction, &args)?;
+            if preview["status"] == "needs_input" {
+                return Ok(preview);
+            }
+            let preview_id = preview["preview_id"].as_str().unwrap_or_default();
+            if preview_id.is_empty() {
+                return Err(invalid("series edit preview did not produce a preview_id".into()));
+            }
+            let prior: Option<String> = transaction.query_row(
+                "SELECT json_extract(details_json, '$.response') FROM operation_history
+                 WHERE operation = 'recurrence.series.edit.commit'
+                   AND json_extract(details_json, '$.preview_id') = ?1
+                 ORDER BY event_id DESC LIMIT 1",
+                [preview_id], |row| row.get(0)
+            ).optional().map_err(|error| store_error(StoreError::from(error)))?;
+            if let Some(response) = prior {
+                return serde_json::from_str(&response)
+                    .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")));
+            }
+            let supplied_preview_id = request.args.get("preview_id").and_then(Value::as_str);
+            if supplied_preview_id != Some(preview_id) {
+                return Err(ApiError {
+                    code: "recurrence.preview_stale",
+                    message: "The recurrence preview ID does not match the current series state and proposal.".into(),
+                    retryable: false,
+                    details: json!({"mutation_applied": false, "expected_preview_id": preview_id}),
+                });
+            }
+            let response = apply_recurrence_series_edit(
+                &transaction, &args, &preview, actor.actor_id().as_str()
+            )?;
+            transaction.commit().map_err(|error| store_error(StoreError::from(error)))?;
+            Ok(response)
         }
         "recurrence.series.get" => {
             #[derive(Deserialize)]
