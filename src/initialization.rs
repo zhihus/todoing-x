@@ -171,7 +171,12 @@ mod tests {
         let source = ProjectConfig::default().to_toml().unwrap();
         fs::write(&config_path, &source).unwrap();
 
-        initialize(root.path(), Some(ProjectId::new("test-project").unwrap()), None).unwrap();
+        initialize(
+            root.path(),
+            Some(ProjectId::new("test-project").unwrap()),
+            None,
+        )
+        .unwrap();
 
         assert_eq!(fs::read_to_string(config_path).unwrap(), source);
     }
@@ -184,7 +189,11 @@ mod tests {
         fs::write(config_dir.join("config.toml"), "not = [valid").unwrap();
 
         assert!(matches!(
-            initialize(root.path(), Some(ProjectId::new("test-project").unwrap()), None),
+            initialize(
+                root.path(),
+                Some(ProjectId::new("test-project").unwrap()),
+                None
+            ),
             Err(StoreError::InvalidConfig(_))
         ));
         assert!(!config_dir.join("todoing.db").exists());
