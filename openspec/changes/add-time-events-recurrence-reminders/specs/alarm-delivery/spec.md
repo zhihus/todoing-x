@@ -177,3 +177,35 @@ Fallback MUST run only after the primary delivery reaches terminal failed state,
 ### Requirement: Enforce the versioned sink security contract
 
 The sink contract MUST be versioned as todoing.sink.v1. Executables MUST use absolute allowlisted paths and separate argument arrays without shell interpretation. Webhooks MUST use HTTPS and an explicit host allowlist; loopback, private, link-local, multicast and reserved IP destinations MUST be blocked after DNS resolution and on every request. Timeouts and response-size limits are mandatory. Secrets MUST be referenced through environment/secret references and MUST NOT be stored in plaintext configuration or logs.
+
+
+### Requirement: Apply retry limits per retry cycle
+
+The maximum of ten attempts MUST apply to one delivery cycle and include its initial attempt. A manual retry of a terminal failed delivery MUST create a new audited cycle with a new cycle ID and attempt counter reset to zero, while retaining the same logical delivery ID and outbound idempotency key. A manual retry MUST NOT repeat deliveries already successful for other recipients.
+
+The retry delays after failed attempts 1 through 9 MUST be 1, 5, 15, 30 minutes, then 1, 2, 4, 8 and 16 hours. Network/connection/TLS failures, timeouts, HTTP 408, 429 and 5xx are transient. Other HTTP 4xx, invalid configuration and invalid recipients are permanent unless an adapter explicitly classifies otherwise. Permanent failures go directly to failed/dead-letter state. Attempt and cycle history is retained.
+
+#### Scenario: Manually retry an exhausted delivery
+
+- **WHEN** a failed delivery is manually retried
+- **THEN** a new retry cycle is recorded with its own attempt count
+- **AND** the logical delivery ID and outbound idempotency key remain unchanged
+- **AND** successful recipient deliveries are not repeated
+
+### Requirement: Use a fixed recovery window and recipient-specific watermark
+
+A recovery batch MUST cover the half-open interval `(last_successful_tick_at, current_tick_at]`. The scheduler MUST atomically persist the recovery window, missed occurrence records and watermark before dispatching summaries. The first run MUST use scheduler initialization time as its baseline unless an explicit import/recovery operation supplies another baseline. Each recipient summary MUST have a deterministic identity derived from project, window and recipient. Partial success MUST be isolated per recipient; successful recipients MUST never be resent because another recipient failed.
+
+#### Scenario: Retry a partially delivered recovery batch
+
+- **WHEN** one recipient received a recovery summary and another recipient's delivery failed
+- **THEN** only the failed recipient remains eligible for retry
+- **AND** both deliveries retain their original summary identity and idempotency key
+
+### Requirement: Enforce the complete sink v1 envelope
+
+Every sink request MUST include schema, delivery/idempotency/attempt/cycle IDs, kind, project/alarm/entity/occurrence IDs, scheduled instant, IANA timezone, text, opaque recipient and creation timestamp. The response MUST be a versioned JSON object with accepted, classification, stable error code and safe diagnostic fields. Executable stdout MUST contain only the response JSON; stderr is diagnostic only. Executables MUST use absolute allowlisted paths, fixed argument arrays and no shell. Default limits: 30-second executable timeout, 256 KiB request and 64 KiB response. Webhooks MUST use HTTPS, host allowlist, TLS validation, no redirects by default, per-request DNS/IP validation and SSRF blocking; limits are 15-second timeout, 256 KiB request and 64 KiB response. Secrets MUST be injected by reference and never stored or logged in plaintext.
+
+### Requirement: Bound fallback to one transition
+
+A fallback delivery MUST be created only after the primary delivery reaches terminal failed state and only when an explicit fallback sink is configured. It MUST have separate history and idempotency key. A fallback failure MUST NOT create another fallback.
