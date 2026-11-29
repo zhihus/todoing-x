@@ -3978,6 +3978,62 @@ mod contract_tests {
     }
 
     #[test]
+    fn all_day_recurrence_materializes_local_dates_and_expands_idempotently() {
+        let root = setup_project();
+        let task = execute(request("api-test-project", "task.create", json!({"title":"All-day recurrence"})), root.path()).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        let created = execute(request("api-test-project", "recurrence.series.create", json!({
+            "series_id":"series-all-day",
+            "task_id":task_id,
+            "recurrence_rule":"DAILY;COUNT=4",
+            "timezone_id":"Europe/Brussels",
+            "dtstart":"2027-03-27",
+            "all_day":true,
+            "duration_days":2,
+            "range_start":"2027-03-27",
+            "range_end":"2027-03-30"
+        })), root.path()).unwrap();
+        assert_eq!(created["all_day"], true);
+        assert_eq!(created["materialized_count"], 3);
+        assert_eq!(created["occurrences"][0]["recurrence_id"], "2027-03-27");
+        assert_eq!(created["occurrences"][0]["start_date"], "2027-03-27");
+        assert_eq!(created["occurrences"][0]["end_date"], "2027-03-29");
+
+        let expanded = execute(request("api-test-project", "recurrence.series.expand", json!({
+            "series_id":"series-all-day",
+            "range_start":"2027-03-27",
+            "range_end":"2027-03-31"
+        })), root.path()).unwrap();
+        assert_eq!(expanded["materialized_count"], 1);
+        assert_eq!(expanded["preserved_count"], 3);
+
+        let repeated = execute(request("api-test-project", "recurrence.series.expand", json!({
+            "series_id":"series-all-day",
+            "range_start":"2027-03-27",
+            "range_end":"2027-03-31"
+        })), root.path()).unwrap();
+        assert_eq!(repeated["materialized_count"], 0);
+        assert_eq!(repeated["preserved_count"], 4);
+
+        let series = execute(request("api-test-project", "recurrence.series.get", json!({
+            "series_id":"series-all-day"
+        })), root.path()).unwrap();
+        assert_eq!(series["series"]["all_day"], 1);
+        assert_eq!(series["occurrences"][0]["start_date"], "2027-03-27");
+        assert_eq!(series["occurrences"][0]["end_date"], "2027-03-29");
+        assert!(series["occurrences"][0]["start_at"].is_null());
+
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+        let (count, timed_count): (i64, i64) = connection.query_row(
+            "SELECT COUNT(*), SUM(CASE WHEN start_at IS NOT NULL OR end_at IS NOT NULL THEN 1 ELSE 0 END) FROM occurrences WHERE series_id='series-all-day'",
+            [], |row| Ok((row.get(0)?, row.get(1)?))
+        ).unwrap();
+        assert_eq!(count, 4);
+        assert_eq!(timed_count, 0);
+    }
+
+    #[test]
     fn legacy_api_v1_contract_fixture_remains_compatible() {
         let root = setup_project();
         let cases: Vec<Value> = serde_json::from_str(include_str!(
