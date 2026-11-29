@@ -211,6 +211,7 @@ fn refresh_from_payload(
 fn fetch_payload(url: &str) -> Result<Vec<u8>, HolidayError> {
     let client = Client::builder()
         .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(format!("todoing/{}", crate::VERSION))
         .build()
         .map_err(|error| HolidayError::SourceUnavailable(error.to_string()))?;
