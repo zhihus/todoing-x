@@ -347,7 +347,6 @@ pub fn expand_dates(
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
 /// One all-day occurrence represented exclusively by local calendar dates.
 /// The end date is exclusive, matching calendar event storage semantics.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -396,6 +395,7 @@ pub fn expand_all_day(
     Ok((occurrences, expanded.holiday_dataset_version))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpandedTimedOccurrence {
     /// Original local recurrence identity; it never changes when an occurrence is moved.
     pub recurrence_id: String,
