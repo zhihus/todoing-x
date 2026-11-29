@@ -1,6 +1,6 @@
 # Architecture: Time, Events, Recurrence and Reminders
 
-**Status:** Product boundary approved 2026-11-29; architecture baseline remains subject to unresolved technical contracts before implementation.  
+**Status:** Product and architecture decisions are approved. Implemented baseline: task/event temporal fields, timezone/DST, recurrence and series editing, agenda/busy queries, local holiday cache, schema v11 and verified pre-upgrade backup gate. Alarm delivery, scheduler/tick, sink adapters, trusted authorization/ACL and their verification remain unimplemented; see the OpenSpec task checklist.  
 **Date:** 2026-11-29  
 **Scope:** Extension of Todoing Core (Rust, SQLite, CLI and JSON API).  
 **Related documents:** `target-architecture.md`, `implementation-contract.md`, `decisions.md`.  
@@ -421,7 +421,7 @@ The product-boundary approval and behavioral decisions are complete. The followi
 9. Machine identity/security: local authentication, trusted actor identity, project-scoped permission matrix and audit contract.
 10. Platform acceptance: Windows/Linux matrix and migration rollback/recovery behavior.
 
-The full tracked list is in `docs/architecture/time-events-decisions.md` and `openspec/changes/add-time-events-recurrence-reminders/tasks.md`. Implementation remains blocked until these contracts and their tests are resolved; product approval is not pending.
+The product decisions are closed. Implementation is partial: recurrence, calendar and query capabilities are implemented; alarm/delivery/tick, sink security, trusted actor authorization/ACL and their tests remain open. The authoritative implementation checklist is `openspec/changes/add-time-events-recurrence-reminders/tasks.md`.
 
 
 ## 12. Уточнения, согласованные владельцем продукта (2026-11-29)
@@ -458,7 +458,7 @@ The current change does not implement full agent orchestration. It provides task
 
 ## Final technical contracts (2026-11-29)
 
-Normative technical choices T1–T11 are recorded in docs/architecture/time-events-decisions.md. They preserve the approved recurrence subset and import policy. They do not authorize implementation until the real reminders.txt grammar is checked, target holiday-calendar coverage is verified, new schema/API designs are complete, and a pre-upgrade backup gate plus explicit OS file-permission enforcement are implemented.
+Normative technical choices T1–T11 are recorded in `docs/architecture/time-events-decisions.md`. The legacy `reminders.txt` import is explicitly out of scope. The pre-upgrade SQLite backup gate and schema/API work through recurrence series editing are implemented. Holiday subdivision registry membership/coverage verification, delivery/tick, and explicit OS file-permission enforcement remain open.
 
 Key invariants: no full RFC 5545 compatibility; materialized future occurrences and overrides are preserved; ambiguous series edits return needs_input without mutation; holiday data is local/versioned; retry is 10 attempts with the agreed backoff; recovery and fallback are per-recipient and idempotent; fallback is one hop; sink execution is allowlisted and shell-free; actor_id is attribution rather than authentication; Windows/Linux are mandatory targets.
 
@@ -468,4 +468,4 @@ Holiday data source: use Nager.Date Community API v4 as an explicit data-update 
 
 ## Source audit (2026-11-29)
 
-Current SQLite schema head is confirmed as version 3 (migrations 0001–0003). `SqliteStore::open` automatically applies numbered upgrades and currently does not create a pre-upgrade snapshot. Each individual upgrade step is transactional and checksum-verified; the full 1→3 path is resumable between steps, not one all-or-nothing transaction. Before introducing the next schema version, implement a verified backup gate. CI currently covers Ubuntu and Windows with fmt/clippy/tests/build/smoke test, but dedicated migration crash/recovery and ACL assertions remain to be added. The JSON API accepts caller-supplied actor_id; it is audit attribution only. The API is a local CLI/stdin interface, not a network service, but explicit owner-only filesystem permissions are not yet proven by source audit.
+Current SQLite schema head is version 11 (migrations 0001–0011). Numbered upgrades are checksum-verified and protected by a verified SQLite Online Backup gate. The project includes timezone, region, calendar, recurrence, occurrence, holiday-cache and series-segment storage. The alarm/delivery/recovery/scheduler schema and runtime are not implemented. Migration crash/restart and checksum-mismatch recovery tests remain open. The JSON API accepts caller-supplied `actor_id` as audit attribution, not authentication. It is a local CLI/stdin interface, not a network service; explicit owner-only filesystem permissions and role authorization remain unimplemented and unverified.
