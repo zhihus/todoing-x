@@ -695,12 +695,19 @@ mod tests {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let address = server.server_addr().to_ip().unwrap();
         let thread = std::thread::spawn(move || {
-            let request = server.recv().unwrap();
+            let request = server
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
             request
                 .respond(tiny_http::Response::from_string(PAYLOAD))
                 .unwrap();
         });
-        let client = Client::builder().no_proxy().build().unwrap();
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
         let payload =
             fetch_payload_with_client(&client, &format!("http://{address}/holidays")).unwrap();
         thread.join().unwrap();
