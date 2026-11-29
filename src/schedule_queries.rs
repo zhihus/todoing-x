@@ -453,10 +453,15 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 time_blocking,
                 all_day,
             ) = row?;
-            let interval = if start_at.is_some() && end_at.is_some() {
+            let interval_end_at = if event_id.is_some() {
+                end_at.as_deref()
+            } else {
+                end_at.as_deref().or(due_at.as_deref())
+            };
+            let interval = if start_at.is_some() && interval_end_at.is_some() {
                 interval_from_optional_parts(
                     start_at.as_deref(),
-                    end_at.as_deref(),
+                    interval_end_at,
                     None,
                     None,
                     &timezone_id,
