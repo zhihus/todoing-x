@@ -130,7 +130,7 @@ The system MUST retrieve public-holiday data only through an explicit refresh op
 
 The system MUST store each dataset as an immutable version identified by the SHA-256 of the source payload, with fetch time and full-year coverage metadata. Updating the current version pointer MUST be atomic and MUST NOT delete previous versions. Failed or invalid refreshes MUST leave the previous current version unchanged. The local cache MUST retain the source payload so its version can be verified.
 
-Runtime recurrence expansion and `tick` MUST use the local cache only and MUST NOT access the network. Missing or insufficient country/subdivision/year coverage MUST return `holiday.coverage_missing`; the system MUST NOT assume an uncovered date is a working day. `store.info` MUST expose installed dataset coverage and version metadata.
+Runtime recurrence expansion and `tick` MUST use the local cache only and MUST NOT access the network. Missing or insufficient country/subdivision/year coverage MUST return `holiday.coverage_missing`; the system MUST NOT assume an uncovered date is a working day. A recurrence window spanning multiple years MUST load and combine one verified local dataset for every covered year; its combined dataset version MUST identify all component versions. `store.info` MUST expose installed dataset coverage and version metadata.
 
 #### Scenario: Explicitly refresh a public-holiday dataset
 
