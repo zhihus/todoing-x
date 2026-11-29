@@ -849,8 +849,8 @@ fn persist_backup_file(temporary_path: TempPath, destination: &Path) -> Result<(
             ) -> i32;
         }
 
-        let source: Vec<u16> = temporary_path
-            .as_ref()
+        let source_path = temporary_path.to_path_buf();
+        let source: Vec<u16> = source_path
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))
