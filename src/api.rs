@@ -124,17 +124,25 @@ struct UpdatePatch {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ScheduleRangeArgs { start_at: String, end_at: String }
+struct ScheduleRangeArgs {
+    start_at: String,
+    end_at: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScheduleOverlapArgs {
-    start_at: Option<String>, end_at: Option<String>,
-    start_date: Option<String>, end_date: Option<String>,
+    start_at: Option<String>,
+    end_at: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
     timezone_id: String,
-    #[serde(default)] task_id: Option<i64>,
-    #[serde(default)] event_id: Option<String>,
-    #[serde(default)] occurrence_id: Option<String>,
+    #[serde(default)]
+    task_id: Option<i64>,
+    #[serde(default)]
+    event_id: Option<String>,
+    #[serde(default)]
+    occurrence_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
