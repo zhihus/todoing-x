@@ -24,9 +24,10 @@ The system MUST support DAILY; WEEKLY with BYDAY; MONTHLY by month-day or ordina
 
 #### Scenario: Start on the next matching date
 
-- **WHEN** a user creates a recurring task with a weekly rule on a Wednesday and selects Monday
-- **THEN** the first occurrence is scheduled for the upcoming Monday
-- **AND** the task creation date is not added as an occurrence
+- **WHEN** a user creates a series on Wednesday and explicitly sets its DTSTART to the upcoming Monday
+- **THEN** Monday is the first occurrence and is included in COUNT
+- **AND** the series creation timestamp on Wednesday is not itself an occurrence
+- **AND** DTSTART is never silently shifted when the user explicitly selected it
 
 #### Scenario: Exclude public holidays from weekdays
 
@@ -40,11 +41,17 @@ The system MUST support DAILY; WEEKLY with BYDAY; MONTHLY by month-day or ordina
 - **WHEN** a weekly rule specifies selected weekdays
 - **THEN** occurrences are generated on those local weekdays within the requested bounded range
 
-#### Scenario: Skip an invalid monthly day
+#### Scenario: Ask about a missing monthly date
 
-- **WHEN** a monthly rule specifies a day that does not exist in a month
-- **THEN** that month's occurrence is skipped
-- **AND** the day is not clamped to the month's final day
+- **WHEN** a monthly rule selects day 29, 30 or 31 and that date does not exist in a month
+- **THEN** the client asks whether the user means the last day of the month
+- **AND** if confirmed, persists last-day semantics
+- **AND** if declined, skips that month
+
+#### Scenario: Preserve literal day 28
+
+- **WHEN** a monthly rule selects day 28
+- **THEN** it always means the 28th day, not the last day of the month
 
 #### Scenario: Reject unsupported rule parts
 
