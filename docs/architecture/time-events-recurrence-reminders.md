@@ -454,3 +454,10 @@ The full tracked list is in `docs/architecture/time-events-decisions.md` and `op
 The product decisions recorded in `docs/architecture/time-events-decisions.md` supersede conflicting provisional text in earlier sections of this document. In particular, they define project timezone stability, DST gap/overlap resolution, monthly missing-date prompts, annual leap-day handling, series edit scopes, pause/resume/finish, allow-and-warn conflicts, recovery-summary boundaries, recipient snapshots, retry limits, alarm triggers, busy defaults, import, history retention and sink security.
 
 The current change does not implement full agent orchestration. It provides task/schedule data and machine operations to agent clients. Agent registration, dispatch, selection, permission enforcement, approvals, independent review, handoff and agent-run scheduling remain outside Todoing. Tasks are archived rather than physically deleted. Agents apply a domain rule without confirmation only when it determines one unambiguous result; otherwise they return `needs_input` and make no mutation. Authentication and the permission matrix remain technical contracts. See `docs/architecture/agent-autonomy-gap-analysis.md`.
+
+
+## Final technical contracts (2026-11-29)
+
+Normative technical choices T1–T11 are recorded in docs/architecture/time-events-decisions.md. They preserve the approved recurrence subset and import policy. They do not authorize implementation until the holiday data source/license, real reminders.txt grammar and actual SQLite migration head have been verified.
+
+Key invariants: no full RFC 5545 compatibility; materialized future occurrences and overrides are preserved; ambiguous series edits return needs_input without mutation; holiday data is local/versioned; retry is 10 attempts with the agreed backoff; recovery and fallback are per-recipient and idempotent; fallback is one hop; sink execution is allowlisted and shell-free; actor_id is attribution rather than authentication; Windows/Linux are mandatory targets.
