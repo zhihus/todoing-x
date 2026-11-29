@@ -1,5 +1,9 @@
 # Schedule queries
 
+## Purpose
+
+This capability provides bounded calendar and busy-time queries with explicit, non-blocking conflict reporting.
+
 ## ADDED Requirements
 
 ### Requirement: Query agenda and upcoming alarms
