@@ -2,3 +2,8 @@
 /.todoing/
 temp/
 /release/dist/
+
+# Local Kanban UI build artifacts
+/ui/node_modules/
+/ui/dist/
+/ui/.env
