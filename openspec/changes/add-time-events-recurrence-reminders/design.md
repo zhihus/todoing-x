@@ -100,8 +100,8 @@ These decisions override any conflicting provisional examples above:
 - Per-recipient delivery; recipient snapshots are immutable for an already-created delivery. Changed recipient lists affect only future deliveries.
 - Trigger types: absolute, relative to start, relative to end. Reschedule pending deliveries; cancel unsent deliveries when the source is cancelled.
 - Busy policy defaults to deliver anyway; skip and defer-until-free are per-alarm alternatives.
-- Retry: transient failures use increasing delays; permanent failures stop; maximum 10 attempts; manual retry is supported. Exact backoff intervals and error classification remain open.
-- Import legacy reminders with preview, non-destructive diagnostics and duplicate protection. History is indefinite by default; explicit cleanup only.
+- Retry: maximum 10 attempts per cycle with the defined backoff and transient/permanent classification; manual retry starts a new audited cycle while preserving logical delivery identity. History is indefinite by default; explicit cleanup only.
+- Legacy reminder-file import is not part of this new functionality; no historical source file exists or is required.
 - Command/webhook safety: no shell interpolation, URL/SSRF validation, execution/response bounds and secret redaction.
 
 ## Agent autonomy boundary
@@ -123,11 +123,10 @@ The normative decisions T1–T11 are in docs/architecture/time-events-decisions.
 
 - Recurrence remains a constrained subset, not full RFC 5545. DTSTART is included when matching and counts as occurrence one. COUNT and UNTIL are inclusive and mutually exclusive. EXDATE suppresses an occurrence unless a specific override exists; override wins and preserves the original recurrence ID.
 - Materialized future occurrences, overrides and planned deliveries remain unchanged after series edits. The new rule applies only beyond the preserved materialized horizon and selected boundary. The client previews the affected set. Ambiguity returns needs_input with no mutation.
-- Holiday data is local and versioned by country/region/year. Missing coverage returns needs_input. Verify API stability, license and target-region coverage before implementation.
+- Holiday data is local and versioned by country/region/year. During implementation, verify Nager.Date coverage for each configured project country/region and supported year. Enable holiday-based WEEKDAYS only where coverage is confirmed; otherwise fail closed with holiday.coverage_missing.
 - Retry uses the agreed sequence 1/5/15/30 minutes, then 1/2/4/8/16 hours; 10 total attempts. Network, timeout, HTTP 408/429/5xx are transient; other 4xx and invalid configuration are permanent unless the adapter explicitly classifies otherwise. Exhausted records remain in dead-letter history. Manual retry is auditable and retains logical delivery identity/key.
 - Recovery summaries are per recipient with deterministic identity. Partial success never resends to successful recipients. Fallback occurs only after terminal failure, on an explicitly configured channel, with one hop and no recursion.
 - Sink contract is todoing.sink.v1. Executables require absolute allowlisted paths and argument arrays; no shell. Webhooks require HTTPS and explicit host allowlisting; private/reserved destinations are blocked after DNS resolution and on every request. Secrets are referenced, not logged or persisted in plaintext.
-- Import is UTF-8, strict, preview-first and non-destructive; exact grammar must be checked against the real source file.
 - SQLite changes are additive and transactional. The actual migration head must be inspected in source; sqlite-schema-v1.sql is only the v1 baseline.
 - Local OS permissions are the initial trust boundary; actor_id is attribution, not authentication. No network API exposure is introduced.
 - Windows and Linux are mandatory targets; migration recovery uses a verified snapshot, not assumed reverse SQL.
@@ -149,6 +148,6 @@ The detailed normative decisions are maintained in `docs/architecture/time-event
 - SQLite schema upgrades require a verified SQLite Online Backup snapshot before any migration; failure of the gate prevents migration.
 - Local trust uses OS-derived UID/SID, owner-only permissions and explicit Reader/Agent/Operator/Owner roles. actor_id is attribution only; same-OS-user process isolation is not provided.
 - Mutating API requests use durable request_id idempotency, separate from outbound delivery idempotency.
-- Import remains strict and preview-first. Exact legacy file syntax is not claimed verified until the actual reminders.txt is supplied.
+- Legacy reminder-file import is explicitly out of scope. Todoing creates its calendar, schedules and reminders as new project-local data; there is no historical reminders.txt source to inspect or migrate.
 
 Architecture decisions are closed; implementation and verification tasks remain. Do not mark runtime features complete based only on these documents.
