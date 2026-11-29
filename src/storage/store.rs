@@ -288,7 +288,10 @@ impl Store {
         )?;
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (11, ?1, ?2)",
-            params![recurrence_series_segment_activation_schema_checksum(), created_at],
+            params![
+                recurrence_series_segment_activation_schema_checksum(),
+                created_at
+            ],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -1319,7 +1322,11 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 8, all_day_occurrence_dates_schema_checksum())?;
     verify_migration_checksum(connection, 9, all_day_override_validation_schema_checksum())?;
     verify_migration_checksum(connection, 10, recurrence_series_segments_schema_checksum())?;
-    verify_migration_checksum(connection, 11, recurrence_series_segment_activation_schema_checksum())?;
+    verify_migration_checksum(
+        connection,
+        11,
+        recurrence_series_segment_activation_schema_checksum(),
+    )?;
     Ok(())
 }
 
@@ -1366,5 +1373,7 @@ fn recurrence_series_segments_schema_checksum() -> String {
 }
 
 fn recurrence_series_segment_activation_schema_checksum() -> String {
-    hex::encode(Sha256::digest(RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA.as_bytes()))
+    hex::encode(Sha256::digest(
+        RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA.as_bytes(),
+    ))
 }
