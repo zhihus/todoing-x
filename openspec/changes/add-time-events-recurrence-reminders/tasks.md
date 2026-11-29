@@ -58,4 +58,4 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [ ] Archive the change only after implementation evidence exists and completed delta requirements are synchronized into main specs.
 
 
-Verification note: representative schema-v3 migration and legacy API v1 compatibility tests were added in commit `e36fe8d`; cross-platform CI validation is pending after test-scope and formatting corrections.
+Verification note: representative schema-v3 migration and legacy API v1 compatibility tests were added in commit `e36fe8d`; cross-platform CI validation is pending after test-scope and formatting corrections to both test modules.
