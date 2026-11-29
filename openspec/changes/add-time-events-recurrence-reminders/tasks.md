@@ -52,7 +52,6 @@
 - [ ] Implement generic command/webhook sink contract and security validation.
 - [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
 - [ ] Implement CLI commands and additive JSON API v1 operations/schemas.
-- [ ] Implement import of the documented legacy reminder formats with dry-run and non-destructive validation.
 - [ ] Update user, API, architecture and migration documentation.
 
 ## Verification
@@ -79,7 +78,6 @@
 - [x] Recipient snapshot per created delivery; changes apply to future deliveries; per-recipient state.
 - [x] Absolute, before-start and before-end triggers; reschedule pending deliveries and cancel unsent on source cancellation.
 - [x] Busy default deliver; optional skip/defer.
-- [x] reminders.txt preview import, error report, duplicate protection.
 - [x] Indefinite history by default; explicit cleanup only.
 - [x] External command/webhook security requirements.
 
@@ -91,7 +89,6 @@
 - [x] Define retry intervals, transient/permanent classification, dead-letter behavior and manual retry semantics.
 - [x] Define partial success and retry identity for recovery summaries across recipients.
 - [x] Define sink schema/versioning, executable allowlist, URL allowlist, SSRF defenses and secret injection.
-- [ ] Verify exact legacy reminders.txt grammar against the actual source file; deterministic deduplication contract is defined.
 - [x] Inspect actual DB migration head (v3) and existing DDL/checksum mechanism.
 - [ ] Design additive DDL, indexes, API schemas and error codes for time/event entities; add pre-upgrade backup gate.
 - [x] Define Windows/Linux CI acceptance matrix.
@@ -131,7 +128,6 @@
 - [x] Define per-recipient recovery-summary identity and partial-success behavior.
 - [x] Define one-hop fallback activation and loop prevention.
 - [x] Define sink v1 contract, executable/webhook allowlists, SSRF protections and secret references.
-- [x] Define strict preview-first import and deduplication requirements; exact line grammar awaits comparison with source reminders.txt.
 - [x] Define additive transactional migration/API rules and index requirements; actual migration-head audit remains a pre-implementation blocker.
 - [x] Define local OS trust boundary, actor attribution, permission separation and audit requirements.
 - [x] Define Windows/Linux migration acceptance and snapshot-based recovery.
@@ -143,7 +139,6 @@
 - [x] Current CI matrix confirmed: Ubuntu + Windows; fmt, clippy, tests, build and binary smoke test.
 - [ ] Implement a verified pre-upgrade snapshot/backup gate before adding schema v4; current open() auto-migrates without a backup.
 - [ ] Add migration failure/restart/checksum-mismatch/data-preservation tests and explicit Windows/Linux file-permission tests.
-- [ ] Inspect the actual legacy reminders.txt supplied by the owner; it is not present in the accessible repository/library.
 - [ ] Verify Nager.Date coverage for the configured target countries/regions before implementation.
 
 
@@ -162,9 +157,7 @@
 - [x] Linux 0700/0600 and Windows current-user+SYSTEM DACL; fail closed; same-OS-user process isolation explicitly out of scope.
 - [x] OS-derived actor identity, role/permission matrix, audit transaction contract.
 - [x] API request idempotency scope, normalized payload hashing, conflict behavior and durable tombstones; distinct from delivery keys.
-- [x] Strict import/deduplication contract. Exact legacy grammar remains unverified because the source file is unavailable.
-- [ ] Obtain actual reminders.txt and verify its grammar before implementation.
-- [ ] Verify configured project holiday coverage (country/region/year) before enabling WEEKDAYS.
+- [ ] During implementation, verify Nager.Date coverage for each configured project country/region and supported year; enable holiday-based WEEKDAYS only where coverage is confirmed. Missing coverage must fail closed with `holiday.coverage_missing`.
 - [ ] Implement and run backup/restore, ACL, migration, API and full platform tests; run OpenSpec validation and CI.
 
 - [x] Define common API v1 response envelope, needs_input resolution flow, stable error codes and capability discovery.
