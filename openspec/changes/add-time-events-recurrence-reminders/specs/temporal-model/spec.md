@@ -49,7 +49,7 @@ All-day task and event values MUST be represented as local calendar dates with a
 
 ### Requirement: Apply regional daylight-saving rules deterministically
 
-The system MUST use the selected IANA TZID's database rules for daylight-saving and other regional UTC-offset transitions, including rules that differ between regions of one country. The resolver for nonexistent and ambiguous local wall times MUST be deterministic, documented and tested; the exact gap/overlap resolution remains an implementation contract to finalize.
+The system MUST use the selected IANA TZID's database rules for daylight-saving and other regional UTC-offset transitions, including rules that differ between regions of one country. For a nonexistent local wall time in a forward transition, the system MUST shift the requested wall time forward by the size of the gap (for example, 02:30 becomes 03:30 for a one-hour gap). For an ambiguous local wall time in a backward transition, the system MUST select the first occurrence. These rules MUST be applied using the selected IANA TZID and covered by tests.
 
 #### Scenario: Expand through a regional transition
 
