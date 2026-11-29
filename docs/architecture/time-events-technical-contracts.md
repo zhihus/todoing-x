@@ -51,6 +51,26 @@
 - No UTC conversion is performed by this engine. DST and timezone offsets therefore do not change all-day date identity or duration.
 - Implemented: schema v8 adds local date columns/indexes and schema v9 enforces strict all-day override validation; `recurrence.series.create` with `all_day=true`; bounded date-only `recurrence.series.expand`; `recurrence.series.get` date fields; durable occurrence history and idempotent materialization. All-day create/expand bounds use `YYYY-MM-DD`; create requires positive `duration_days` and rejects `duration_seconds`. For all-day rows, `start_at/end_at/due_at` remain NULL.\n- Implemented: all-day date-only override, exclude and status operations; materialized all-day occurrences participate in agenda and busy interval queries after local-date-to-instant resolution in the series timezone. Busy inclusion requires the parent task's `time_blocking=true`; this flag defaults to false. Series edit preview/commit remains pending. Do not encode all-day occurrences as UTC-midnight timestamps.
 
+### 1.2.3 Редактирование одного вхождения и серии
+
+Два механизма имеют разные области ответственности и не должны дублировать друг друга.
+
+**Одно вхождение — `recurrence.occurrence.override`:**
+- Единственная операция изменения одного существующего occurrence; выполняется сразу и атомарно, без series preview/commit.
+- Адресация идёт по исходному `recurrence_id`; override меняет эффективные атрибуты, но не identity и не правило серии.
+- Сохраняются текущие проверки жизненного цикла: `completed`, `skipped`, `in_progress` неизменяемы; восстановление `cancelled` допустимо только по существующему явному сценарию для EXDATE. Даты all-day остаются ISO local dates с exclusive end date.
+- Операция не принимает поля правила серии и не меняет другие occurrences, alarms или deliveries. Запись override и append-only occurrence history выполняются в одной транзакции; действует request idempotency.
+
+**Изменение серии — `recurrence.series.edit.preview` + `recurrence.series.edit.commit`:**
+- Поддерживаются только `this_and_following` и `series`. Scope `occurrence` запрещён: одиночное редактирование уже обеспечено override API.
+- Для `this_and_following` клиент передаёт `boundary_recurrence_id` — исходный recurrence ID последнего кандидата, остающегося на старом правиле. Новое DTSTART — первый валидный кандидат нового правила строго после этой границы в timezone серии.
+- Preview — read-only: не создаёт occurrences и не материализует их. Он возвращает детерминированный `preview_id`, fingerprint состояния, каноническое предложение, границу и ограниченные списки pinned occurrences и новых кандидатов.
+- Для `series` новое правило начинается от исходного DTSTART. Для обоих scope все уже материализованные occurrences остаются pinned на прежних датах и с прежними атрибутами, включая occurrences после boundary. Нельзя физически удалять/перемещать occurrences или автоматически сопоставлять разные recurrence IDs по совпадению времени.
+- Commit принимает `preview_id` и неизменённые канонические входные данные preview. Внутри одной SQLite IMMEDIATE-транзакции пересчитывает preview и fingerprint; если серия, occurrence identities, даты, статусы, overrides или EXDATE, влияющие на bounded affected set, изменились — возвращает `recurrence.preview_stale` без мутации.
+- Commit меняет только recurrence definition серии и её updated timestamp; occurrence rows, overrides, EXDATE, alarms, deliveries и lifecycle history не обновляет. Planned deliveries остаются привязаны к существующим occurrence и не пересчитываются/не отменяются. Аудит изменения series definition фиксируется в той же транзакции.
+- Preview/commit обязаны иметь явное half-open evaluation window и `max_results`. Если весь затрагиваемый набор нельзя вычислить в пределах лимитов, операция завершается fail-closed. Коллизия, неоднозначное сопоставление или неподдерживаемая date policy возвращает `needs_input` с `mutation_applied: false`.
+- `preview_id` детерминированно связывает series ID, fingerprint и canonical proposal; он не является самостоятельным bearer token. Commit повторно проверяет соответствие ID, proposal и fingerprint. Повторный commit защищён request idempotency.
+
 ### 1.3 DST и календарные крайние случаи
 
 Используется закреплённая версия IANA TZDB. Несуществующее локальное время сдвигается на размер DST-разрыва; повторяющееся локальное время разрешается в первое вхождение. Смена системного TZ не меняет TZ проекта автоматически.
