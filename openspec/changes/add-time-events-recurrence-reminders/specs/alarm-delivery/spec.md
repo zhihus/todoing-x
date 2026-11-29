@@ -160,3 +160,20 @@ The system MUST distinguish delivery, acknowledgement, completion, snooze and sk
 - **WHEN** a recipient acknowledges a reminder
 - **THEN** the delivery is marked acknowledged
 - **AND** the underlying task/action remains incomplete
+
+
+### Requirement: Classify sink failures and retain dead-letter records
+
+Network failures, timeouts and HTTP 408/429/5xx MUST be classified as transient. Other HTTP 4xx, invalid configuration and invalid recipients MUST be permanent unless an adapter returns an explicit classification. After the tenth total attempt, the delivery MUST enter failed/dead-letter state; its record and attempt history MUST be retained. Manual retry MUST create an auditable retry cycle for the same logical delivery and preserve its idempotency key.
+
+### Requirement: Isolate recovery summary partial success
+
+A recovery summary MUST have a deterministic identity derived from its recovery window and recipient. Each recipient's summary delivery MUST be independent. A successful recipient MUST NOT receive the summary again because another recipient failed; only unsuccessful recipient deliveries may be retried, using their original summary identity and key.
+
+### Requirement: Bound fallback delivery
+
+Fallback MUST run only after the primary delivery reaches terminal failed state, and only through an explicitly configured channel. Fallback MUST be one hop, have its own delivery history and idempotency key, and MUST NOT trigger another fallback if it fails.
+
+### Requirement: Enforce the versioned sink security contract
+
+The sink contract MUST be versioned as todoing.sink.v1. Executables MUST use absolute allowlisted paths and separate argument arrays without shell interpretation. Webhooks MUST use HTTPS and an explicit host allowlist; loopback, private, link-local, multicast and reserved IP destinations MUST be blocked after DNS resolution and on every request. Timeouts and response-size limits are mandatory. Secrets MUST be referenced through environment/secret references and MUST NOT be stored in plaintext configuration or logs.
