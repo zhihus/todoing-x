@@ -1012,7 +1012,11 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 9 {
-            verify_migration_checksum(&transaction, 9, all_day_override_validation_schema_checksum())?;
+            verify_migration_checksum(
+                &transaction,
+                9,
+                all_day_override_validation_schema_checksum(),
+            )?;
             transaction.execute_batch(RECURRENCE_SERIES_SEGMENTS_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '10' WHERE key = 'schema_version'",
