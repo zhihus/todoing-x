@@ -598,7 +598,10 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         ));
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(manifest_path).unwrap()).unwrap();
-        assert_eq!(manifest["size_bytes"].as_u64().unwrap(), std::fs::metadata(backup_path).unwrap().len());
+        assert_eq!(
+            manifest["size_bytes"].as_u64().unwrap(),
+            std::fs::metadata(backup_path).unwrap().len()
+        );
         assert_eq!(manifest["sha256"].as_str().unwrap().len(), 64);
     }
 
@@ -794,8 +797,14 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     assert_eq!(backup_files.len(), 1);
     let backup_name = backup_files[0].file_name().unwrap().to_string_lossy();
     let manifest: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(todoing_dir.join("backups").join(format!("{backup_name}.manifest.json"))).unwrap()
-    ).unwrap();
+        &std::fs::read(
+            todoing_dir
+                .join("backups")
+                .join(format!("{backup_name}.manifest.json")),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     assert_eq!(manifest["from_schema_version"], 2);
     assert_eq!(manifest["to_schema_version"], 3);
 
