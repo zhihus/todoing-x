@@ -141,3 +141,28 @@ The system MUST expand recurrence only for explicit bounded query/planning windo
 - **WHEN** the same series and time window are expanded more than once
 - **THEN** each logical occurrence is returned once
 - **AND** no duplicate occurrence or alarm delivery record is created
+
+
+### Requirement: Keep skipped and missed occurrences independent
+
+Skipping or missing one occurrence MUST NOT change the recurrence rule, shift later occurrences, or implicitly complete another occurrence. A skipped occurrence MUST remain represented in occurrence history.
+
+#### Scenario: Skip one occurrence
+
+- **WHEN** a user skips one occurrence of a recurring task
+- **THEN** only that occurrence is marked skipped
+- **AND** the skipped outcome is retained in history
+- **AND** all other occurrences and the recurrence rule remain unchanged
+
+#### Scenario: Miss an occurrence
+
+- **WHEN** an occurrence passes without being completed
+- **THEN** it remains a missed/incomplete historical occurrence according to the task lifecycle
+- **AND** the next occurrence remains on its originally scheduled date
+- **AND** no automatic rescheduling or backfill occurs
+
+#### Scenario: Complete an occurrence early
+
+- **WHEN** a user completes an occurrence before its scheduled date
+- **THEN** only that occurrence is completed
+- **AND** the next occurrence remains independently scheduled and active
