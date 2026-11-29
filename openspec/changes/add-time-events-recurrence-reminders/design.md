@@ -15,7 +15,7 @@ A deadline does not reserve time. Only an explicitly blocking task interval and 
 - Recurrence rules preserve local DTSTART and wall-clock time; expand in local time and resolve each occurrence to UTC.
 - All-day values are local calendar dates with an exclusive end date, not UTC-midnight timestamps.
 - Existing unscheduled tasks keep null temporal fields.
-- DST transition rules come from the selected IANA TZID. The exact resolver policy for nonexistent and ambiguous local wall times must be deterministic, documented and tested before implementation; it is not inferred solely from country/region.
+- DST transition rules come from the selected IANA TZID. For nonexistent local times, shift forward by the DST gap; for ambiguous local times, select the first occurrence. Use the selected IANA TZID's regional rules.
 
 ## Recurrence and occurrence identity
 
@@ -54,7 +54,7 @@ Busy policies:
 - `skip`: record a terminal skip and reason;
 - `defer_until_free`: remain pending until the end of the continuous merged busy interval; re-evaluate before dispatch.
 
-Retry/backoff and maximum retention defaults remain to be specified separately. Recovery summaries report missed reminders; they do not silently convert stale individual reminders into immediate sends.
+Retry/backoff uses increasing delays for transient failures, permanent failures transition to `failed`, automatic attempts stop after 10, and manual retry is supported. Exact delay values and error classification remain to be specified. Recovery summaries cover the interval from the last successful tick to the current tick; a failed summary retry reuses the same summary identity.
 
 ## External sink boundary
 
@@ -74,7 +74,7 @@ Write automated tests before implementation tasks. Cover OS timezone discovery a
 
 ## Remaining implementation contract
 
-Before implementation, specify and test the deterministic resolver for nonexistent and ambiguous local wall times, plus recovery-summary grouping window and retry/retention defaults. Do not reopen accepted product decisions above without an explicit product-owner decision.
+Before implementation, specify the remaining technical contracts listed in `docs/architecture/time-events-decisions.md` and test the accepted DST resolver, recovery-summary identity and retry behavior. Do not reopen accepted product decisions without an explicit product-owner decision.
 
 
 ## Owner-approved behavioral decisions (2026-11-29)
