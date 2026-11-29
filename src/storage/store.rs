@@ -89,8 +89,6 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("index", "idx_task_reviews_task_record"),
     ("index", "idx_event_participants_event_order"),
     ("index", "idx_calendar_event_history_event"),
-    ("index", "idx_recurrence_series_task"),
-    ("index", "idx_recurrence_series_event"),
     ("index", "idx_occurrences_task_due"),
     ("index", "idx_occurrences_event_start"),
     ("index", "idx_occurrences_series_status"),
