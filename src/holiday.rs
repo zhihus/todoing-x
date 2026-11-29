@@ -1,0 +1,601 @@
+use chrono::{Datelike, NaiveDate, Utc};
+use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tempfile::NamedTempFile;
+
+const API_BASE: &str = "https://nagerholidays.com/api/v4/Holidays";
+const SOURCE_ID: &str = "nager.date.community.api.v4";
+const MAX_RESPONSE_BYTES: u64 = 1_048_576;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HolidayDate {
+    pub date: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HolidayDataset {
+    pub format_version: u32,
+    pub source: String,
+    pub country_code: String,
+    pub subdivision_code: Option<String>,
+    pub year: i32,
+    pub dataset_version: String,
+    pub fetched_at: String,
+    pub coverage_start: String,
+    pub coverage_end: String,
+    pub holidays: Vec<HolidayDate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CurrentPointer {
+    format_version: u32,
+    dataset_version: String,
+    content_sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HolidayRefreshReport {
+    pub country_code: String,
+    pub subdivision_code: Option<String>,
+    pub year: i32,
+    pub dataset_version: String,
+    pub holiday_count: usize,
+    pub fetched_at: String,
+    pub coverage_start: String,
+    pub coverage_end: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HolidayDatasetStatus {
+    pub country_code: String,
+    pub subdivision_code: Option<String>,
+    pub year: i32,
+    pub dataset_version: String,
+    pub holiday_count: usize,
+    pub fetched_at: String,
+    pub coverage_start: String,
+    pub coverage_end: String,
+}
+
+#[derive(Debug)]
+pub enum HolidayError {
+    RegionRequired,
+    InvalidYear,
+    SourceUnavailable(String),
+    InvalidDataset(String),
+    CoverageMissing,
+    CacheCorrupt(String),
+    Io(String),
+}
+
+impl HolidayError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::RegionRequired => "holiday.region_required",
+            Self::InvalidYear => "holiday.invalid_year",
+            Self::SourceUnavailable(_) => "holiday.source_unavailable",
+            Self::InvalidDataset(_) => "holiday.dataset_invalid",
+            Self::CoverageMissing => "holiday.coverage_missing",
+            Self::CacheCorrupt(_) => "holiday.cache_corrupt",
+            Self::Io(_) => "io_error",
+        }
+    }
+}
+
+impl std::fmt::Display for HolidayError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RegionRequired => formatter.write_str("Configure a project country before refreshing holidays"),
+            Self::InvalidYear => formatter.write_str("Holiday year must be between 1 and 9999"),
+            Self::SourceUnavailable(message)
+            | Self::InvalidDataset(message)
+            | Self::CacheCorrupt(message)
+            | Self::Io(message) => formatter.write_str(message),
+            Self::CoverageMissing => formatter.write_str("No verified holiday dataset covers the requested project region and year"),
+        }
+    }
+}
+
+impl std::error::Error for HolidayError {}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiHoliday {
+    date: String,
+    name: String,
+    country_code: String,
+    national_holiday: bool,
+    subdivision_codes: Option<Vec<String>>,
+    holiday_types: Vec<String>,
+}
+
+impl HolidayDataset {
+    pub fn to_calendar(&self) -> Result<crate::recurrence::HolidayCalendar, HolidayError> {
+        validate_dataset(self)?;
+        let dates = self
+            .holidays
+            .iter()
+            .map(|holiday| {
+                NaiveDate::parse_from_str(&holiday.date, "%Y-%m-%d")
+                    .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))
+            })
+            .collect::<Result<std::collections::HashSet<_>, _>>()?;
+        Ok(crate::recurrence::HolidayCalendar {
+            country_code: self.country_code.clone(),
+            subdivision_code: self.subdivision_code.clone(),
+            dataset_version: self.dataset_version.clone(),
+            covered_from: NaiveDate::from_ymd_opt(self.year, 1, 1).ok_or(HolidayError::InvalidYear)?,
+            covered_through: NaiveDate::from_ymd_opt(self.year, 12, 31).ok_or(HolidayError::InvalidYear)?,
+            dates,
+        })
+    }
+
+    fn status(&self) -> HolidayDatasetStatus {
+        HolidayDatasetStatus {
+            country_code: self.country_code.clone(),
+            subdivision_code: self.subdivision_code.clone(),
+            year: self.year,
+            dataset_version: self.dataset_version.clone(),
+            holiday_count: self.holidays.len(),
+            fetched_at: self.fetched_at.clone(),
+            coverage_start: self.coverage_start.clone(),
+            coverage_end: self.coverage_end.clone(),
+        }
+    }
+}
+
+pub fn refresh_project_calendar(
+    root: &Path,
+    year: i32,
+) -> Result<HolidayRefreshReport, HolidayError> {
+    let region = crate::region::read_project_region(root)
+        .map_err(HolidayError::InvalidDataset)?
+        .ok_or(HolidayError::RegionRequired)?;
+    let country = region.project_country_code.ok_or(HolidayError::RegionRequired)?;
+    refresh_calendar(root, &country, region.project_subdivision_code.as_deref(), year)
+}
+
+pub fn refresh_calendar(
+    root: &Path,
+    country_code: &str,
+    subdivision_code: Option<&str>,
+    year: i32,
+) -> Result<HolidayRefreshReport, HolidayError> {
+    validate_region(country_code, subdivision_code)?;
+    validate_year(year)?;
+
+    let url = format!("{API_BASE}/{country_code}/{year}");
+    let client = Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .user_agent(format!("todoing/{}", crate::VERSION))
+        .build()
+        .map_err(|error| HolidayError::SourceUnavailable(error.to_string()))?;
+    let response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|error| HolidayError::SourceUnavailable(error.to_string()))?;
+    if response.content_length().is_some_and(|length| length > MAX_RESPONSE_BYTES) {
+        return Err(HolidayError::InvalidDataset("holiday response exceeds the 1 MiB size limit".into()));
+    }
+    let mut payload = Vec::new();
+    response
+        .take(MAX_RESPONSE_BYTES + 1)
+        .read_to_end(&mut payload)
+        .map_err(|error| HolidayError::SourceUnavailable(error.to_string()))?;
+    if payload.len() as u64 > MAX_RESPONSE_BYTES {
+        return Err(HolidayError::InvalidDataset("holiday response exceeds the 1 MiB size limit".into()));
+    }
+
+    let dataset = parse_api_payload(&payload, country_code, subdivision_code, year)?;
+    install_dataset(root, dataset)
+}
+
+pub fn read_project_calendar(
+    root: &Path,
+    year: i32,
+) -> Result<crate::recurrence::HolidayCalendar, HolidayError> {
+    let region = crate::region::read_project_region(root)
+        .map_err(HolidayError::InvalidDataset)?
+        .ok_or(HolidayError::RegionRequired)?;
+    let country = region.project_country_code.ok_or(HolidayError::RegionRequired)?;
+    let dataset = load_current_dataset(root, &country, region.project_subdivision_code.as_deref(), year)?;
+    dataset.to_calendar()
+}
+
+pub fn list_project_calendars(root: &Path) -> Result<Vec<HolidayDatasetStatus>, HolidayError> {
+    let base = root.join(".todoing").join("holidays");
+    let countries = match fs::read_dir(&base) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(HolidayError::Io(error.to_string())),
+    };
+    let mut results = Vec::new();
+    for country_entry in countries {
+        let country_entry = country_entry.map_err(|error| HolidayError::Io(error.to_string()))?;
+        if !country_entry.file_type().map_err(|error| HolidayError::Io(error.to_string()))?.is_dir() {
+            continue;
+        }
+        let country = country_entry.file_name().to_string_lossy().into_owned();
+        for subdivision_entry in fs::read_dir(country_entry.path()).map_err(|error| HolidayError::Io(error.to_string()))? {
+            let subdivision_entry = subdivision_entry.map_err(|error| HolidayError::Io(error.to_string()))?;
+            if !subdivision_entry.file_type().map_err(|error| HolidayError::Io(error.to_string()))?.is_dir() {
+                continue;
+            }
+            let subdivision_dir = subdivision_entry.file_name().to_string_lossy().into_owned();
+            let subdivision = (subdivision_dir != "_").then_some(subdivision_dir);
+            for year_entry in fs::read_dir(subdivision_entry.path()).map_err(|error| HolidayError::Io(error.to_string()))? {
+                let year_entry = year_entry.map_err(|error| HolidayError::Io(error.to_string()))?;
+                if !year_entry.file_type().map_err(|error| HolidayError::Io(error.to_string()))?.is_dir() {
+                    continue;
+                }
+                let year = year_entry.file_name().to_string_lossy().parse::<i32>().map_err(|_| HolidayError::CacheCorrupt("invalid holiday cache year directory".into()))?;
+                let dataset = load_current_dataset(root, &country, subdivision.as_deref(), year)?;
+                results.push(dataset.status());
+            }
+        }
+    }
+    results.sort_by(|left, right| {
+        (&left.country_code, &left.subdivision_code, left.year)
+            .cmp(&(&right.country_code, &right.subdivision_code, right.year))
+    });
+    Ok(results)
+}
+
+fn parse_api_payload(
+    payload: &[u8],
+    country_code: &str,
+    subdivision_code: Option<&str>,
+    year: i32,
+) -> Result<HolidayDataset, HolidayError> {
+    let source: Vec<ApiHoliday> = serde_json::from_slice(payload)
+        .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+    if source.is_empty() {
+        return Err(HolidayError::InvalidDataset("holiday source returned an empty dataset".into()));
+    }
+
+    let mut holidays = Vec::new();
+    for item in source {
+        if item.country_code != country_code {
+            return Err(HolidayError::InvalidDataset("holiday response country code does not match the requested country".into()));
+        }
+        let date = NaiveDate::parse_from_str(&item.date, "%Y-%m-%d")
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+        if date.year() != year || item.name.trim().is_empty() {
+            return Err(HolidayError::InvalidDataset("holiday date or name is invalid for the requested year".into()));
+        }
+        if !item.holiday_types.iter().any(|kind| kind == "Public") {
+            continue;
+        }
+        let subdivisions = item.subdivision_codes.unwrap_or_default();
+        if subdivisions.iter().any(|code| {
+            !code.starts_with(&format!("{country_code}-"))
+                || code.len() <= country_code.len() + 1
+                || !code.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
+        }) {
+            return Err(HolidayError::InvalidDataset("holiday response contains an invalid ISO 3166-2 subdivision code".into()));
+        }
+        if item.national_holiday && !subdivisions.is_empty() {
+            return Err(HolidayError::InvalidDataset("national holiday unexpectedly lists subdivisions".into()));
+        }
+        if !item.national_holiday && subdivisions.is_empty() {
+            return Err(HolidayError::InvalidDataset("regional public holiday has no subdivision coverage".into()));
+        }
+        let applies = item.national_holiday
+            || subdivision_code.is_some_and(|selected| subdivisions.iter().any(|code| code == selected));
+        if applies {
+            holidays.push(HolidayDate {
+                date: item.date,
+                name: item.name,
+            });
+        }
+    }
+
+    if holidays.is_empty() {
+        return Err(HolidayError::InvalidDataset("no applicable Public holidays were returned for the requested region".into()));
+    }
+    holidays.sort_by(|left, right| (&left.date, &left.name).cmp(&(&right.date, &right.name)));
+    holidays.dedup_by(|left, right| left.date == right.date && left.name == right.name);
+
+    let dataset_version = hex::encode(Sha256::digest(payload));
+    let coverage_start = format!("{year:04}-01-01");
+    let coverage_end = format!("{year:04}-12-31");
+    let dataset = HolidayDataset {
+        format_version: 1,
+        source: SOURCE_ID.into(),
+        country_code: country_code.into(),
+        subdivision_code: subdivision_code.map(str::to_owned),
+        year,
+        dataset_version,
+        fetched_at: Utc::now().to_rfc3339(),
+        coverage_start,
+        coverage_end,
+        holidays,
+    };
+    validate_dataset(&dataset)?;
+    Ok(dataset)
+}
+
+fn install_dataset(root: &Path, dataset: HolidayDataset) -> Result<HolidayRefreshReport, HolidayError> {
+    validate_dataset(&dataset)?;
+    let directory = cache_directory(root, &dataset.country_code, dataset.subdivision_code.as_deref(), dataset.year);
+    fs::create_dir_all(directory.join("versions")).map_err(|error| HolidayError::Io(error.to_string()))?;
+
+    let serialized = serde_json::to_vec_pretty(&dataset)
+        .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+    let content_sha256 = hex::encode(Sha256::digest(&serialized));
+    let version_path = directory.join("versions").join(format!("{}.json", dataset.dataset_version));
+    write_immutable(&version_path, &serialized)?;
+    let pointer = CurrentPointer {
+        format_version: 1,
+        dataset_version: dataset.dataset_version.clone(),
+        content_sha256,
+    };
+    let pointer_bytes = serde_json::to_vec_pretty(&pointer)
+        .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+    write_atomic(&directory.join("current.json"), &pointer_bytes)?;
+
+    Ok(dataset.status().into())
+}
+
+impl From<HolidayDatasetStatus> for HolidayRefreshReport {
+    fn from(status: HolidayDatasetStatus) -> Self {
+        Self {
+            country_code: status.country_code,
+            subdivision_code: status.subdivision_code,
+            year: status.year,
+            dataset_version: status.dataset_version,
+            holiday_count: status.holiday_count,
+            fetched_at: status.fetched_at,
+            coverage_start: status.coverage_start,
+            coverage_end: status.coverage_end,
+        }
+    }
+}
+
+fn load_current_dataset(
+    root: &Path,
+    country_code: &str,
+    subdivision_code: Option<&str>,
+    year: i32,
+) -> Result<HolidayDataset, HolidayError> {
+    validate_region(country_code, subdivision_code)?;
+    validate_year(year)?;
+    let directory = cache_directory(root, country_code, subdivision_code, year);
+    let pointer_bytes = fs::read(directory.join("current.json")).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            HolidayError::CoverageMissing
+        } else {
+            HolidayError::Io(error.to_string())
+        }
+    })?;
+    let pointer: CurrentPointer = serde_json::from_slice(&pointer_bytes)
+        .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
+    if pointer.format_version != 1
+        || !is_sha256(&pointer.dataset_version)
+        || !is_sha256(&pointer.content_sha256)
+    {
+        return Err(HolidayError::CacheCorrupt("invalid holiday cache pointer".into()));
+    }
+    let bytes = fs::read(directory.join("versions").join(format!("{}.json", pointer.dataset_version)))
+        .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
+    if hex::encode(Sha256::digest(&bytes)) != pointer.content_sha256 {
+        return Err(HolidayError::CacheCorrupt("holiday cache content checksum mismatch".into()));
+    }
+    let dataset: HolidayDataset = serde_json::from_slice(&bytes)
+        .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
+    validate_dataset(&dataset)?;
+    if dataset.dataset_version != pointer.dataset_version
+        || dataset.country_code != country_code
+        || dataset.subdivision_code.as_deref() != subdivision_code
+        || dataset.year != year
+    {
+        return Err(HolidayError::CacheCorrupt("holiday cache identity does not match its directory".into()));
+    }
+    Ok(dataset)
+}
+
+fn validate_dataset(dataset: &HolidayDataset) -> Result<(), HolidayError> {
+    validate_region(&dataset.country_code, dataset.subdivision_code.as_deref())?;
+    validate_year(dataset.year)?;
+    if dataset.format_version != 1
+        || dataset.source != SOURCE_ID
+        || !is_sha256(&dataset.dataset_version)
+        || dataset.fetched_at.parse::<chrono::DateTime<Utc>>().is_err()
+        || dataset.coverage_start != format!("{:04}-01-01", dataset.year)
+        || dataset.coverage_end != format!("{:04}-12-31", dataset.year)
+        || dataset.holidays.is_empty()
+    {
+        return Err(HolidayError::InvalidDataset("holiday dataset metadata is invalid".into()));
+    }
+    let mut previous: Option<(&str, &str)> = None;
+    for holiday in &dataset.holidays {
+        let date = NaiveDate::parse_from_str(&holiday.date, "%Y-%m-%d")
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+        if date.year() != dataset.year || holiday.name.trim().is_empty() {
+            return Err(HolidayError::InvalidDataset("holiday date or name is invalid".into()));
+        }
+        if let Some((previous_date, previous_name)) = previous
+            && (holiday.date.as_str(), holiday.name.as_str()) < (previous_date, previous_name)
+        {
+            return Err(HolidayError::InvalidDataset("holiday dates are not sorted".into()));
+        }
+        previous = Some((&holiday.date, &holiday.name));
+    }
+    Ok(())
+}
+
+fn validate_region(country_code: &str, subdivision_code: Option<&str>) -> Result<(), HolidayError> {
+    if !crate::region::is_iso_country_code(country_code) {
+        return Err(HolidayError::InvalidDataset("invalid ISO 3166-1 alpha-2 country code".into()));
+    }
+    if subdivision_code.is_some_and(|code| {
+        !code.starts_with(&format!("{country_code}-"))
+            || code.len() <= country_code.len() + 1
+            || !code.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
+    }) {
+        return Err(HolidayError::InvalidDataset("invalid ISO 3166-2 subdivision code".into()));
+    }
+    Ok(())
+}
+
+fn validate_year(year: i32) -> Result<(), HolidayError> {
+    if !(1..=9999).contains(&year)
+        || NaiveDate::from_ymd_opt(year, 1, 1).is_none()
+        || NaiveDate::from_ymd_opt(year, 12, 31).is_none()
+    {
+        return Err(HolidayError::InvalidYear);
+    }
+    Ok(())
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn cache_directory(root: &Path, country: &str, subdivision: Option<&str>, year: i32) -> PathBuf {
+    root.join(".todoing")
+        .join("holidays")
+        .join(country)
+        .join(subdivision.unwrap_or("_"))
+        .join(year.to_string())
+}
+
+fn write_immutable(path: &Path, bytes: &[u8]) -> Result<(), HolidayError> {
+    if path.exists() {
+        let existing = fs::read(path).map_err(|error| HolidayError::Io(error.to_string()))?;
+        if existing != bytes {
+            return Err(HolidayError::CacheCorrupt("immutable holiday dataset version already exists with different content".into()));
+        }
+        return Ok(());
+    }
+    let parent = path.parent().ok_or_else(|| HolidayError::Io("holiday cache path has no parent".into()))?;
+    let mut temporary = NamedTempFile::new_in(parent).map_err(|error| HolidayError::Io(error.to_string()))?;
+    temporary.write_all(bytes).map_err(|error| HolidayError::Io(error.to_string()))?;
+    temporary.as_file().sync_all().map_err(|error| HolidayError::Io(error.to_string()))?;
+    match temporary.persist_noclobber(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing = fs::read(path).map_err(|read_error| HolidayError::Io(read_error.to_string()))?;
+            if existing == bytes { Ok(()) } else {
+                Err(HolidayError::CacheCorrupt("immutable holiday dataset version already exists with different content".into()))
+            }
+        }
+        Err(error) => Err(HolidayError::Io(error.error.to_string())),
+    }
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), HolidayError> {
+    let parent = path.parent().ok_or_else(|| HolidayError::Io("holiday cache path has no parent".into()))?;
+    fs::create_dir_all(parent).map_err(|error| HolidayError::Io(error.to_string()))?;
+    let mut temporary = NamedTempFile::new_in(parent).map_err(|error| HolidayError::Io(error.to_string()))?;
+    temporary.write_all(bytes).map_err(|error| HolidayError::Io(error.to_string()))?;
+    temporary.as_file().sync_all().map_err(|error| HolidayError::Io(error.to_string()))?;
+    temporary.persist(path).map_err(|error| HolidayError::Io(error.error.to_string()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAYLOAD: &str = r#"[
+      {"date":"2026-01-01","name":"New Year","countryCode":"ES","nationalHoliday":true,"subdivisionCodes":null,"holidayTypes":["Public"]},
+      {"date":"2026-03-19","name":"Regional Day","countryCode":"ES","nationalHoliday":false,"subdivisionCodes":["ES-MD"],"holidayTypes":["Public"]},
+      {"date":"2026-04-02","name":"School Day","countryCode":"ES","nationalHoliday":true,"subdivisionCodes":null,"holidayTypes":["School"]}
+    ]"#;
+
+    fn parse(subdivision: Option<&str>) -> HolidayDataset {
+        parse_api_payload(PAYLOAD.as_bytes(), "ES", subdivision, 2026).unwrap()
+    }
+
+    #[test]
+    fn filters_only_public_holidays_applicable_to_selected_region() {
+        let national = parse(None);
+        assert_eq!(national.holidays.len(), 1);
+        assert_eq!(national.holidays[0].date, "2026-01-01");
+
+        let madrid = parse(Some("ES-MD"));
+        assert_eq!(madrid.holidays.len(), 2);
+        assert!(madrid.holidays.iter().any(|holiday| holiday.date == "2026-03-19"));
+    }
+
+    #[test]
+    fn rejects_country_year_and_regional_coverage_mismatches() {
+        let wrong_country = PAYLOAD.replace("\"countryCode\":\"ES\"", "\"countryCode\":\"PT\"");
+        assert_eq!(
+            parse_api_payload(wrong_country.as_bytes(), "ES", None, 2026).unwrap_err().code(),
+            "holiday.dataset_invalid"
+        );
+        let wrong_year = PAYLOAD.replace("2026-01-01", "2027-01-01");
+        assert_eq!(
+            parse_api_payload(wrong_year.as_bytes(), "ES", None, 2026).unwrap_err().code(),
+            "holiday.dataset_invalid"
+        );
+        let no_subdivision = PAYLOAD.replace("\"subdivisionCodes\":[\"ES-MD\"]", "\"subdivisionCodes\":null");
+        assert_eq!(
+            parse_api_payload(no_subdivision.as_bytes(), "ES", Some("ES-MD"), 2026).unwrap_err().code(),
+            "holiday.dataset_invalid"
+        );
+    }
+
+    #[test]
+    fn immutable_versions_and_current_pointer_round_trip() {
+        let root = tempfile::tempdir().unwrap();
+        let dataset = parse(Some("ES-MD"));
+        let version = dataset.dataset_version.clone();
+        let report = install_dataset(root.path(), dataset).unwrap();
+        assert_eq!(report.dataset_version, version);
+
+        let loaded = load_current_dataset(root.path(), "ES", Some("ES-MD"), 2026).unwrap();
+        assert_eq!(loaded.dataset_version, version);
+        let calendar = loaded.to_calendar().unwrap();
+        assert_eq!(calendar.country_code, "ES");
+        assert_eq!(calendar.subdivision_code.as_deref(), Some("ES-MD"));
+        assert_eq!(calendar.dates.len(), 2);
+
+        let statuses = list_project_calendars(root.path()).unwrap();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].dataset_version, version);
+    }
+
+    #[test]
+    fn missing_cache_is_not_fetched_implicitly() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(
+            read_project_calendar(root.path(), 2026).unwrap_err().code(),
+            "holiday.region_required"
+        );
+        crate::region::initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        assert_eq!(
+            read_project_calendar(root.path(), 2026).unwrap_err().code(),
+            "holiday.coverage_missing"
+        );
+    }
+
+    #[test]
+    fn corrupt_cache_pointer_is_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let dataset = parse(None);
+        install_dataset(root.path(), dataset).unwrap();
+        let pointer = cache_directory(root.path(), "ES", None, 2026).join("current.json");
+        fs::write(pointer, b"{").unwrap();
+        assert_eq!(
+            load_current_dataset(root.path(), "ES", None, 2026).unwrap_err().code(),
+            "holiday.cache_corrupt"
+        );
+    }
+}
