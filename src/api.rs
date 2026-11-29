@@ -841,9 +841,23 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 .unwrap_or(0);
             let baseline = repository.get_baseline(task.id).map_err(store_error)?;
             let task = task_value(&repository, &task)?;
-            Ok(
-                json!({"task": task, "version_no": version_no, "baseline_version_no": baseline.map(|value| value.version_no)}),
-            )
+            let temporal = {
+                let connection = store.connection().map_err(store_error)?;
+                connection.query_row(
+                    "SELECT start_at,due_at,timezone_id,all_day,start_date,due_date,duration_seconds FROM tasks WHERE task_id=?1",
+                    [args.task_id],
+                    |row| Ok(json!({
+                        "start_at":row.get::<_,Option<String>>(0)?,
+                        "due_at":row.get::<_,Option<String>>(1)?,
+                        "timezone_id":row.get::<_,Option<String>>(2)?,
+                        "all_day":row.get::<_,i64>(3)? != 0,
+                        "start_date":row.get::<_,Option<String>>(4)?,
+                        "due_date":row.get::<_,Option<String>>(5)?,
+                        "duration_seconds":row.get::<_,Option<i64>>(6)?
+                    }))
+                ).map_err(|e|store_error(e.into()))?
+            };
+            Ok(json!({"task": task, "temporal": temporal, "version_no": version_no, "baseline_version_no": baseline.map(|value| value.version_no)}))
         }
         "task.update" => {
             let args: UpdateArgs =
