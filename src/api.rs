@@ -1035,8 +1035,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         }
         "recurrence.series.edit.preview" => {
             let args: RecurrenceSeriesEditArgs = parse_args(request.args).map_err(invalid)?;
-            let connection = store.connection().map_err(store_error)?;
-            recurrence_series_edit_preview(&connection, &args)
+            let mut connection = store.connection().map_err(store_error)?;
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)
+                .map_err(|error| store_error(StoreError::from(error)))?;
+            let preview = recurrence_series_edit_preview(&transaction, &args)?;
+            transaction.commit().map_err(|error| store_error(StoreError::from(error)))?;
+            Ok(preview)
         }
         "recurrence.series.edit.commit" => {
             let args: RecurrenceSeriesEditArgs = parse_args(request.args).map_err(invalid)?;
@@ -1045,14 +1049,24 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 .map_err(|error| store_error(StoreError::from(error)))?;
             let supplied_preview_id = args.preview_id.as_deref().unwrap_or_default();
             if !supplied_preview_id.is_empty() {
-                let prior: Option<String> = transaction.query_row(
-                    "SELECT json_extract(details_json, '$.response') FROM operation_history
+                let prior: Option<(String, String)> = transaction.query_row(
+                    "SELECT requested_json, json_extract(details_json, '$.response') FROM operation_history
                      WHERE operation = 'recurrence.series.edit.commit'
                        AND json_extract(details_json, '$.preview_id') = ?1
                      ORDER BY event_id DESC LIMIT 1",
-                    [supplied_preview_id], |row| row.get(0)
+                    [supplied_preview_id], |row| Ok((row.get(0)?, row.get(1)?))
                 ).optional().map_err(|error| store_error(StoreError::from(error)))?;
-                if let Some(response) = prior {
+                if let Some((prior_request, response)) = prior {
+                    let current_request = serde_json::to_string(&args)
+                        .map_err(|error| invalid(format!("cannot serialize recurrence edit request: {error}")))?;
+                    if prior_request != current_request {
+                        return Err(ApiError {
+                            code: "recurrence.preview_stale",
+                            message: "The preview ID was already committed with different canonical inputs.".into(),
+                            retryable: false,
+                            details: json!({"mutation_applied": false}),
+                        });
+                    }
                     return serde_json::from_str(&response)
                         .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")));
                 }
@@ -2354,11 +2368,13 @@ fn recurrence_series_edit_preview(
     };
 
     if args.scope == "series"
-        && proposed_local_start.is_some_and(|value| value.date() != original_start_date)
+        && proposed_local_start.is_some_and(|value| {
+            value.format("%Y-%m-%dT%H:%M:%S").to_string() != series.2
+        })
     {
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
-            "Whole-series edits retain the original DTSTART date; only the local wall-clock time may change.",
+            "Whole-series edits retain the original DTSTART.",
         ));
     }
     let time_of_day = proposed_local_start
@@ -2401,6 +2417,12 @@ fn recurrence_series_edit_preview(
         ));
     }
     if args.scope == "this_and_following" {
+        if proposed_local_start.is_some_and(|value| value.date() != expanded[0]) {
+            return Ok(series_edit_needs_input(
+                "recurrence.dtstart_derived",
+                "The proposed timed DTSTART must be the first valid candidate after the selected boundary.",
+            ));
+        }
         effective_start_date = expanded[0];
     } else {
         effective_start_date = series_start_date;
