@@ -632,7 +632,7 @@ fn init_creates_a_new_store_and_refuses_reinitialization() {
             .unwrap()
             .starts_with("p-")
     );
-    assert_eq!(response["data"]["schema_version"], 4);
+    assert_eq!(response["data"]["schema_version"], 5);
     assert!(dir.path().join(".todoing/todoing.db").is_file());
     assert!(dir.path().join(".todoing/config.toml").is_file());
 

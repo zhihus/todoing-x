@@ -26,7 +26,7 @@ Schema v4 implementation and verification are complete; Windows/Linux CI Run #75
 
 - [x] Implement the pre-upgrade SQLite Online Backup gate for existing schema transitions v1→v2 and v2→v3. Verified in CI on Windows and Linux.
 - [x] Implement additive SQLite schema v4 migration and required indexes.
-- [ ] Implement task temporal fields, first-class calendar events and participant/recipient records.
+- [ ] Implement task temporal fields and first-class calendar event CRUD.\n- [x] Add schema v5 storage for ordered event participants and immutable event audit history; migration uses the mandatory v4→v5 backup gate.
 - [ ] Implement OS timezone/country/region discovery, OS-to-IANA mapping, timezone conversion and all-day date semantics.
 - [ ] Implement recurrence parsing/expansion, stable occurrence identity, exceptions, overrides and series-edit preview/behavior.
 - [ ] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts.
