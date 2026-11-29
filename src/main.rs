@@ -2019,25 +2019,54 @@ fn run_sqlite(cli: Cli) {
             HolidayCommands::Refresh { year } => {
                 let report = todoing::holiday::refresh_project_calendar(&root, year)
                     .unwrap_or_else(|error| {
-                        let exit = if matches!(error.code(), "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt") { 5 } else { 2 };
+                        let exit = if matches!(
+                            error.code(),
+                            "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt"
+                        ) {
+                            5
+                        } else {
+                            2
+                        };
                         let retryable = error.code() == "holiday.source_unavailable";
-                        cli_failure(json_output, error.code(), exit, error.to_string(), retryable)
+                        cli_failure(
+                            json_output,
+                            error.code(),
+                            exit,
+                            error.to_string(),
+                            retryable,
+                        )
                     });
                 cli_success(
                     json_output,
                     serde_json::to_value(&report).unwrap(),
                     format!(
                         "Installed {} public holidays for {} in {} (dataset {}).",
-                        report.holiday_count, report.country_code, report.year, report.dataset_version
+                        report.holiday_count,
+                        report.country_code,
+                        report.year,
+                        report.dataset_version
                     ),
                 );
             }
             HolidayCommands::Status => {
-                let report = todoing::holiday::list_project_calendars(&root)
-                    .unwrap_or_else(|error| {
-                        let exit = if matches!(error.code(), "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt") { 5 } else { 2 };
+                let report =
+                    todoing::holiday::list_project_calendars(&root).unwrap_or_else(|error| {
+                        let exit = if matches!(
+                            error.code(),
+                            "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt"
+                        ) {
+                            5
+                        } else {
+                            2
+                        };
                         let retryable = error.code() == "holiday.source_unavailable";
-                        cli_failure(json_output, error.code(), exit, error.to_string(), retryable)
+                        cli_failure(
+                            json_output,
+                            error.code(),
+                            exit,
+                            error.to_string(),
+                            retryable,
+                        )
                     });
                 let count = report.len();
                 cli_success(
@@ -2165,23 +2194,15 @@ mod sqlite_cli_tests {
 
     #[test]
     fn holiday_refresh_cli_requires_an_explicit_year() {
-        let parsed = Cli::try_parse_from([
-            "todoing",
-            "holidays",
-            "refresh",
-            "--year",
-            "2027",
-        ])
-        .unwrap();
+        let parsed =
+            Cli::try_parse_from(["todoing", "holidays", "refresh", "--year", "2027"]).unwrap();
         match parsed.command {
             Some(Commands::Holidays(HolidaysArgs {
                 command: HolidayCommands::Refresh { year },
             })) => assert_eq!(year, 2027),
             _ => panic!("expected holidays refresh command"),
         }
-        assert!(
-            Cli::try_parse_from(["todoing", "holidays", "refresh"]).is_err()
-        );
+        assert!(Cli::try_parse_from(["todoing", "holidays", "refresh"]).is_err());
     }
 
     #[test]
