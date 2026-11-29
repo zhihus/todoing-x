@@ -311,9 +311,18 @@ struct InitArgs {
         help = "Explicit project timezone (e.g. Europe/Berlin) when system detection is unavailable or a different project timezone is required"
     )]
     timezone_id: Option<String>,
-    #[arg(long, value_name = "ISO_3166_1_ALPHA2", help = "Explicit project country code, e.g. ES")]
+    #[arg(
+        long,
+        value_name = "ISO_3166_1_ALPHA2",
+        help = "Explicit project country code, e.g. ES"
+    )]
     country_code: Option<String>,
-    #[arg(long, value_name = "ISO_3166_2", requires = "country_code", help = "Explicit first-level subdivision, e.g. ES-MD")]
+    #[arg(
+        long,
+        value_name = "ISO_3166_2",
+        requires = "country_code",
+        help = "Explicit first-level subdivision, e.g. ES-MD"
+    )]
     subdivision_code: Option<String>,
 }
 
@@ -1280,24 +1289,23 @@ fn run_sqlite(cli: Cli) {
             .unwrap_or_else(|error| {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
-        let report =
-            todoing::initialization::initialize_with_region(
-                &root,
-                project_id,
-                args.timezone_id.as_deref(),
-                args.country_code.as_deref(),
-                args.subdivision_code.as_deref(),
-            )
-                .unwrap_or_else(|error| {
-                    let (code, exit) = match &error {
-                        StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
-                        StoreError::InvalidConfig(_) => ("config_invalid", 2),
-                        StoreError::InvalidTask(_) => ("migration_required", 2),
-                        StoreError::Io(_) => ("io_error", 5),
-                        _ => ("internal_error", 70),
-                    };
-                    cli_failure(json_output, code, exit, error.to_string(), false)
-                });
+        let report = todoing::initialization::initialize_with_region(
+            &root,
+            project_id,
+            args.timezone_id.as_deref(),
+            args.country_code.as_deref(),
+            args.subdivision_code.as_deref(),
+        )
+        .unwrap_or_else(|error| {
+            let (code, exit) = match &error {
+                StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
+                StoreError::InvalidConfig(_) => ("config_invalid", 2),
+                StoreError::InvalidTask(_) => ("migration_required", 2),
+                StoreError::Io(_) => ("io_error", 5),
+                _ => ("internal_error", 70),
+            };
+            cli_failure(json_output, code, exit, error.to_string(), false)
+        });
         cli_success(
             json_output,
             serde_json::json!({
