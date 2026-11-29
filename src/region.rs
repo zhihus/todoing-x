@@ -13,7 +13,7 @@ pub struct SystemRegionDetection {
     pub status: RegionDetectionStatus,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RegionConfidence {
     Explicit,
@@ -21,7 +21,7 @@ pub enum RegionConfidence {
     None,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RegionDetectionStatus {
     Detected,
