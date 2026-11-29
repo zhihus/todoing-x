@@ -93,8 +93,12 @@ fn windows_explicit_country() -> Option<String> {
 }
 
 fn locale_sources() -> Vec<(String, String)> {
+    if let Ok(value) = std::env::var("LC_ALL") {
+        return vec![("env:LC_ALL".into(), value)];
+    }
+
+    #[allow(unused_mut)]
     let mut values: Vec<(String, String)> = [
-        "LC_ALL",
         "LC_ADDRESS",
         "LC_MESSAGES",
         "LANG",
