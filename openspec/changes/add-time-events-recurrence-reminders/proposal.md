@@ -2,7 +2,7 @@
 
 ## Why
 
-Todoing currently stores tasks but does not own a schedule or durable reminder lifecycle. The user must maintain a separate reminder file, operating-system timer and transport script. This splits schedule state from task state and makes recurrence, conflict handling, retries and delivery history difficult to inspect consistently.
+Todoing currently stores tasks but does not provide a first-class project-local calendar, schedule or durable reminder lifecycle. This change adds those capabilities while keeping scheduling data, recurrence, delivery and audit history in one local store.
 
 ## What changes
 
