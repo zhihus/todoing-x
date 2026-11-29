@@ -776,7 +776,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 rusqlite::params![args.event_id,actor.actor_id().as_str(),operation,chrono::Utc::now().to_rfc3339(),before,after.to_string()])
                 .map_err(|e|store_error(e.into()))?;
             tx.commit().map_err(|e|store_error(e.into()))?;
-            Ok(json!({"event":after,"warning":if conflicts.is_empty(){Value::Null}else{Some(json!("schedule_overlap"))},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
+            Ok(json!({"event":after,"warning":if conflicts.is_empty(){Value::Null}else{json!("schedule_overlap")},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
         }
         "calendar.event.get" | "calendar.event.cancel" => {
             let args: EventIdArgs=parse_args(request.args).map_err(invalid)?;
