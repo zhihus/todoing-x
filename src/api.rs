@@ -238,7 +238,9 @@ struct RecurrenceSeriesEditArgs {
     preview_id: Option<String>,
 }
 
-fn default_series_edit_max_results() -> usize { 500 }
+fn default_series_edit_max_results() -> usize {
+    500
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2104,7 +2106,6 @@ fn task_value(repository: &TaskRepository, task: &Task) -> Result<Value, ApiErro
     Ok(value)
 }
 
-
 fn series_edit_needs_input(code: &str, message: impl Into<String>) -> Value {
     json!({
         "status": "needs_input",
@@ -2124,18 +2125,33 @@ fn recurrence_series_edit_preview(
         || args.max_results == 0
         || args.max_results > 5000
     {
-        return Err(invalid("series_id, a supported scope and max_results 1..5000 are required".into()));
+        return Err(invalid(
+            "series_id, a supported scope and max_results 1..5000 are required".into(),
+        ));
     }
     if args.scope == "this_and_following" && args.boundary_recurrence_id.is_none() {
-        return Err(invalid("boundary_recurrence_id is required for this_and_following".into()));
+        return Err(invalid(
+            "boundary_recurrence_id is required for this_and_following".into(),
+        ));
     }
     if args.scope == "series" && args.boundary_recurrence_id.is_some() {
-        return Err(invalid("boundary_recurrence_id is only valid for this_and_following".into()));
+        return Err(invalid(
+            "boundary_recurrence_id is only valid for this_and_following".into(),
+        ));
     }
 
     type SeriesRow = (
-        String, String, String, i64, Option<i64>, Option<i64>, Option<i64>,
-        Option<String>, String, String, Option<String>
+        String,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
     );
     let series: Option<SeriesRow> = connection.query_row(
         "SELECT recurrence_rule, timezone_id, dtstart, all_day, duration_seconds, duration_days,
@@ -2148,7 +2164,10 @@ fn recurrence_series_edit_preview(
         ))
     ).optional().map_err(|error| invalid(format!("cannot load recurrence series: {error}")))?;
     let Some(series) = series else {
-        return Err(invalid(format!("recurrence series {} was not found", args.series_id)));
+        return Err(invalid(format!(
+            "recurrence series {} was not found",
+            args.series_id
+        )));
     };
     let all_day = series.3 == 1;
     let timezone_id = args.timezone_id.as_deref().unwrap_or(&series.1);
@@ -2159,13 +2178,19 @@ fn recurrence_series_edit_preview(
     let new_rule = RecurrenceRule::parse(&args.recurrence_rule)
         .map_err(|error| invalid(format!("proposed recurrence rule is invalid: {error}")))?;
 
-    let monthly_policy_name = args.monthly_missing_day_policy.as_deref()
+    let monthly_policy_name = args
+        .monthly_missing_day_policy
+        .as_deref()
         .unwrap_or(&series.8);
     let monthly_policy = match monthly_policy_name {
         "ask" => MonthlyMissingDayPolicy::Ask,
         "last_day" => MonthlyMissingDayPolicy::LastDay,
         "skip" => MonthlyMissingDayPolicy::Skip,
-        _ => return Err(invalid("monthly_missing_day_policy must be ask, last_day or skip".into())),
+        _ => {
+            return Err(invalid(
+                "monthly_missing_day_policy must be ask, last_day or skip".into(),
+            ));
+        }
     };
     let leap_policy_name = args.leap_day_policy.as_deref().unwrap_or(&series.9);
     let leap_policy = match leap_policy_name {
@@ -2173,16 +2198,28 @@ fn recurrence_series_edit_preview(
         "skip" => LeapDayPolicy::Skip,
         "february_28" => LeapDayPolicy::February28,
         "march_1" => LeapDayPolicy::March1,
-        _ => return Err(invalid("leap_day_policy must be ask, skip, february_28 or march_1".into())),
+        _ => {
+            return Err(invalid(
+                "leap_day_policy must be ask, skip, february_28 or march_1".into(),
+            ));
+        }
     };
 
     let duration_seconds = args.duration_seconds.or(series.4);
-    let stored_duration_days = series.5.map(|value| u32::try_from(value).map_err(|_| invalid("stored all-day duration is invalid".into()))).transpose()?;
+    let stored_duration_days = series
+        .5
+        .map(|value| {
+            u32::try_from(value).map_err(|_| invalid("stored all-day duration is invalid".into()))
+        })
+        .transpose()?;
     let duration_days = args.duration_days.or(stored_duration_days);
     if (all_day && (duration_days.is_none_or(|value| value == 0) || duration_seconds.is_some()))
-        || (!all_day && (duration_seconds.is_none_or(|value| value <= 0) || duration_days.is_some()))
+        || (!all_day
+            && (duration_seconds.is_none_or(|value| value <= 0) || duration_days.is_some()))
     {
-        return Err(invalid("proposed duration does not match the series date/time shape".into()));
+        return Err(invalid(
+            "proposed duration does not match the series date/time shape".into(),
+        ));
     }
 
     let (original_start_date, original_time) = if all_day {
@@ -2203,7 +2240,9 @@ fn recurrence_series_edit_preview(
         if start >= end_exclusive {
             return Err(invalid("range_start must be earlier than range_end".into()));
         }
-        let end = end_exclusive.pred_opt().ok_or_else(|| invalid("range_end is out of range".into()))?;
+        let end = end_exclusive
+            .pred_opt()
+            .ok_or_else(|| invalid("range_end is out of range".into()))?;
         (start, end)
     } else {
         let start = DateTime::parse_from_rfc3339(&args.range_start)
@@ -2217,7 +2256,9 @@ fn recurrence_series_edit_preview(
         }
         let mut end_date = end.date_naive();
         if end.time() == chrono::NaiveTime::MIN {
-            end_date = end_date.pred_opt().ok_or_else(|| invalid("range_end is out of range".into()))?;
+            end_date = end_date
+                .pred_opt()
+                .ok_or_else(|| invalid("range_end is out of range".into()))?;
         }
         (start.date_naive(), end_date)
     };
@@ -2231,15 +2272,22 @@ fn recurrence_series_edit_preview(
     if args.scope == "this_and_following" {
         let boundary = args.boundary_recurrence_id.as_deref().unwrap_or_default();
         let parsed_boundary_date = if all_day {
-            chrono::NaiveDate::parse_from_str(boundary, "%Y-%m-%d")
-                .map_err(|error| invalid(format!("all-day boundary_recurrence_id must be YYYY-MM-DD: {error}")))?
+            chrono::NaiveDate::parse_from_str(boundary, "%Y-%m-%d").map_err(|error| {
+                invalid(format!(
+                    "all-day boundary_recurrence_id must be YYYY-MM-DD: {error}"
+                ))
+            })?
         } else {
             let local = chrono::NaiveDateTime::parse_from_str(boundary, "%Y-%m-%dT%H:%M:%S")
-                .map_err(|error| invalid(format!("timed boundary_recurrence_id must be local YYYY-MM-DDTHH:MM:SS: {error}")))?;
+                .map_err(|error| {
+                    invalid(format!(
+                        "timed boundary_recurrence_id must be local YYYY-MM-DDTHH:MM:SS: {error}"
+                    ))
+                })?;
             if Some(local.time()) != original_time {
                 return Ok(series_edit_needs_input(
                     "recurrence.boundary_mismatch",
-                    "The boundary must retain the original series wall-clock time."
+                    "The boundary must retain the original series wall-clock time.",
                 ));
             }
             local.date()
@@ -2247,10 +2295,11 @@ fn recurrence_series_edit_preview(
         if parsed_boundary_date < original_start_date {
             return Ok(series_edit_needs_input(
                 "recurrence.boundary_invalid",
-                "The selected boundary precedes the original series DTSTART."
+                "The selected boundary precedes the original series DTSTART.",
             ));
         }
-        let boundary_end = parsed_boundary_date.succ_opt()
+        let boundary_end = parsed_boundary_date
+            .succ_opt()
             .ok_or_else(|| invalid("boundary date is out of range".into()))?;
         let empty_exdates = HashSet::new();
         let old_candidates = recurrence::expand_dates(
@@ -2273,7 +2322,7 @@ fn recurrence_series_edit_preview(
         if old_candidates.last().copied() != Some(parsed_boundary_date) {
             return Ok(series_edit_needs_input(
                 "recurrence.boundary_not_candidate",
-                "The selected boundary is not a candidate under the original recurrence rule."
+                "The selected boundary is not a candidate under the original recurrence rule.",
             ));
         }
         old_count_through_boundary = old_rule.count.map(|_| old_candidates.len() as u32);
@@ -2284,25 +2333,35 @@ fn recurrence_series_edit_preview(
     if all_day && args.dtstart.is_some() {
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
-            "All-day DTSTART is derived from the series boundary and cannot be supplied separately."
+            "All-day DTSTART is derived from the series boundary and cannot be supplied separately.",
         ));
     }
     let proposed_local_start = if !all_day {
-        args.dtstart.as_deref().map(|value| {
-            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
-                .map_err(|error| invalid(format!("timed dtstart must be local YYYY-MM-DDTHH:MM:SS: {error}")))
-        }).transpose()?
+        args.dtstart
+            .as_deref()
+            .map(|value| {
+                chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S").map_err(|error| {
+                    invalid(format!(
+                        "timed dtstart must be local YYYY-MM-DDTHH:MM:SS: {error}"
+                    ))
+                })
+            })
+            .transpose()?
     } else {
         None
     };
 
-    if args.scope == "series" && proposed_local_start.is_some_and(|value| value.date() != original_start_date) {
+    if args.scope == "series"
+        && proposed_local_start.is_some_and(|value| value.date() != original_start_date)
+    {
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
-            "Whole-series edits retain the original DTSTART date; only the local wall-clock time may change."
+            "Whole-series edits retain the original DTSTART date; only the local wall-clock time may change.",
         ));
     }
-    let time_of_day = proposed_local_start.map(|value| value.time()).or(original_time);
+    let time_of_day = proposed_local_start
+        .map(|value| value.time())
+        .or(original_time);
     let series_start_date = original_start_date;
 
     let expansion_start = if args.scope == "series" {
@@ -2336,7 +2395,7 @@ fn recurrence_series_edit_preview(
     if args.scope == "this_and_following" && expanded.is_empty() {
         return Ok(series_edit_needs_input(
             "recurrence.no_future_candidate",
-            "The proposed rule has no valid candidate after the selected boundary inside the evaluation window."
+            "The proposed rule has no valid candidate after the selected boundary inside the evaluation window.",
         ));
     }
     if args.scope == "this_and_following" {
@@ -2350,24 +2409,27 @@ fn recurrence_series_edit_preview(
     } else {
         let time = time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
         chrono::NaiveDateTime::new(effective_start_date, time)
-            .format("%Y-%m-%dT%H:%M:%S").to_string()
+            .format("%Y-%m-%dT%H:%M:%S")
+            .to_string()
     };
 
-    let child_count: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM recurrence_series WHERE parent_series_id=?1",
-        [&args.series_id],
-        |row| row.get(0)
-    ).map_err(|error| invalid(format!("cannot inspect recurrence segments: {error}")))?;
+    let child_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM recurrence_series WHERE parent_series_id=?1",
+            [&args.series_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| invalid(format!("cannot inspect recurrence segments: {error}")))?;
     if args.scope == "series" && (series.10.is_some() || child_count > 0) {
         return Ok(series_edit_needs_input(
             "recurrence.segmented_series",
-            "Whole-series edits on an already segmented series require an explicit segment policy."
+            "Whole-series edits on an already segmented series require an explicit segment policy.",
         ));
     }
     if args.scope == "this_and_following" && (child_count > 0 || series.10.is_some()) {
         return Ok(series_edit_needs_input(
             "recurrence.segment_has_children",
-            "Edit the latest segment first; the selected segment already has a following segment."
+            "Edit the latest segment first; the selected segment already has a following segment.",
         ));
     }
 
@@ -2400,43 +2462,58 @@ fn recurrence_series_edit_preview(
         |row| row.get(0)
     ).map_err(|error| invalid(format!("cannot fingerprint recurrence series: {error}")))?;
 
-    let pinned_count: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM occurrences WHERE series_id=?1",
-        [&args.series_id],
-        |row| row.get(0)
-    ).map_err(|error| invalid(format!("cannot count pinned occurrences: {error}")))?;
+    let pinned_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM occurrences WHERE series_id=?1",
+            [&args.series_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| invalid(format!("cannot count pinned occurrences: {error}")))?;
     if pinned_count as usize > args.max_results {
         return Ok(series_edit_needs_input(
             "recurrence.result_limit_exceeded",
-            "The pinned occurrence set exceeds max_results; widen the bounded evaluation strategy."
+            "The pinned occurrence set exceeds max_results; widen the bounded evaluation strategy.",
         ));
     }
-    let pinned_json: String = connection.query_row(
-        "SELECT COALESCE(json_group_array(json_object(
+    let pinned_json: String = connection
+        .query_row(
+            "SELECT COALESCE(json_group_array(json_object(
             'occurrence_id', o.occurrence_id, 'recurrence_id', o.recurrence_id,
             'start_at', o.start_at, 'end_at', o.end_at, 'start_date', o.start_date,
             'end_date', o.end_date, 'status', o.status
         )), json('[]')) FROM occurrences o WHERE o.series_id=?1",
-        [&args.series_id],
-        |row| row.get(0)
-    ).map_err(|error| invalid(format!("cannot load pinned occurrences: {error}")))?;
+            [&args.series_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| invalid(format!("cannot load pinned occurrences: {error}")))?;
     let pinned: Value = serde_json::from_str(&pinned_json)
         .map_err(|error| invalid(format!("pinned occurrence JSON is invalid: {error}")))?;
-    let existing_ids: HashSet<String> = connection.prepare(
-        "SELECT recurrence_id FROM occurrences WHERE series_id=?1
-         UNION SELECT recurrence_id FROM recurrence_exdates WHERE series_id=?1"
-    ).and_then(|mut statement| {
-        let rows = statement.query_map([&args.series_id], |row| row.get(0))?;
-        rows.collect::<Result<HashSet<String>, _>>()
-    }).map_err(|error| invalid(format!("cannot load existing recurrence identities: {error}")))?;
+    let existing_ids: HashSet<String> = connection
+        .prepare(
+            "SELECT recurrence_id FROM occurrences WHERE series_id=?1
+         UNION SELECT recurrence_id FROM recurrence_exdates WHERE series_id=?1",
+        )
+        .and_then(|mut statement| {
+            let rows = statement.query_map([&args.series_id], |row| row.get(0))?;
+            rows.collect::<Result<HashSet<String>, _>>()
+        })
+        .map_err(|error| {
+            invalid(format!(
+                "cannot load existing recurrence identities: {error}"
+            ))
+        })?;
 
     let existing_dates: HashSet<chrono::NaiveDate> = if all_day {
         HashSet::new()
     } else {
-        existing_ids.iter().filter_map(|value| {
-            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
-                .ok().map(|local| local.date())
-        }).collect()
+        existing_ids
+            .iter()
+            .filter_map(|value| {
+                chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+                    .ok()
+                    .map(|local| local.date())
+            })
+            .collect()
     };
     let timed_window = if all_day {
         None
@@ -2457,8 +2534,11 @@ fn recurrence_series_edit_preview(
         let recurrence_id = if all_day {
             date.format("%Y-%m-%d").to_string()
         } else {
-            let time = time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
-            chrono::NaiveDateTime::new(date, time).format("%Y-%m-%dT%H:%M:%S").to_string()
+            let time =
+                time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
+            chrono::NaiveDateTime::new(date, time)
+                .format("%Y-%m-%dT%H:%M:%S")
+                .to_string()
         };
         if existing_ids.contains(&recurrence_id) {
             continue;
@@ -2466,25 +2546,31 @@ fn recurrence_series_edit_preview(
         if !all_day && existing_dates.contains(&date) {
             return Ok(series_edit_needs_input(
                 "recurrence.identity_collision",
-                "A new candidate falls on a date already represented by a pinned occurrence with a different recurrence identity."
+                "A new candidate falls on a date already represented by a pinned occurrence with a different recurrence identity.",
             ));
         }
         if all_day {
             new_candidates.push(json!({"recurrence_id": recurrence_id, "start_date": date}));
         } else {
-            let time = time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
+            let time =
+                time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
             let local = chrono::NaiveDateTime::new(date, time);
             let resolved = match crate::timezone::resolve_local_datetime(timezone_id, local) {
                 Ok(value) => value,
-                Err(error) => return Ok(series_edit_needs_input(
-                    "timezone.local_time_unresolvable",
-                    error.to_string()
-                )),
+                Err(error) => {
+                    return Ok(series_edit_needs_input(
+                        "timezone.local_time_unresolvable",
+                        error.to_string(),
+                    ));
+                }
             };
             let instant = DateTime::parse_from_rfc3339(&resolved.instant)
-                .map_err(|error| invalid(format!("resolved recurrence instant is invalid: {error}")))?
+                .map_err(|error| {
+                    invalid(format!("resolved recurrence instant is invalid: {error}"))
+                })?
                 .with_timezone(&Utc);
-            let (window_start, window_end) = timed_window.as_ref().expect("timed window was parsed");
+            let (window_start, window_end) =
+                timed_window.as_ref().expect("timed window was parsed");
             if instant < *window_start || instant >= *window_end {
                 continue;
             }
@@ -2497,16 +2583,22 @@ fn recurrence_series_edit_preview(
         }
     }
 
-    let mut canonical = serde_json::to_value(args)
-        .map_err(|error| invalid(format!("cannot canonicalize recurrence edit proposal: {error}")))?;
+    let mut canonical = serde_json::to_value(args).map_err(|error| {
+        invalid(format!(
+            "cannot canonicalize recurrence edit proposal: {error}"
+        ))
+    })?;
     if let Some(object) = canonical.as_object_mut() {
         object.remove("preview_id");
     }
-    let canonical_json = serde_json::to_string(&canonical)
-        .map_err(|error| invalid(format!("cannot serialize recurrence edit proposal: {error}")))?;
+    let canonical_json = serde_json::to_string(&canonical).map_err(|error| {
+        invalid(format!(
+            "cannot serialize recurrence edit proposal: {error}"
+        ))
+    })?;
     let fingerprint = hex::encode(Sha256::digest(state_json.as_bytes()));
     let preview_id = hex::encode(Sha256::digest(
-        format!("{}\0{}\0{}", args.series_id, fingerprint, canonical_json).as_bytes()
+        format!("{}\0{}\0{}", args.series_id, fingerprint, canonical_json).as_bytes(),
     ));
     Ok(json!({
         "status": "preview",
@@ -2533,9 +2625,12 @@ fn truncate_recurrence_rule(
     boundary_date: chrono::NaiveDate,
     count_through_boundary: Option<u32>,
 ) -> String {
-    let base = source.split(';')
+    let base = source
+        .split(';')
         .filter(|part| {
-            let key = part.split_once('=').map(|pair| pair.0.trim().to_ascii_uppercase());
+            let key = part
+                .split_once('=')
+                .map(|pair| pair.0.trim().to_ascii_uppercase());
             !matches!(key.as_deref(), Some("COUNT" | "UNTIL"))
         })
         .collect::<Vec<_>>()
@@ -2564,12 +2659,22 @@ fn apply_recurrence_series_edit(
     actor_id: &str,
 ) -> Result<Value, ApiError> {
     let preview_id = preview["preview_id"].as_str().unwrap_or_default();
-    let effective_dtstart = preview["effective_dtstart"].as_str()
+    let effective_dtstart = preview["effective_dtstart"]
+        .as_str()
         .ok_or_else(|| invalid("preview is missing effective_dtstart".into()))?;
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
     type SeriesRow = (
-        String, String, String, i64, Option<i64>, Option<i64>, Option<i64>,
-        Option<String>, String, String, Option<String>
+        String,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
     );
     let series: SeriesRow = transaction.query_row(
         "SELECT recurrence_rule, timezone_id, dtstart, all_day, duration_seconds, duration_days,
@@ -2586,22 +2691,41 @@ fn apply_recurrence_series_edit(
     let (new_count, new_until) = recurrence_rule_metadata(&proposed_rule);
     let timezone_id = args.timezone_id.as_deref().unwrap_or(&series.1);
     let duration_seconds = args.duration_seconds.or(series.4);
-    let stored_duration_days = series.5.map(|value| u32::try_from(value).map_err(|_| invalid("stored all-day duration is invalid".into()))).transpose()?;
+    let stored_duration_days = series
+        .5
+        .map(|value| {
+            u32::try_from(value).map_err(|_| invalid("stored all-day duration is invalid".into()))
+        })
+        .transpose()?;
     let duration_days = args.duration_days.or(stored_duration_days);
-    let monthly_policy = args.monthly_missing_day_policy.as_deref().unwrap_or(&series.8);
+    let monthly_policy = args
+        .monthly_missing_day_policy
+        .as_deref()
+        .unwrap_or(&series.8);
     let leap_policy = args.leap_day_policy.as_deref().unwrap_or(&series.9);
 
     let response = if args.scope == "series" {
-        transaction.execute(
-            "UPDATE recurrence_series SET recurrence_rule=?2, timezone_id=?3, dtstart=?4,
+        transaction
+            .execute(
+                "UPDATE recurrence_series SET recurrence_rule=?2, timezone_id=?3, dtstart=?4,
                 occurrence_count=?5, until_at=?6, duration_seconds=?7, duration_days=?8,
                 monthly_missing_day_policy=?9, leap_day_policy=?10, updated_at=?11
              WHERE series_id=?1",
-            rusqlite::params![
-                args.series_id, args.recurrence_rule, timezone_id, effective_dtstart,
-                new_count, new_until, duration_seconds, duration_days, monthly_policy, leap_policy, now
-            ],
-        ).map_err(|error| invalid(format!("cannot update recurrence series: {error}")))?;
+                rusqlite::params![
+                    args.series_id,
+                    args.recurrence_rule,
+                    timezone_id,
+                    effective_dtstart,
+                    new_count,
+                    new_until,
+                    duration_seconds,
+                    duration_days,
+                    monthly_policy,
+                    leap_policy,
+                    now
+                ],
+            )
+            .map_err(|error| invalid(format!("cannot update recurrence series: {error}")))?;
         json!({
             "status": "committed", "scope": "series", "series_id": args.series_id,
             "preview_id": preview_id, "mutation_applied": true
@@ -2611,9 +2735,13 @@ fn apply_recurrence_series_edit(
         let boundary_date = if series.3 == 1 {
             chrono::NaiveDate::parse_from_str(boundary, "%Y-%m-%d")
         } else {
-            chrono::NaiveDateTime::parse_from_str(boundary, "%Y-%m-%dT%H:%M:%S").map(|value| value.date())
-        }.map_err(|error| invalid(format!("boundary recurrence ID is invalid: {error}")))?;
-        let old_count = preview["old_count_through_boundary"].as_u64().map(|value| value as u32);
+            chrono::NaiveDateTime::parse_from_str(boundary, "%Y-%m-%dT%H:%M:%S")
+                .map(|value| value.date())
+        }
+        .map_err(|error| invalid(format!("boundary recurrence ID is invalid: {error}")))?;
+        let old_count = preview["old_count_through_boundary"]
+            .as_u64()
+            .map(|value| value as u32);
         let old_rule = truncate_recurrence_rule(&series.0, boundary_date, old_count);
         let root_id = series.10.clone().unwrap_or_else(|| args.series_id.clone());
         transaction.execute(
@@ -2648,7 +2776,8 @@ fn apply_recurrence_series_edit(
     };
     let requested = serde_json::to_string(args)
         .map_err(|error| invalid(format!("cannot serialize recurrence edit request: {error}")))?;
-    let details = json!({"preview_id": preview_id, "event_id": series.7, "response": response}).to_string();
+    let details =
+        json!({"preview_id": preview_id, "event_id": series.7, "response": response}).to_string();
     transaction.execute(
         "INSERT INTO operation_history(task_id, actor_id, occurred_at, operation, requested_json, outcome, details_json)
          VALUES (?1, ?2, ?3, 'recurrence.series.edit.commit', ?4, 'succeeded', ?5)",
@@ -4871,24 +5000,34 @@ mod contract_tests {
     fn recurrence_series_edit_preview_is_read_only_and_commit_rejects_stale_state() {
         let root = setup_project();
         let task = execute(
-            request("api-test-project", "task.create", json!({"title":"Series edit"})),
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"Series edit"}),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let task_id = task["task"]["id"].as_i64().unwrap();
         let created = execute(
-            request("api-test-project", "recurrence.series.create", json!({
-                "series_id":"series-edit-whole",
-                "task_id":task_id,
-                "recurrence_rule":"DAILY;COUNT=3",
-                "timezone_id":"Europe/Brussels",
-                "dtstart":"2027-03-27",
-                "all_day":true,
-                "duration_days":1,
-                "range_start":"2027-03-27",
-                "range_end":"2027-03-30"
-            })),
+            request(
+                "api-test-project",
+                "recurrence.series.create",
+                json!({
+                    "series_id":"series-edit-whole",
+                    "task_id":task_id,
+                    "recurrence_rule":"DAILY;COUNT=3",
+                    "timezone_id":"Europe/Brussels",
+                    "dtstart":"2027-03-27",
+                    "all_day":true,
+                    "duration_days":1,
+                    "range_start":"2027-03-27",
+                    "range_end":"2027-03-30"
+                }),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let occurrence_id = created["occurrences"][0]["occurrence_id"].as_str().unwrap();
         let preview_args = json!({
             "series_id":"series-edit-whole",
@@ -4899,57 +5038,97 @@ mod contract_tests {
             "max_results":100
         });
         let preview = execute(
-            request("api-test-project", "recurrence.series.edit.preview", preview_args.clone()),
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                preview_args.clone(),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(preview["status"], "preview");
         assert_eq!(preview["mutation_applied"], false);
         assert_eq!(preview["pinned_occurrences"].as_array().unwrap().len(), 3);
         let before = execute(
-            request("api-test-project", "recurrence.series.get", json!({"series_id":"series-edit-whole"})),
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":"series-edit-whole"}),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(before["series"]["recurrence_rule"], "DAILY;COUNT=3");
 
         execute(
-            request("api-test-project", "recurrence.occurrence.override", json!({
-                "occurrence_id":occurrence_id,
-                "start_date":"2027-03-28",
-                "end_date":"2027-03-29"
-            })),
+            request(
+                "api-test-project",
+                "recurrence.occurrence.override",
+                json!({
+                    "occurrence_id":occurrence_id,
+                    "start_date":"2027-03-28",
+                    "end_date":"2027-03-29"
+                }),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let mut stale_args = preview_args.clone();
         stale_args["preview_id"] = json!(preview["preview_id"]);
         let stale = execute(
-            request("api-test-project", "recurrence.series.edit.commit", stale_args),
+            request(
+                "api-test-project",
+                "recurrence.series.edit.commit",
+                stale_args,
+            ),
             root.path(),
-        ).unwrap_err();
+        )
+        .unwrap_err();
         assert_eq!(stale.code, "recurrence.preview_stale");
         assert_eq!(stale.details["mutation_applied"], false);
 
         let fresh_preview = execute(
-            request("api-test-project", "recurrence.series.edit.preview", preview_args.clone()),
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                preview_args.clone(),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let mut commit_args = preview_args.clone();
         commit_args["preview_id"] = fresh_preview["preview_id"].clone();
         let committed = execute(
-            request("api-test-project", "recurrence.series.edit.commit", commit_args.clone()),
+            request(
+                "api-test-project",
+                "recurrence.series.edit.commit",
+                commit_args.clone(),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(committed["status"], "committed");
         assert_eq!(committed["mutation_applied"], true);
         let repeated = execute(
-            request("api-test-project", "recurrence.series.edit.commit", commit_args),
+            request(
+                "api-test-project",
+                "recurrence.series.edit.commit",
+                commit_args,
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(repeated, committed);
 
         let after = execute(
-            request("api-test-project", "recurrence.series.get", json!({"series_id":"series-edit-whole"})),
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":"series-edit-whole"}),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(after["series"]["recurrence_rule"], "WEEKLY;BYDAY=MO");
         assert_eq!(after["occurrences"].as_array().unwrap().len(), 3);
         assert_eq!(after["occurrences"][0]["start_date"], "2027-03-27");
@@ -4966,25 +5145,38 @@ mod contract_tests {
     fn recurrence_this_and_following_creates_a_linked_segment_without_moving_occurrences() {
         let root = setup_project();
         let task = execute(
-            request("api-test-project", "task.create", json!({"title":"Segmented recurrence"})),
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"Segmented recurrence"}),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let task_id = task["task"]["id"].as_i64().unwrap();
         let created = execute(
-            request("api-test-project", "recurrence.series.create", json!({
-                "series_id":"series-edit-following",
-                "task_id":task_id,
-                "recurrence_rule":"DAILY;COUNT=5",
-                "timezone_id":"Europe/Brussels",
-                "dtstart":"2027-03-27",
-                "all_day":true,
-                "duration_days":1,
-                "range_start":"2027-03-27",
-                "range_end":"2027-04-01"
-            })),
+            request(
+                "api-test-project",
+                "recurrence.series.create",
+                json!({
+                    "series_id":"series-edit-following",
+                    "task_id":task_id,
+                    "recurrence_rule":"DAILY;COUNT=5",
+                    "timezone_id":"Europe/Brussels",
+                    "dtstart":"2027-03-27",
+                    "all_day":true,
+                    "duration_days":1,
+                    "range_start":"2027-03-27",
+                    "range_end":"2027-04-01"
+                }),
+            ),
             root.path(),
-        ).unwrap();
-        let original_ids = created["occurrences"].as_array().unwrap().iter()
+        )
+        .unwrap();
+        let original_ids = created["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
             .map(|item| item["occurrence_id"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
         let preview_args = json!({
@@ -4997,39 +5189,71 @@ mod contract_tests {
             "max_results":100
         });
         let preview = execute(
-            request("api-test-project", "recurrence.series.edit.preview", preview_args.clone()),
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                preview_args.clone(),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(preview["status"], "preview");
         assert_eq!(preview["effective_dtstart"], "2027-03-29");
         assert_eq!(preview["pinned_occurrences"].as_array().unwrap().len(), 5);
         let mut commit_args = preview_args;
         commit_args["preview_id"] = preview["preview_id"].clone();
         let committed = execute(
-            request("api-test-project", "recurrence.series.edit.commit", commit_args),
+            request(
+                "api-test-project",
+                "recurrence.series.edit.commit",
+                commit_args,
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let new_series_id = committed["new_series_id"].as_str().unwrap();
         assert_eq!(committed["effective_dtstart"], "2027-03-29");
 
         let old_series = execute(
-            request("api-test-project", "recurrence.series.get", json!({"series_id":"series-edit-following"})),
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":"series-edit-following"}),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(old_series["series"]["recurrence_rule"], "DAILY;COUNT=2");
         assert_eq!(old_series["occurrences"].as_array().unwrap().len(), 5);
-        let preserved_ids = old_series["occurrences"].as_array().unwrap().iter()
+        let preserved_ids = old_series["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
             .map(|item| item["occurrence_id"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
         assert_eq!(preserved_ids, original_ids);
 
         let new_series = execute(
-            request("api-test-project", "recurrence.series.get", json!({"series_id":new_series_id})),
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":new_series_id}),
+            ),
             root.path(),
-        ).unwrap();
-        assert_eq!(new_series["series"]["parent_series_id"], "series-edit-following");
-        assert_eq!(new_series["series"]["segment_start_recurrence_id"], "2027-03-29");
-        assert_eq!(new_series["series"]["segment_boundary_recurrence_id"], "2027-03-28");
+        )
+        .unwrap();
+        assert_eq!(
+            new_series["series"]["parent_series_id"],
+            "series-edit-following"
+        );
+        assert_eq!(
+            new_series["series"]["segment_start_recurrence_id"],
+            "2027-03-29"
+        );
+        assert_eq!(
+            new_series["series"]["segment_boundary_recurrence_id"],
+            "2027-03-28"
+        );
         assert_eq!(new_series["series"]["recurrence_rule"], "WEEKLY;BYDAY=MO");
     }
 
