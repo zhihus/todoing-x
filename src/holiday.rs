@@ -276,6 +276,8 @@ pub fn read_project_calendar_range(
     let subdivision = region.project_subdivision_code;
     let first_year = range_start.year();
     let last_year = range_end.year();
+    validate_year(first_year)?;
+    validate_year(last_year)?;
     let mut dates = std::collections::HashSet::new();
     let mut version_material = String::new();
 
@@ -954,6 +956,19 @@ mod tests {
         assert_eq!(
             expanded.holiday_dataset_version.as_deref(),
             Some(calendar.dataset_version.as_str())
+        );
+    }
+
+    #[test]
+    fn range_calendar_rejects_reversed_date_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let start = NaiveDate::from_ymd_opt(2026, 2, 2).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 2, 1).unwrap();
+        assert_eq!(
+            read_project_calendar_range(root.path(), start, end)
+                .unwrap_err()
+                .code(),
+            "holiday.invalid_range"
         );
     }
 
