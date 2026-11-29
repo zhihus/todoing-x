@@ -179,7 +179,19 @@ pub fn refresh_calendar(
 
     let url = format!("{API_BASE}/{country_code}/{year}");
     let payload = fetch_payload(&url)?;
-    let dataset = parse_api_payload(&payload, country_code, subdivision_code, year)?;
+    refresh_from_payload(root, country_code, subdivision_code, year, &payload)
+}
+
+fn refresh_from_payload(
+    root: &Path,
+    country_code: &str,
+    subdivision_code: Option<&str>,
+    year: i32,
+    payload: &[u8],
+) -> Result<HolidayRefreshReport, HolidayError> {
+    validate_region(country_code, subdivision_code)?;
+    validate_year(year)?;
+    let dataset = parse_api_payload(payload, country_code, subdivision_code, year)?;
     install_dataset(root, dataset)
 }
 
