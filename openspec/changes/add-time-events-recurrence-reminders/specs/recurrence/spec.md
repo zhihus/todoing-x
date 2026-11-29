@@ -206,6 +206,11 @@ WEEKDAYS recurrence MUST exclude public holidays using a versioned local calenda
 
 The system MUST support yearly recurrence by calendar date. A 29 February rule MUST ask how to behave in non-leap years, preselect 28 February, and offer 1 March or skip as alternatives.
 
+#### Scenario: Generate a non-leap-year occurrence
+
+- **WHEN** a yearly 29 February series reaches a non-leap year
+- **THEN** the persisted user-selected policy determines whether the occurrence is on 28 February, 1 March or skipped
+
 
 The initial holiday-data source is Nager.Date Community API v4, downloaded into a local versioned cache. Only Public holidays are excluded. Data is scoped to country and first-level ISO 3166-2 subdivisions. Tick never makes a network request. Missing coverage returns needs_input.
 
@@ -242,3 +247,9 @@ A series edit MUST preserve all already materialized occurrences, including futu
 ### Requirement: Pin holiday data to a local dataset version
 
 Each holiday-aware expansion MUST use a locally installed, versioned dataset and record its dataset version. Only Public holidays from the configured country and supported first-level region are excluded by WEEKDAYS. Tick MUST NOT call an external service. Dataset refresh MUST be an explicit operation and MUST NOT retroactively alter already materialized occurrences. Missing country/region/year coverage MUST return needs_input rather than assuming a working day.
+
+#### Scenario: Refresh holiday data without rewriting history
+
+- **WHEN** an operator installs a newer holiday dataset version
+- **THEN** future expansions use the new version
+- **AND** already materialized occurrences and their recorded dataset version remain unchanged
