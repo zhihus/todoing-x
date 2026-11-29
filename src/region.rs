@@ -69,7 +69,10 @@ fn country_from_locale(raw: &str) -> Option<String> {
     // LANGUAGE may contain a colon-separated preference list.
     for locale in raw.split(':') {
         let locale = locale.trim();
-        if locale.is_empty() || locale.eq_ignore_ascii_case("C") || locale.eq_ignore_ascii_case("POSIX") {
+        if locale.is_empty()
+            || locale.eq_ignore_ascii_case("C")
+            || locale.eq_ignore_ascii_case("POSIX")
+        {
             continue;
         }
 
