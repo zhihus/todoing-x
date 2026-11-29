@@ -68,7 +68,7 @@ Agents are ordinary Todoing clients, not entities orchestrated by Todoing. Every
 
 Every mutation MUST carry a trusted actor context and request/correlation identity into the audit record. The audit MUST identify the actor and client, timestamp, operation, target and outcome; material changes MUST retain a structured before/after diff. Mutating API requests MUST support idempotency keys so retries cannot apply the same effect twice. Reusing a key with a different normalized payload MUST return a stable conflict error. API request idempotency is distinct from outbound delivery idempotency.
 
-Agents MUST be able to inspect delivery status/history and invoke manual retry for eligible failed deliveries. Retry MUST preserve the delivery's logical identity and delivery idempotency key while creating an auditable retry attempt. All operations remain project-scoped and subject to an explicit authorization policy. The concrete local authentication mechanism, actor identity trust boundary, permission matrix and confirmation policy remain open technical contracts; do not infer that every agent is automatically authorized for every operation.
+Agents MUST be able to inspect delivery status/history and invoke manual retry for eligible failed deliveries. Retry MUST preserve the delivery's logical identity and delivery idempotency key while creating an auditable retry attempt. All operations remain project-scoped and subject to an explicit authorization policy. The concrete local authentication mechanism, actor identity trust boundary and permission matrix remain open technical contracts; do not infer that every agent is automatically authorized for every operation. Product confirmation behavior is settled: archive tasks instead of deleting them; apply an authorized operation when domain rules determine one unambiguous outcome; otherwise return `needs_input` and make no mutation.
 
 Todoing does not register, dispatch, schedule or supervise agents. Tick dispatches reminders only. Do not add agent registry, heartbeat, agent sessions, role orchestration, handoff or agent-run lifecycle to this change.
 
@@ -107,3 +107,11 @@ These decisions override any conflicting provisional examples above:
 ## Agent autonomy boundary
 
 Agents are ordinary clients of Todoing and must be able to use the complete task, event, schedule, recurrence, reminder and delivery interface through non-interactive CLI/JSON API. Todoing does not register, dispatch or supervise agents; tick dispatches reminders only. Client authentication, trusted actor attribution, permission rules and confirmation policy are specified as machine-client contracts, not as an agent orchestration subsystem.
+
+
+## Owner-approved operation behavior (2026-11-29)
+
+- Task records are not physically deleted. Agents use archive and restore operations.
+- An authorized agent proceeds without a separate confirmation when the applicable domain rule determines one unambiguous result.
+- A recurrence-series edit follows its selected scope and boundary rules. If the treatment of any affected occurrence is not uniquely determined, return structured `needs_input`; do not partially update the rule or occurrences.
+- This is not an agent approval workflow. Todoing remains a client-facing domain service, not an agent orchestrator.
