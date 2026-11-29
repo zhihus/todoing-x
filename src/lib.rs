@@ -4,8 +4,9 @@ pub mod domain;
 mod git_safety;
 pub mod initialization;
 pub mod migration;
-pub mod region;
+#[rustfmt::skip]
 pub mod recurrence;
+pub mod region;
 pub mod storage;
 pub mod timezone;
 pub mod ui_server;
