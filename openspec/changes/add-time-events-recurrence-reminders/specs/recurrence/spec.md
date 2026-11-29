@@ -59,6 +59,28 @@ The system MUST support DAILY; WEEKLY with BYDAY; MONTHLY by month-day or ordina
 - **THEN** the system returns a stable recurrence validation error
 - **AND** does not silently ignore the component
 
+### Requirement: Expand all-day recurrence as local calendar dates
+
+All-day recurrence MUST preserve local calendar-date semantics. DTSTART and recurrence IDs MUST be ISO local dates; occurrence end dates MUST be exclusive. Expansion windows MUST be bounded and half-open. All-day recurrence MUST NOT convert dates to UTC-midnight timestamps.
+
+#### Scenario: Expand a multi-day all-day series
+
+- **WHEN** an all-day series starts on 2027-03-27 with a duration of two calendar days
+- **THEN** each generated occurrence stores its local start date and exclusive end date
+- **AND** the occurrence spanning March 27 and 28 has end_date 2027-03-29
+- **AND** no UTC timestamp is used as the occurrence's date identity
+
+#### Scenario: Expand within an exclusive query window
+
+- **WHEN** an all-day series is expanded for [2027-03-27, 2027-03-30)
+- **THEN** occurrences on March 27, 28 and 29 may be returned
+- **AND** an occurrence beginning on March 30 is not returned
+
+#### Scenario: Exclude an all-day occurrence
+
+- **WHEN** an all-day recurrence excludes recurrence ID 2027-01-02
+- **THEN** that date is omitted without extending COUNT or changing later recurrence IDs
+
 ### Requirement: Present one recurring task with independent occurrences
 
 A recurring task MUST be represented as one logical series in the user-facing interface. The system MUST maintain separate occurrence instances internally, each with its own status and history. Completing, skipping, cancelling or rescheduling one occurrence MUST NOT complete or mutate other occurrences or the recurrence rule unless the series itself is explicitly edited.
