@@ -71,8 +71,8 @@ The following decisions supplement and, where contradictory, supersede the earli
 - At initialization, detect OS timezone and country/region settings and map to IANA TZID. If mapping is unreliable, ask rather than guess. A later OS timezone change only raises a warning; the project timezone changes only by explicit user action.
 - DST gaps shift local wall time forward by the gap; DST overlaps choose the first occurrence. Apply regional IANA TZDB rules.
 - For monthly days 29–31, ask whether a missing date means the month's last day; day 28 always means literal day 28. For annual 29 February, ask what to do in non-leap years; default choice is 28 February, with 1 March and skip also available.
-- A recurring series remains one UI item with independent internal occurrences. Series edits affect future occurrences according to the defined scope and boundary rules; completed history is immutable. If the rules do not determine an unambiguous outcome, the agent must ask the user.
-- Tasks are not deleted; users and agents archive them instead. Any destructive-looking operation on a task must preserve the record through archive semantics.
+- A recurring series remains one UI item with independent internal occurrences. Series edits follow the defined scope and boundary rules; completed history is immutable. The agent applies a rule only when it determines one unambiguous result. Otherwise it returns `needs_input`, asks the user, and makes no mutation.
+- Tasks are not deleted; users and agents archive them instead. Any destructive-looking operation on a task must preserve the record through archive semantics. Restore is available through the archive lifecycle.
 - Conflicts are allowed and warned about, not rejected by default.
 - Recovery summaries cover missed alarms since the last successful tick; retrying an undelivered summary reuses its stable logical identity.
 - Delivery retry policy: transient failures use increasing delays; permanent failures become `failed`; maximum 10 attempts; manual retry is supported. Exact delay schedule and classification remain technical contracts.
@@ -83,3 +83,11 @@ The following decisions supplement and, where contradictory, supersede the earli
 - External command/webhook execution must avoid shell interpolation, defend against SSRF, enforce time/response limits and keep secrets out of logs.
 
 These decisions do not make Todoing an agent orchestrator. See `docs/architecture/agent-autonomy-gap-analysis.md`.
+
+
+## 13. Agent operation policy (owner-approved, 2026-11-29)
+
+- Physical deletion of tasks is not an available operation. Use archive; retain identity, history and relationships, and support restore according to the archive lifecycle.
+- Agents may execute ordinary task/schedule changes without asking for confirmation when the applicable domain rule determines the result unambiguously and the actor is authorized.
+- Recurrence-series changes must follow the approved edit-scope and boundary rules. If the rule set does not uniquely determine the outcome, return structured `needs_input`; do not mutate until the user chooses.
+- This is a domain behavior rule, not an agent orchestration or general approval workflow. Authentication, actor trust and permission enforcement remain technical contracts.
