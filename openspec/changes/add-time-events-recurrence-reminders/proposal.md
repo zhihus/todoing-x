@@ -32,7 +32,7 @@ Todoing currently stores tasks but does not own a schedule or durable reminder l
 
 ## Product-boundary change
 
-This proposal expands Todoing from a task-only store into a project-local task and schedule source of truth. It supersedes the task-only boundary in `docs/architecture/decisions.md` §1 only after explicit approval. Each project retains its own database; a shared cross-project calendar is not included.
+Approved 2026-11-29: Todoing expands from a task-only store into a project-local source of tasks, calendar events and schedules. This supersedes the task-only boundary in `docs/architecture/decisions.md` §1. Each project retains its own database; a shared cross-project calendar is not included.
 
 ## Explicit non-goals
 
@@ -81,4 +81,4 @@ The following decisions supplement and, where contradictory, supersede the earli
 - Import supports `reminders.txt` preview, non-destructive error reporting and duplicate protection. History is retained indefinitely by default; configurable cleanup requires explicit user action.
 - External command/webhook execution must avoid shell interpolation, defend against SSRF, enforce time/response limits and keep secrets out of logs.
 
-These decisions do not approve implementation by themselves and do not expand Todoing into an agent orchestrator. See `docs/architecture/agent-autonomy-gap-analysis.md`.
+These decisions do not make Todoing an agent orchestrator. See `docs/architecture/agent-autonomy-gap-analysis.md`.
