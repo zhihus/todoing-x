@@ -335,14 +335,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '10' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '11' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(10))
+        Err(StoreError::UnsupportedSchemaVersion(11))
     ));
 }
 
@@ -904,7 +904,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 7);
+    assert_eq!(backup_files.len(), 8);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
@@ -949,6 +949,12 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
             .iter()
             .any(|manifest| manifest["from_schema_version"] == 6
                 && manifest["to_schema_version"] == 7)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 9
+                && manifest["to_schema_version"] == 10)
     );
 
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
@@ -1374,5 +1380,10 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
         manifests
             .iter()
             .any(|m| m["from_schema_version"] == 6 && m["to_schema_version"] == 7)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 9 && m["to_schema_version"] == 10)
     );
 }
