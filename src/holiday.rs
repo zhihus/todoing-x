@@ -1055,4 +1055,20 @@ mod tests {
             "holiday.cache_corrupt"
         );
     }
+
+    #[test]
+    fn cross_year_calendar_fails_closed_when_any_year_is_missing() {
+        let root = tempfile::tempdir().unwrap();
+        crate::region::initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        install_dataset(root.path(), parse(None)).unwrap();
+
+        let start = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let end = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        assert_eq!(
+            read_project_calendar_range(root.path(), start, end)
+                .unwrap_err()
+                .code(),
+            "holiday.coverage_missing"
+        );
+    }
 }
