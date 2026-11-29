@@ -71,7 +71,8 @@ The following decisions supplement and, where contradictory, supersede the earli
 - At initialization, detect OS timezone and country/region settings and map to IANA TZID. If mapping is unreliable, ask rather than guess. A later OS timezone change only raises a warning; the project timezone changes only by explicit user action.
 - DST gaps shift local wall time forward by the gap; DST overlaps choose the first occurrence. Apply regional IANA TZDB rules.
 - For monthly days 29–31, ask whether a missing date means the month's last day; day 28 always means literal day 28. For annual 29 February, ask what to do in non-leap years; default choice is 28 February, with 1 March and skip also available.
-- A recurring series remains one UI item with independent internal occurrences. Series edits affect future occurrences; completed history is immutable.
+- A recurring series remains one UI item with independent internal occurrences. Series edits affect future occurrences according to the defined scope and boundary rules; completed history is immutable. If the rules do not determine an unambiguous outcome, the agent must ask the user.
+- Tasks are not deleted; users and agents archive them instead. Any destructive-looking operation on a task must preserve the record through archive semantics.
 - Conflicts are allowed and warned about, not rejected by default.
 - Recovery summaries cover missed alarms since the last successful tick; retrying an undelivered summary reuses its stable logical identity.
 - Delivery retry policy: transient failures use increasing delays; permanent failures become `failed`; maximum 10 attempts; manual retry is supported. Exact delay schedule and classification remain technical contracts.
