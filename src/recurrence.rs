@@ -1,4 +1,5 @@
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Weekday as ChronoWeekday};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday as ChronoWeekday};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,6 +347,176 @@ pub fn expand_dates(
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpandedTimedOccurrence {
+    /// Original local recurrence identity; it never changes when an occurrence is moved.
+    pub recurrence_id: String,
+    /// Resolved UTC instant. DST gaps/overlaps use the shared project resolver.
+    pub start_at: DateTime<Utc>,
+    pub resolution: crate::timezone::LocalTimeResolution,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpandedTimedOccurrences {
+    pub occurrences: Vec<ExpandedTimedOccurrence>,
+    pub holiday_country_code: Option<String>,
+    pub holiday_subdivision_code: Option<String>,
+    pub holiday_dataset_version: Option<String>,
+}
+
+pub struct TimedExpansionOptions<'a> {
+    /// Inclusive lower bound of the query window.
+    pub range_start: DateTime<Utc>,
+    /// Exclusive upper bound of the query window.
+    pub range_end: DateTime<Utc>,
+    /// Original local recurrence IDs excluded by EXDATE.
+    pub exdates: &'a HashSet<String>,
+    pub monthly_missing_day_policy: MonthlyMissingDayPolicy,
+    pub leap_day_policy: LeapDayPolicy,
+    pub holidays: Option<&'a HolidayCalendar>,
+    pub max_results: usize,
+}
+
+/// Expand timed recurrence candidates in a bounded UTC window while preserving
+/// local wall-clock time across timezone transitions. COUNT is consumed before
+/// EXDATE filtering; UNTIL is inclusive.
+pub fn expand_timed(
+    rule: &RecurrenceRule,
+    dtstart: NaiveDateTime,
+    timezone_id: &str,
+    options: TimedExpansionOptions<'_>,
+) -> Result<ExpandedTimedOccurrences, RecurrenceError> {
+    let TimedExpansionOptions {
+        range_start,
+        range_end,
+        exdates,
+        monthly_missing_day_policy,
+        leap_day_policy,
+        holidays,
+        max_results,
+    } = options;
+    if range_start >= range_end || max_results == 0 {
+        return Err(RecurrenceError::InvalidWindow);
+    }
+    let timezone = crate::timezone::parse_timezone(timezone_id)
+        .map_err(|error| RecurrenceError::InvalidBoundary(error.to_string()))?;
+    let local_range_start = range_start.with_timezone(&timezone).date_naive();
+    let local_range_end = range_end.with_timezone(&timezone).date_naive();
+    if dtstart.date() > local_range_end {
+        return Ok(ExpandedTimedOccurrences {
+            occurrences: Vec::new(),
+            holiday_country_code: None,
+            holiday_subdivision_code: None,
+            holiday_dataset_version: None,
+        });
+    }
+
+    // COUNT depends on candidates before the requested window. Without COUNT,
+    // scanning can begin at the first local date that intersects the window.
+    let scan_start = if rule.count.is_some() {
+        dtstart.date()
+    } else {
+        dtstart.date().max(local_range_start)
+    };
+    if matches!(&rule.frequency, Frequency::Weekdays) {
+        let calendar = holidays.ok_or(RecurrenceError::HolidayCoverageMissing)?;
+        calendar.validate()?;
+        if !calendar.covers(scan_start, local_range_end) {
+            return Err(RecurrenceError::HolidayCoverageMissing);
+        }
+    }
+
+    let until_date = match &rule.until {
+        Some(UntilBoundary::Date(date)) => Some(*date),
+        _ => None,
+    };
+    let until_instant = match &rule.until {
+        Some(UntilBoundary::Instant(value)) => Some(value.with_timezone(&Utc)),
+        _ => None,
+    };
+    let local_time = dtstart.time();
+    let mut occurrences = Vec::new();
+    let mut candidate_count = 0u32;
+    let mut date = scan_start;
+
+    loop {
+        if until_date.is_some_and(|boundary| date > boundary) {
+            break;
+        }
+        let local = date.and_time(local_time);
+        if is_candidate(
+            &rule.frequency,
+            date,
+            monthly_missing_day_policy,
+            leap_day_policy,
+            holidays,
+        )? {
+            let resolved = crate::timezone::resolve_local_datetime(timezone_id, local)
+                .map_err(|error| RecurrenceError::InvalidBoundary(error.to_string()))?;
+            let start_at = DateTime::parse_from_rfc3339(&resolved.instant)
+                .map_err(|error| RecurrenceError::InvalidBoundary(error.to_string()))?
+                .with_timezone(&Utc);
+            if until_instant.is_some_and(|boundary| start_at > boundary) {
+                break;
+            }
+            candidate_count += 1;
+            if rule.count.is_some_and(|limit| candidate_count > limit) {
+                break;
+            }
+            let recurrence_id = local.format("%Y-%m-%dT%H:%M:%S%.f").to_string();
+            if start_at >= range_start
+                && start_at < range_end
+                && !exdates.contains(&recurrence_id)
+            {
+                occurrences.push(ExpandedTimedOccurrence {
+                    recurrence_id,
+                    start_at,
+                    resolution: resolved.resolution,
+                });
+                if occurrences.len() > max_results {
+                    return Err(RecurrenceError::ResultLimitExceeded);
+                }
+            }
+        }
+        if rule.count.is_some_and(|limit| candidate_count >= limit) || date >= local_range_end {
+            break;
+        }
+        date = date.succ_opt().ok_or(RecurrenceError::InvalidWindow)?;
+    }
+
+    let holiday_metadata = if matches!(&rule.frequency, Frequency::Weekdays) {
+        holidays
+    } else {
+        None
+    };
+    Ok(ExpandedTimedOccurrences {
+        occurrences,
+        holiday_country_code: holiday_metadata.map(|calendar| calendar.country_code.clone()),
+        holiday_subdivision_code: holiday_metadata
+            .and_then(|calendar| calendar.subdivision_code.clone()),
+        holiday_dataset_version: holiday_metadata
+            .map(|calendar| calendar.dataset_version.clone()),
+    })
+}
+
+/// Stable opaque occurrence key derived from the series and original recurrence ID.
+pub fn stable_occurrence_id(
+    series_id: &str,
+    recurrence_id: &str,
+) -> Result<String, RecurrenceError> {
+    if series_id.trim().is_empty()
+        || series_id.len() > 128
+        || recurrence_id.trim().is_empty()
+        || recurrence_id.len() > 128
+    {
+        return Err(RecurrenceError::InvalidRule(
+            "series_id and recurrence_id must contain 1 to 128 characters".into(),
+        ));
+    }
+    let digest = Sha256::digest(format!("{series_id}\\0{recurrence_id}").as_bytes());
+    Ok(format!("occ_{}", hex::encode(digest)))
+}
+
 fn is_candidate(
     frequency: &Frequency,
     date: NaiveDate,
@@ -425,6 +596,82 @@ mod tests {
                 max_results: 100,
             },
         )
+    }
+
+    fn timed_options<'a>(
+        start: &str,
+        end: &str,
+        exdates: &'a HashSet<String>,
+    ) -> TimedExpansionOptions<'a> {
+        TimedExpansionOptions {
+            range_start: DateTime::parse_from_rfc3339(start).unwrap().with_timezone(&Utc),
+            range_end: DateTime::parse_from_rfc3339(end).unwrap().with_timezone(&Utc),
+            exdates,
+            monthly_missing_day_policy: MonthlyMissingDayPolicy::Skip,
+            leap_day_policy: LeapDayPolicy::February28,
+            holidays: None,
+            max_results: 100,
+        }
+    }
+
+    #[test]
+    fn timed_expansion_preserves_wall_clock_time_and_resolves_dst_gap() {
+        let rule = RecurrenceRule::parse("DAILY;COUNT=3").unwrap();
+        let start = NaiveDate::parse_from_str("2027-03-27", "%Y-%m-%d")
+            .unwrap()
+            .and_hms_opt(2, 30, 0)
+            .unwrap();
+        let result = expand_timed(
+            &rule,
+            start,
+            "Europe/Berlin",
+            timed_options("2027-03-26T23:00:00Z", "2027-03-29T23:00:00Z", &HashSet::new()),
+        ).unwrap();
+        assert_eq!(result.occurrences.len(), 3);
+        assert_eq!(result.occurrences[0].start_at.to_rfc3339(), "2027-03-27T01:30:00+00:00");
+        assert_eq!(result.occurrences[1].start_at.to_rfc3339(), "2027-03-28T01:30:00+00:00");
+        assert_eq!(
+            result.occurrences[1].resolution,
+            crate::timezone::LocalTimeResolution::GapShiftedForward
+        );
+        assert_eq!(result.occurrences[2].start_at.to_rfc3339(), "2027-03-29T00:30:00+00:00");
+    }
+
+    #[test]
+    fn timed_expansion_counts_excluded_candidates_and_applies_inclusive_until() {
+        let rule = RecurrenceRule::parse("DAILY;COUNT=3").unwrap();
+        let excluded = HashSet::from(["2027-01-02T09:00:00".to_string()]);
+        let start = NaiveDate::parse_from_str("2027-01-01", "%Y-%m-%d")
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap();
+        let result = expand_timed(
+            &rule,
+            start,
+            "Etc/UTC",
+            timed_options("2027-01-01T00:00:00Z", "2027-01-05T00:00:00Z", &excluded),
+        ).unwrap();
+        assert_eq!(
+            result.occurrences.iter().map(|item| item.recurrence_id.as_str()).collect::<Vec<_>>(),
+            vec!["2027-01-01T09:00:00", "2027-01-03T09:00:00"]
+        );
+
+        let until = RecurrenceRule::parse("DAILY;UNTIL=2027-01-02T09:00:00Z").unwrap();
+        let until_result = expand_timed(
+            &until,
+            start,
+            "Etc/UTC",
+            timed_options("2027-01-01T00:00:00Z", "2027-01-04T00:00:00Z", &HashSet::new()),
+        ).unwrap();
+        assert_eq!(until_result.occurrences.len(), 2);
+    }
+
+    #[test]
+    fn stable_occurrence_identity_uses_series_and_original_local_recurrence_id() {
+        let first = stable_occurrence_id("series-a", "2027-01-01T09:00:00").unwrap();
+        assert_eq!(first, stable_occurrence_id("series-a", "2027-01-01T09:00:00").unwrap());
+        assert_ne!(first, stable_occurrence_id("series-a", "2027-01-02T09:00:00").unwrap());
+        assert_ne!(first, stable_occurrence_id("series-b", "2027-01-01T09:00:00").unwrap());
     }
 
     #[test]
