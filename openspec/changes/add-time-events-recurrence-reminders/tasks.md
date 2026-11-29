@@ -47,7 +47,7 @@ SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initializ
 - [x] Implement constrained recurrence parsing, timed expansion, stable occurrence identity, EXDATE/override operations, occurrence lifecycle/history and idempotent bounded timed-series expansion.
 - [x] Implement all-day recurrence API creation, bounded expansion/materialization, local-date override, exclusion and status operations using start_date/end_date (not UTC timestamps). Schema v9 enforces strict date-only override shape.
 - [x] Integrate materialized all-day occurrences into agenda and busy interval queries; local dates resolve through the series IANA timezone and DST resolver.
-- [ ] Implement one/this-and-following/whole-series edit preview/commit behavior.
+- [ ] Implement `recurrence.series.edit.preview/commit` for `this_and_following` and `series` scopes only; single-occurrence edits remain exclusively on `recurrence.occurrence.override`.
 - [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration includes materialized timed and all-day occurrences; bounded series expansion is an explicit operation, not yet scheduler-driven.
 - [x] Implement holiday dataset download, local versioning and explicit refresh. Nager.Date coverage for each configured project country/region and supported year remains a separate verification task; enable holiday-based WEEKDAYS only where coverage is confirmed, otherwise fail closed with `holiday.coverage_missing`.
 - [x] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
