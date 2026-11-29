@@ -48,7 +48,13 @@ pub fn detect_system_region() -> SystemRegionDetection {
         };
     }
 
-    for (name, value) in locale_sources() {
+    detect_region_from_locale_sources(locale_sources())
+}
+
+fn detect_region_from_locale_sources(
+    sources: impl IntoIterator<Item = (String, String)>,
+) -> SystemRegionDetection {
+    for (name, value) in sources {
         if let Some(country) = country_from_locale(&value).filter(|code| is_iso_country_code(code))
         {
             return SystemRegionDetection {
@@ -215,14 +221,38 @@ mod tests {
     }
 
     #[test]
-    fn locale_detection_never_claims_explicit_os_region() {
-        let result = SystemRegionDetection {
-            country_code: Some("ES".into()),
-            subdivision_code: None,
-            source: Some("locale:LANG".into()),
-            confidence: RegionConfidence::Candidate,
-            status: RegionDetectionStatus::Candidate,
-        };
+    fn locale_detection_returns_unconfirmed_candidate_with_source() {
+        let result = detect_region_from_locale_sources([
+            ("env:LC_ALL".into(), "de_DE.UTF-8".into()),
+        ]);
+        assert_eq!(result.country_code.as_deref(), Some("DE"));
+        assert_eq!(result.source.as_deref(), Some("env:LC_ALL"));
+        assert_eq!(result.confidence, RegionConfidence::Candidate);
+        assert_eq!(result.status, RegionDetectionStatus::Candidate);
+    }
+
+    #[test]
+    fn locale_detection_skips_unmappable_values_and_reports_unknown() {
+        let result = detect_region_from_locale_sources([
+            ("env:LC_ALL".into(), "C.UTF-8".into()),
+            ("env:LANG".into(), "en_419.UTF-8".into()),
+            ("system:/etc/locale.conf:LANG".into(), "not-a-locale".into()),
+        ]);
+        assert_eq!(result.country_code, None);
+        assert_eq!(result.source, None);
+        assert_eq!(result.confidence, RegionConfidence::None);
+        assert_eq!(result.status, RegionDetectionStatus::Unknown);
+    }
+
+    #[test]
+    fn locale_detection_uses_first_valid_source_without_promoting_it() {
+        let result = detect_region_from_locale_sources([
+            ("env:LC_ALL".into(), "C.UTF-8".into()),
+            ("env:LC_ADDRESS".into(), "fr_FR.UTF-8".into()),
+            ("env:LANG".into(), "es_ES.UTF-8".into()),
+        ]);
+        assert_eq!(result.country_code.as_deref(), Some("FR"));
+        assert_eq!(result.source.as_deref(), Some("env:LC_ADDRESS"));
         assert_eq!(result.confidence, RegionConfidence::Candidate);
         assert_eq!(result.status, RegionDetectionStatus::Candidate);
     }
