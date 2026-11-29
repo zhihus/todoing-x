@@ -282,11 +282,10 @@ fn parse_api_payload(
             continue;
         }
         let subdivisions = item.subdivision_codes.unwrap_or_default();
-        if subdivisions.iter().any(|code| {
-            !code.starts_with(&format!("{country_code}-"))
-                || code.len() <= country_code.len() + 1
-                || !code.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
-        }) {
+        if subdivisions
+            .iter()
+            .any(|code| !crate::region::is_iso_subdivision_code(country_code, code))
+        {
             return Err(HolidayError::InvalidDataset("holiday response contains an invalid ISO 3166-2 subdivision code".into()));
         }
         if item.national_holiday && !subdivisions.is_empty() {
