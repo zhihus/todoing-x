@@ -135,3 +135,20 @@ The normative decisions T1–T11 are in docs/architecture/time-events-decisions.
 
 ### Holiday data provider
 Use Nager.Date Community API v4 as the initial source for downloadable public-holiday data. Todoing stores the downloaded country/year and first-level subdivision data locally with source/version metadata. Tick never calls the provider. Only Public holidays affect WEEKDAYS. Missing coverage returns needs_input. The provider documents country and ISO 3166-2 first-level subdivision coverage and an MIT-licensed repository; city/district-specific calendars are not supported. Reassess provider API and license before implementation.
+
+
+## Normative technical contract (owner-authorized, 2026-11-29)
+
+The detailed normative decisions are maintained in `docs/architecture/time-events-technical-contracts.md`. This section supersedes provisional statements above that say exact retry intervals, recurrence boundaries, holiday provider behavior, local authentication/permissions, sink schema or migration backup behavior remain open.
+
+- Recurrence grammar, DTSTART/COUNT/UNTIL/EXDATE/override semantics, ordinal weekdays and materialized-occurrence preservation are defined in the technical-contracts document and recurrence spec.
+- Retry is 10 attempts per cycle including the initial attempt; manual retry starts a new audited cycle but retains the logical delivery ID and outbound idempotency key.
+- Recovery batches use `(last_successful_tick_at, current_tick_at]`, atomically persist missed records/watermark, and isolate summary delivery per recipient.
+- Holiday data is a locally versioned Nager.Date Community API v4 dataset; only Public holidays are excluded, tick is offline, and missing coverage returns needs_input.
+- Sink contract is todoing.sink.v1 with explicit JSON request/response, bounded execution, executable/host allowlists and SSRF controls.
+- SQLite schema upgrades require a verified SQLite Online Backup snapshot before any migration; failure of the gate prevents migration.
+- Local trust uses OS-derived UID/SID, owner-only permissions and explicit Reader/Agent/Operator/Owner roles. actor_id is attribution only; same-OS-user process isolation is not provided.
+- Mutating API requests use durable request_id idempotency, separate from outbound delivery idempotency.
+- Import remains strict and preview-first. Exact legacy file syntax is not claimed verified until the actual reminders.txt is supplied.
+
+Architecture decisions are closed; implementation and verification tasks remain. Do not mark runtime features complete based only on these documents.
