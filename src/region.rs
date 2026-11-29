@@ -302,3 +302,46 @@ pub fn project_region_status(
         warning,
     }))
 }
+
+#[cfg(test)]
+mod persistence_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_project_region_is_persisted_separately_from_system_candidate() {
+        let root = tempfile::tempdir().unwrap();
+        let config = initialize_project_region(root.path(), Some("es"), Some("ES-MD")).unwrap();
+        assert_eq!(config.project_country_code.as_deref(), Some("ES"));
+        assert_eq!(config.project_subdivision_code.as_deref(), Some("ES-MD"));
+        let loaded = read_project_region(root.path()).unwrap().unwrap();
+        assert_eq!(loaded, config);
+    }
+
+    #[test]
+    fn locale_candidate_is_not_promoted_to_project_region() {
+        let root = tempfile::tempdir().unwrap();
+        let config = initialize_project_region(root.path(), None, None).unwrap();
+        assert_eq!(config.project_country_code, None);
+        assert_eq!(config.project_subdivision_code, None);
+    }
+
+    #[test]
+    fn subdivision_requires_matching_explicit_country() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(initialize_project_region(root.path(), None, Some("ES-MD")).is_err());
+        assert!(initialize_project_region(root.path(), Some("US"), Some("ES-MD")).is_err());
+    }
+
+    #[test]
+    fn invalid_country_code_is_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(initialize_project_region(root.path(), Some("ZZ"), None).is_err());
+    }
+
+    #[test]
+    fn reinitialization_does_not_replace_project_region() {
+        let root = tempfile::tempdir().unwrap();
+        initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        assert!(initialize_project_region(root.path(), Some("BE"), None).is_err());
+    }
+}
