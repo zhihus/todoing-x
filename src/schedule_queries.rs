@@ -359,13 +359,13 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                     "task {task_id} has inconsistent all_day temporal fields"
                 )));
             }
-            let interval = interval_from_optional_parts(
-                start_at.as_deref(),
-                due_at.as_deref(),
-                start_date.as_deref(),
-                due_date.as_deref(),
-                timezone_id.as_deref().unwrap_or(""),
-            )?;
+            let interval = if start_at.is_some() && due_at.is_some() {
+                interval_from_optional_parts(start_at.as_deref(), due_at.as_deref(), None, None, "")?
+            } else if start_date.is_some() && due_date.is_some() {
+                interval_from_optional_parts(None, None, start_date.as_deref(), due_date.as_deref(), timezone_id.as_deref().unwrap_or(""))?
+            } else {
+                None
+            };
             if time_blocking && interval.is_none() {
                 return Err(ScheduleQueryError::Invalid(format!(
                     "time-blocking task {task_id} has no complete interval"
@@ -446,13 +446,11 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 time_blocking,
                 all_day,
             ) = row?;
-            let interval = interval_from_optional_parts(
-                start_at.as_deref(),
-                end_at.as_deref(),
-                None,
-                None,
-                &timezone_id,
-            )?;
+            let interval = if start_at.is_some() && end_at.is_some() {
+                interval_from_optional_parts(start_at.as_deref(), end_at.as_deref(), None, None, &timezone_id)?
+            } else {
+                None
+            };
             if time_blocking && interval.is_none() {
                 return Err(ScheduleQueryError::Invalid(format!(
                     "time-blocking occurrence {occurrence_id} has no complete interval"
