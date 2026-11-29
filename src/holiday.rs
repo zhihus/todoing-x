@@ -378,6 +378,9 @@ fn parse_api_payload(
                 "regional public holiday has no subdivision coverage".into(),
             ));
         }
+        if !item.national_holiday && subdivision_code.is_none() {
+            return Err(HolidayError::RegionRequired);
+        }
         let applies = item.national_holiday
             || subdivision_code
                 .is_some_and(|selected| subdivisions.iter().any(|code| code == selected));
@@ -389,11 +392,6 @@ fn parse_api_payload(
         }
     }
 
-    if holidays.is_empty() {
-        return Err(HolidayError::InvalidDataset(
-            "no applicable Public holidays were returned for the requested region".into(),
-        ));
-    }
     holidays.sort_by(|left, right| (&left.date, &left.name).cmp(&(&right.date, &right.name)));
     holidays.dedup_by(|left, right| left.date == right.date && left.name == right.name);
 
@@ -546,7 +544,6 @@ fn validate_dataset(dataset: &HolidayDataset) -> Result<(), HolidayError> {
         || dataset.fetched_at.parse::<chrono::DateTime<Utc>>().is_err()
         || dataset.coverage_start != format!("{:04}-01-01", dataset.year)
         || dataset.coverage_end != format!("{:04}-12-31", dataset.year)
-        || dataset.holidays.is_empty()
     {
         return Err(HolidayError::InvalidDataset(
             "holiday dataset metadata is invalid".into(),
