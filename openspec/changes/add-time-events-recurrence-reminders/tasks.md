@@ -103,7 +103,7 @@
 - [ ] Define exact legacy reminders.txt grammar and deterministic import deduplication key.
 - [ ] Inspect actual DB migration head; finalize DDL, indexes, API schemas and error codes.
 - [ ] Define platform acceptance matrix and migration rollback/recovery tests for Windows/Linux.
-- [ ] Obtain explicit approval of the product-boundary change before implementation.
+- [x] Product-boundary change approved 2026-11-29: Todoing is a local source of tasks, calendar events and schedules; it is not an agent orchestrator.
 
 ## Agent access boundary
 
