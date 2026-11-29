@@ -174,8 +174,10 @@ pub fn parse_proposed_interval(
     end_date: Option<&str>,
     timezone_id: &str,
 ) -> Result<Interval, ScheduleQueryError> {
-    let timed = start_at.is_some() && end_at.is_some() && start_date.is_none() && end_date.is_none();
-    let all_day = start_date.is_some() && end_date.is_some() && start_at.is_none() && end_at.is_none();
+    let timed =
+        start_at.is_some() && end_at.is_some() && start_date.is_none() && end_date.is_none();
+    let all_day =
+        start_date.is_some() && end_date.is_some() && start_at.is_none() && end_at.is_none();
     if timed == all_day {
         return Err(ScheduleQueryError::Invalid(
             "proposed interval must contain either start_at/end_at or start_date/end_date".into(),
@@ -187,11 +189,7 @@ pub fn parse_proposed_interval(
             parse_instant(end_at.unwrap(), "end_at")?,
         )
     } else {
-        interval_from_dates(
-            start_date.unwrap(),
-            end_date.unwrap(),
-            timezone_id,
-        )
+        interval_from_dates(start_date.unwrap(), end_date.unwrap(), timezone_id)
     }
 }
 
@@ -357,9 +355,21 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 )));
             }
             let interval = if start_at.is_some() && due_at.is_some() {
-                interval_from_optional_parts(start_at.as_deref(), due_at.as_deref(), None, None, "")?
+                interval_from_optional_parts(
+                    start_at.as_deref(),
+                    due_at.as_deref(),
+                    None,
+                    None,
+                    "",
+                )?
             } else if start_date.is_some() && due_date.is_some() {
-                interval_from_optional_parts(None, None, start_date.as_deref(), due_date.as_deref(), timezone_id.as_deref().unwrap_or(""))?
+                interval_from_optional_parts(
+                    None,
+                    None,
+                    start_date.as_deref(),
+                    due_date.as_deref(),
+                    timezone_id.as_deref().unwrap_or(""),
+                )?
             } else {
                 None
             };
@@ -444,7 +454,13 @@ fn load_items(connection: &Connection) -> Result<Vec<ScheduleItem>, ScheduleQuer
                 all_day,
             ) = row?;
             let interval = if start_at.is_some() && end_at.is_some() {
-                interval_from_optional_parts(start_at.as_deref(), end_at.as_deref(), None, None, &timezone_id)?
+                interval_from_optional_parts(
+                    start_at.as_deref(),
+                    end_at.as_deref(),
+                    None,
+                    None,
+                    &timezone_id,
+                )?
             } else {
                 None
             };
