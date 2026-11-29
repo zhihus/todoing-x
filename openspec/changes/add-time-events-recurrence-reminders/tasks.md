@@ -57,7 +57,7 @@ SQLite schema v4–v7, task temporal/calendar event API, IANA timezone initializ
 
 ### 3. Verification and completion
 
-- [ ] Re-run OpenSpec validation after the current specification corrections; the earlier CI run passed.
+- [x] Re-run `openspec validate --all` and JSON API schema validation after the current specification corrections; GitHub Actions CI Run #46292720863 passed on the updated `develop` HEAD (`eb86595`).
 - [x] Run formatting, Clippy and the full Rust test suite on Windows and Linux (CI Run #46268532559).
 - [x] Run relevant Windows and Linux CI integration, release-build, install and smoke-test jobs (CI Run #46268532559).
 - [x] Verify API v1 compatibility with a checked-in legacy request/response contract fixture (added because no API fixture existed previously).
