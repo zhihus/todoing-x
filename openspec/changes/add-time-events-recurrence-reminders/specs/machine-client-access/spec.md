@@ -1,0 +1,102 @@
+# Machine-client access
+
+## Purpose
+
+Define the complete, non-interactive and auditable interface that allows agents and other software clients to use Todoing task, schedule, reminder and delivery capabilities.
+
+## ADDED Requirements
+
+### Requirement: Expose the complete domain through machine interfaces
+
+The JSON API MUST expose every operation required to create, inspect, update and manage tasks, events, recurrence series and occurrences, alarms, recipients, schedule queries and reminder deliveries. The CLI MUST provide equivalent non-interactive commands for supported operations. No essential domain operation may be available only through an interactive UI or manual database access.
+
+#### Scenario: Agent manages a recurring task
+
+- **WHEN** an agent uses documented API operations to create a recurring task, inspect its occurrences, pause the series and resume it
+- **THEN** each operation is available without terminal interaction
+- **AND** the response contains stable IDs, resulting state and version information
+
+#### Scenario: Agent inspects and retries a failed delivery
+
+- **WHEN** an authorized agent queries delivery history and requests retry of an eligible failed delivery
+- **THEN** the API returns the delivery state and audit history
+- **AND** retry reuses the same logical delivery identity and outbound idempotency key
+- **AND** records a new retry attempt without duplicating successful recipient deliveries
+
+### Requirement: Return structured input requirements
+
+Machine interfaces MUST NOT wait for interactive input. If an operation requires a decision that has no approved default, the API MUST return a structured needs_input response containing a stable code, explanation, available options and relevant context. The unresolved mutation MUST NOT be applied.
+
+#### Scenario: Recurrence requires a user decision
+
+- **WHEN** a client configures a monthly recurrence on day 31 and the product rule requires clarification about missing dates
+- **THEN** the API returns needs_input with the supported choices
+- **AND** does not create or modify the recurrence until a choice is supplied
+
+#### Scenario: Approved default applies
+
+- **WHEN** an operation encounters a case with an explicitly approved default
+- **THEN** the operation applies that default without prompting
+- **AND** reports the applied behavior in its structured response
+
+### Requirement: Attribute mutations to a trusted actor
+
+Every mutation MUST be associated with a trusted actor identity and client type supplied by the local API execution/authentication boundary, not accepted as an unauthenticated arbitrary claim in the request body. Audit records MUST include actor identity, client type, timestamp, request/correlation ID, operation, target and outcome. Material changes MUST retain a structured before/after diff or equivalent change record.
+
+#### Scenario: Agent changes an event
+
+- **WHEN** an authenticated agent client changes an event
+- **THEN** the audit record identifies the actor and client, operation, target, timestamp and request identity
+- **AND** records the resulting version and material field changes
+
+### Requirement: Make mutating API calls idempotent
+
+Mutating API operations MUST accept a request idempotency key. Repeating the same operation with the same key and equivalent normalized payload MUST return the original logical result without applying the mutation again. Reusing the key with a different payload MUST return a stable idempotency conflict error. Request idempotency MUST remain distinct from outbound reminder-delivery idempotency.
+
+#### Scenario: Client retries after a timeout
+
+- **WHEN** an agent repeats a mutation because the response timed out, using the same idempotency key and payload
+- **THEN** Todoing returns the original logical result
+- **AND** does not create a duplicate task, event, alarm or other mutation
+
+#### Scenario: Idempotency key is reused incorrectly
+
+- **WHEN** a client reuses an idempotency key with a different payload
+- **THEN** the API returns a stable idempotency conflict error
+- **AND** leaves the previously committed operation unchanged
+
+### Requirement: Enforce project scope and operation permissions
+
+Machine clients MUST be restricted to the active project and the configured permissions of their authenticated actor. Ordinary task or schedule operations MUST NOT expose sink secrets or implicitly authorize external command execution, sink reconfiguration or other privileged settings changes. The permission matrix and confirmation policy MUST be explicit and testable.
+
+#### Scenario: Agent attempts cross-project access
+
+- **WHEN** a client requests or mutates data outside the active project
+- **THEN** Todoing rejects the operation with a stable project-scope error
+- **AND** returns or changes no data outside the active project
+
+#### Scenario: Agent attempts a privileged operation
+
+- **WHEN** an actor lacks permission for a privileged configuration or execution operation
+- **THEN** Todoing rejects the operation or returns a structured approval-required result according to the configured policy
+- **AND** does not perform the privileged action
+
+### Requirement: Discover machine capabilities and schemas
+
+The API MUST expose machine-readable capability discovery covering supported operations, schema versions, limits and relevant feature flags. Every operation MUST have documented request/response schemas and stable error codes, with contract tests.
+
+#### Scenario: Agent discovers available capabilities
+
+- **WHEN** an agent queries API capabilities
+- **THEN** the response identifies the supported task, event, recurrence, alarm, recipient, schedule-query and delivery operations
+- **AND** reports schema versions and relevant limits
+
+### Requirement: Keep Todoing outside agent orchestration
+
+Todoing MUST NOT register, dispatch, supervise or schedule agent processes as part of this change. Its scheduler MUST process schedule occurrences and reminder deliveries only.
+
+#### Scenario: Tick processes due reminders
+
+- **WHEN** an operator or agent invokes tick
+- **THEN** Todoing plans and processes due reminder deliveries
+- **AND** does not launch or select an agent
