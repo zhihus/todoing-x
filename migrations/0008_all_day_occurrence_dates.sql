@@ -20,7 +20,7 @@ BEFORE INSERT ON occurrences
 BEGIN
     SELECT CASE
         WHEN (SELECT all_day FROM recurrence_series WHERE series_id = NEW.series_id) = 1
-             AND (NEW.start_date IS NULL OR NEW.end_date IS NULL OR NEW.start_date >= NEW.end_date
+             AND (NEW.start_date IS NULL OR NEW.end_date IS NULL OR NEW.start_date >= NEW.end_date OR date(NEW.start_date) IS NOT NEW.start_date OR date(NEW.end_date) IS NOT NEW.end_date
                   OR NEW.start_at IS NOT NULL OR NEW.end_at IS NOT NULL OR NEW.due_at IS NOT NULL)
         THEN RAISE(ABORT, 'all-day occurrence requires exclusive local dates only')
         WHEN (SELECT all_day FROM recurrence_series WHERE series_id = NEW.series_id) = 0
@@ -35,7 +35,7 @@ BEFORE UPDATE OF series_id, start_at, end_at, due_at, start_date, end_date ON oc
 BEGIN
     SELECT CASE
         WHEN (SELECT all_day FROM recurrence_series WHERE series_id = NEW.series_id) = 1
-             AND (NEW.start_date IS NULL OR NEW.end_date IS NULL OR NEW.start_date >= NEW.end_date
+             AND (NEW.start_date IS NULL OR NEW.end_date IS NULL OR NEW.start_date >= NEW.end_date OR date(NEW.start_date) IS NOT NEW.start_date OR date(NEW.end_date) IS NOT NEW.end_date
                   OR NEW.start_at IS NOT NULL OR NEW.end_at IS NOT NULL OR NEW.due_at IS NOT NULL)
         THEN RAISE(ABORT, 'all-day occurrence requires exclusive local dates only')
         WHEN (SELECT all_day FROM recurrence_series WHERE series_id = NEW.series_id) = 0
@@ -51,9 +51,12 @@ BEGIN
     SELECT CASE
         WHEN (SELECT s.all_day FROM occurrences o JOIN recurrence_series s ON s.series_id=o.series_id
               WHERE o.occurrence_id=NEW.occurrence_id) = 1
-             AND (NEW.start_date IS NOT NULL OR NEW.end_date IS NOT NULL)
-             AND (NEW.start_date IS NULL OR NEW.end_date IS NULL OR NEW.start_date >= NEW.end_date
-                  OR NEW.start_at IS NOT NULL OR NEW.end_at IS NOT NULL OR NEW.due_at IS NOT NULL)
+             AND (
+                 NEW.start_at IS NOT NULL OR NEW.end_at IS NOT NULL OR NEW.due_at IS NOT NULL
+                 OR ((NEW.start_date IS NOT NULL OR NEW.end_date IS NOT NULL)
+                     AND (NEW.start_date IS NULL OR NEW.end_date IS NULL OR NEW.start_date >= NEW.end_date OR date(NEW.start_date) IS NOT NEW.start_date OR date(NEW.end_date) IS NOT NEW.end_date
+                          OR date(NEW.start_date) IS NOT NEW.start_date OR date(NEW.end_date) IS NOT NEW.end_date))
+             )
         THEN RAISE(ABORT, 'all-day override requires exclusive local dates only')
         WHEN (SELECT s.all_day FROM occurrences o JOIN recurrence_series s ON s.series_id=o.series_id
               WHERE o.occurrence_id=NEW.occurrence_id) = 0
@@ -68,9 +71,12 @@ BEGIN
     SELECT CASE
         WHEN (SELECT s.all_day FROM occurrences o JOIN recurrence_series s ON s.series_id=o.series_id
               WHERE o.occurrence_id=NEW.occurrence_id) = 1
-             AND (NEW.start_date IS NOT NULL OR NEW.end_date IS NOT NULL)
-             AND (NEW.start_date IS NULL OR NEW.end_date IS NULL OR NEW.start_date >= NEW.end_date
-                  OR NEW.start_at IS NOT NULL OR NEW.end_at IS NOT NULL OR NEW.due_at IS NOT NULL)
+             AND (
+                 NEW.start_at IS NOT NULL OR NEW.end_at IS NOT NULL OR NEW.due_at IS NOT NULL
+                 OR ((NEW.start_date IS NOT NULL OR NEW.end_date IS NOT NULL)
+                     AND (NEW.start_date IS NULL OR NEW.end_date IS NULL OR NEW.start_date >= NEW.end_date OR date(NEW.start_date) IS NOT NEW.start_date OR date(NEW.end_date) IS NOT NEW.end_date
+                          OR date(NEW.start_date) IS NOT NEW.start_date OR date(NEW.end_date) IS NOT NEW.end_date))
+             )
         THEN RAISE(ABORT, 'all-day override requires exclusive local dates only')
         WHEN (SELECT s.all_day FROM occurrences o JOIN recurrence_series s ON s.series_id=o.series_id
               WHERE o.occurrence_id=NEW.occurrence_id) = 0
