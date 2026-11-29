@@ -197,3 +197,44 @@ Agent может работать только в активном project scope
 - проверить фактическое покрытие выбранных владельцем country/region/year для holiday dataset (регион проекта пока не подтверждён);
 - реализовать и прогнать backup/restore, ACL, миграционные и API contract tests на Windows и Linux;
 - OpenSpec validation и CI должны быть запущены после фиксации изменений.
+
+
+## 10. JSON API envelope and stable error contract
+
+All API requests remain JSON API v1 and project-scoped. Mutations require `request_id`; reads do not. Every response includes `api_version: 1`, `request_id` (echoed or generated for reads), `status` and either `data`, `needs_input` or `error`. No response may contain secret values.
+
+Structured input response:
+
+```json
+{
+  "api_version": 1,
+  "request_id": "uuid",
+  "status": "needs_input",
+  "needs_input": {
+    "code": "recurrence.monthly_missing_day",
+    "message": "Выбранный день отсутствует в некоторых месяцах",
+    "context": {"day": 31, "affected_months": ["2027-02", "2027-04"]},
+    "options": [
+      {"id": "last_day", "label": "Последний день месяца"},
+      {"id": "skip", "label": "Пропускать такие месяцы"}
+    ],
+    "mutation_applied": false
+  }
+}
+```
+
+The client returns the selected option in a new mutation request with a new request_id and an explicit resolution object. The unresolved request is never resumed implicitly and no partial mutation is allowed.
+
+Stable error codes for this change:
+- `validation.invalid_field`, `validation.invalid_interval`;
+- `recurrence.unsupported_component`, `recurrence.invalid_rule`, `recurrence.invalid_boundary`;
+- `project.scope_violation`, `auth.permission_denied`, `auth.store_acl_invalid`;
+- `idempotency.key_reused`;
+- `storage.backup_failed`, `storage.integrity_check_failed`, `storage.migration_failed`, `storage.schema_checksum_mismatch`;
+- `sink.invalid_config`, `sink.contract_violation`, `sink.delivery_failed`;
+- `holiday.coverage_missing`;
+- `import.invalid_encoding`, `import.line_rejected`, `import.preview_required`.
+
+Error envelope: `{"api_version":1,"request_id":"uuid","status":"error","error":{"code":"stable.code","message":"safe diagnostic","details":{},"retryable":false}}`. Details MUST be structured and secret-free. `retryable` describes whether repeating the same operation can succeed without changing its input; it does not replace delivery retry classification.
+
+Capability discovery MUST return supported API/schema versions, operations, recurrence grammar/version, configured project timezone, installed holiday dataset coverage/version, sink contract version, platform security status and configured limits. It MUST NOT expose secret values or allowlist paths to unprivileged clients.
