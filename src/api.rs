@@ -1152,13 +1152,20 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     String,
                     Option<i64>,
                     Option<String>,
+                    i64,
                 );
                 let series: Option<AllDaySeriesRow> = transaction.query_row(
-                    "SELECT recurrence_rule, dtstart, duration_days, monthly_missing_day_policy, leap_day_policy, task_id, event_id FROM recurrence_series WHERE series_id=?1 AND all_day=1",
+                    "SELECT recurrence_rule, dtstart, duration_days, monthly_missing_day_policy, leap_day_policy, task_id, event_id, segment_active FROM recurrence_series WHERE series_id=?1 AND all_day=1",
                     [&args.series_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?))
                 ).optional().map_err(|e| store_error(StoreError::from(e)))?;
                 if let Some(series) = series {
+                    if series.7 == 0 {
+                        return Ok(series_edit_needs_input(
+                            "recurrence.segment_inactive",
+                            "This recurrence segment was superseded by a whole-series edit; expand the root series instead."
+                        ));
+                    }
                     let root_series_id: String = transaction.query_row(
                         "SELECT COALESCE(parent_series_id, series_id) FROM recurrence_series WHERE series_id=?1",
                         [&args.series_id], |row| row.get(0)
@@ -1251,12 +1258,18 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut connection = store.connection().map_err(store_error)?;
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| store_error(StoreError::from(e)))?;
-            let series: (String,String,String,i64,String,String,Option<i64>,Option<String>) = transaction.query_row(
-                "SELECT recurrence_rule,timezone_id,dtstart,duration_seconds,monthly_missing_day_policy,leap_day_policy,task_id,event_id FROM recurrence_series WHERE series_id=?1 AND all_day=0",
+            let series: (String,String,String,i64,String,String,Option<i64>,Option<String>,i64) = transaction.query_row(
+                "SELECT recurrence_rule,timezone_id,dtstart,duration_seconds,monthly_missing_day_policy,leap_day_policy,task_id,event_id,segment_active FROM recurrence_series WHERE series_id=?1 AND all_day=0",
                 [&args.series_id],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?))
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?))
             ).optional().map_err(|e| store_error(StoreError::from(e)))?
                 .ok_or_else(|| invalid(format!("timed recurrence series {} was not found",args.series_id)))?;
+            if series.8 == 0 {
+                return Ok(series_edit_needs_input(
+                    "recurrence.segment_inactive",
+                    "This recurrence segment was superseded by a whole-series edit; expand the root series instead."
+                ));
+            }
             let root_series_id: String = transaction.query_row(
                 "SELECT COALESCE(parent_series_id, series_id) FROM recurrence_series WHERE series_id=?1",
                 [&args.series_id], |row| row.get(0)
