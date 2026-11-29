@@ -636,12 +636,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     return Err(invalid("due_at must be later than start_at".into()));
                 }
             }
-            if let (Some(start), Some(end)) = (&args.start_date, &args.due_date) {
-                if chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d").is_err()
+            if let (Some(start), Some(end)) = (&args.start_date, &args.due_date)
+                && (chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d").is_err()
                     || chrono::NaiveDate::parse_from_str(end, "%Y-%m-%d").is_err()
-                    || start >= end {
-                    return Err(invalid("start_date and due_date must be ordered ISO dates".into()));
-                }
+                    || start >= end)
+            {
+                return Err(invalid("start_date and due_date must be ordered ISO dates".into()));
             }
             let mut connection = store.connection().map_err(store_error)?;
             let tx = connection.transaction().map_err(|e| store_error(e.into()))?;
