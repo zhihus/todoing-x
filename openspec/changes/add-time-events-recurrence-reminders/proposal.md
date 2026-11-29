@@ -28,7 +28,6 @@ Todoing currently stores tasks but does not own a schedule or durable reminder l
 - `schedule-queries`: agenda, busy intervals, overlap detection and conflict reporting.
 - `schedule-interface`: CLI and additive JSON API operations and capability discovery.
 - `machine-client-access`: complete non-interactive, auditable and idempotent access to task, schedule and delivery operations for agents and other API clients.
-- `reminder-import`: safe preview and import of supported legacy reminder formats.
 
 ## Product-boundary change
 
@@ -79,7 +78,7 @@ The following decisions supplement and, where contradictory, supersede the earli
 - Each created delivery snapshots its recipients; recipient changes affect future deliveries only. Delivery state is per recipient.
 - Alarm triggers support absolute time, time before start, and time before end. Rescheduling recalculates pending alarms; cancellation cancels unsent deliveries.
 - Busy policy defaults to deliver anyway; skip and defer-until-free are selectable per alarm.
-- Import supports `reminders.txt` preview, non-destructive error reporting and duplicate protection. History is retained indefinitely by default; configurable cleanup requires explicit user action.
+- History is retained indefinitely by default; configurable cleanup requires explicit user action.
 - External command/webhook execution must avoid shell interpolation, defend against SSRF, enforce time/response limits and keep secrets out of logs.
 
 These decisions do not make Todoing an agent orchestrator. See `docs/architecture/agent-autonomy-gap-analysis.md`.
