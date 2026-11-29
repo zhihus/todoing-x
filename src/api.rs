@@ -1193,7 +1193,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| store_error(StoreError::from(e)))?;
             let before: String = transaction.query_row(
-                "SELECT json_object('occurrence_id', occurrence_id, 'series_id', series_id, 'recurrence_id', recurrence_id, 'status', status, 'start_at', start_at, 'end_at', end_at) FROM occurrences WHERE occurrence_id = ?1",
+                "SELECT json_object('occurrence_id', occurrence_id, 'series_id', series_id, 'recurrence_id', recurrence_id, 'status', status, 'start_at', start_at, 'end_at', end_at, 'start_date', start_date, 'end_date', end_date) FROM occurrences WHERE occurrence_id = ?1",
                 [&args.occurrence_id], |row| row.get(0)
             ).optional().map_err(|e| store_error(StoreError::from(e)))?
                 .ok_or_else(|| invalid(format!("occurrence {} was not found", args.occurrence_id)))?;
@@ -1231,16 +1231,27 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 occurrence_id: String,
                 #[serde(default)] start_at: Option<String>,
                 #[serde(default)] end_at: Option<String>,
+                #[serde(default)] start_date: Option<String>,
+                #[serde(default)] end_date: Option<String>,
                 #[serde(default)] due_at: Option<String>,
                 #[serde(default)] title: Option<String>,
                 #[serde(default)] description: Option<String>,
             }
             let args: Args = parse_args(request.args).map_err(invalid)?;
             if args.start_at.is_some() != args.end_at.is_some()
-                || (args.start_at.is_none() && args.due_at.is_none() && args.title.is_none() && args.description.is_none())
+                || args.start_date.is_some() != args.end_date.is_some()
+                || (args.start_at.is_some() && args.start_date.is_some())
+                || (args.start_at.is_none() && args.start_date.is_none() && args.due_at.is_none() && args.title.is_none() && args.description.is_none())
                 || args.title.as_ref().is_some_and(|value| value.trim().is_empty() || value.len() > 512)
             {
                 return Err(invalid("override requires at least one field; start_at and end_at must be supplied together".into()));
+            }
+            if let (Some(start), Some(end)) = (&args.start_date, &args.end_date) {
+                let start = chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d")
+                    .map_err(|e| invalid(format!("start_date must be YYYY-MM-DD: {e}")))?;
+                let end = chrono::NaiveDate::parse_from_str(end, "%Y-%m-%d")
+                    .map_err(|e| invalid(format!("end_date must be YYYY-MM-DD: {e}")))?;
+                if start >= end { return Err(invalid("override end_date must be later than start_date".into())); }
             }
             if let (Some(start), Some(end)) = (&args.start_at, &args.end_at) {
                 let start = DateTime::parse_from_rfc3339(start).map_err(|e| invalid(format!("start_at must be RFC3339: {e}")))?;
@@ -1255,7 +1266,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| store_error(StoreError::from(e)))?;
             let before: String = transaction.query_row(
-                "SELECT json_object('occurrence_id',o.occurrence_id,'series_id',o.series_id,'recurrence_id',o.recurrence_id,'status',o.status,'start_at',o.start_at,'end_at',o.end_at,'override',json_object('start_at',oo.start_at,'end_at',oo.end_at,'due_at',oo.due_at,'title',oo.title,'description',oo.description)) FROM occurrences o LEFT JOIN occurrence_overrides oo ON oo.occurrence_id=o.occurrence_id WHERE o.occurrence_id=?1",
+                "SELECT json_object('occurrence_id',o.occurrence_id,'series_id',o.series_id,'recurrence_id',o.recurrence_id,'status',o.status,'start_at',o.start_at,'end_at',o.end_at,'start_date',o.start_date,'end_date',o.end_date,'override',json_object('start_at',oo.start_at,'end_at',oo.end_at,'start_date',oo.start_date,'end_date',oo.end_date,'due_at',oo.due_at,'title',oo.title,'description',oo.description)) FROM occurrences o LEFT JOIN occurrence_overrides oo ON oo.occurrence_id=o.occurrence_id WHERE o.occurrence_id=?1",
                 [&args.occurrence_id], |row| row.get(0)
             ).optional().map_err(|e| store_error(StoreError::from(e)))?
                 .ok_or_else(|| invalid(format!("occurrence {} was not found", args.occurrence_id)))?;
@@ -1265,15 +1276,15 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 return Err(invalid(format!("occurrence in state {state} cannot be overridden")));
             }
             transaction.execute(
-                "INSERT INTO occurrence_overrides(occurrence_id,start_at,end_at,due_at,title,description,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(occurrence_id) DO UPDATE SET start_at=COALESCE(excluded.start_at,occurrence_overrides.start_at),end_at=COALESCE(excluded.end_at,occurrence_overrides.end_at),due_at=COALESCE(excluded.due_at,occurrence_overrides.due_at),title=COALESCE(excluded.title,occurrence_overrides.title),description=COALESCE(excluded.description,occurrence_overrides.description),updated_at=excluded.updated_at",
-                rusqlite::params![args.occurrence_id,args.start_at,args.end_at,args.due_at,args.title,args.description,now],
+                "INSERT INTO occurrence_overrides(occurrence_id,start_at,end_at,start_date,end_date,due_at,title,description,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(occurrence_id) DO UPDATE SET start_at=COALESCE(excluded.start_at,occurrence_overrides.start_at),end_at=COALESCE(excluded.end_at,occurrence_overrides.end_at),start_date=COALESCE(excluded.start_date,occurrence_overrides.start_date),end_date=COALESCE(excluded.end_date,occurrence_overrides.end_date),due_at=COALESCE(excluded.due_at,occurrence_overrides.due_at),title=COALESCE(excluded.title,occurrence_overrides.title),description=COALESCE(excluded.description,occurrence_overrides.description),updated_at=excluded.updated_at",
+                rusqlite::params![args.occurrence_id,args.start_at,args.end_at,args.start_date,args.end_date,args.due_at,args.title,args.description,now],
             ).map_err(|e| invalid(format!("cannot save occurrence override: {e}")))?;
             transaction.execute(
                 "UPDATE occurrences SET status='pending',updated_at=?2 WHERE occurrence_id=?1 AND status='cancelled' AND EXISTS (SELECT 1 FROM recurrence_exdates x WHERE x.series_id=occurrences.series_id AND x.recurrence_id=occurrences.recurrence_id)",
                 rusqlite::params![args.occurrence_id,now],
             ).map_err(|e| store_error(StoreError::from(e)))?;
             let after: String = transaction.query_row(
-                "SELECT json_object('occurrence_id',o.occurrence_id,'series_id',o.series_id,'recurrence_id',o.recurrence_id,'status',o.status,'start_at',COALESCE(oo.start_at,o.start_at),'end_at',COALESCE(oo.end_at,o.end_at),'due_at',COALESCE(oo.due_at,o.due_at),'title',oo.title,'description',oo.description,'excluded',CASE WHEN EXISTS(SELECT 1 FROM recurrence_exdates x WHERE x.series_id=o.series_id AND x.recurrence_id=o.recurrence_id) THEN json('true') ELSE json('false') END) FROM occurrences o LEFT JOIN occurrence_overrides oo ON oo.occurrence_id=o.occurrence_id WHERE o.occurrence_id=?1",
+                "SELECT json_object('occurrence_id',o.occurrence_id,'series_id',o.series_id,'recurrence_id',o.recurrence_id,'status',o.status,'start_at',COALESCE(oo.start_at,o.start_at),'end_at',COALESCE(oo.end_at,o.end_at),'due_at',COALESCE(oo.due_at,o.due_at),'start_date',COALESCE(oo.start_date,o.start_date),'end_date',COALESCE(oo.end_date,o.end_date),'title',oo.title,'description',oo.description,'excluded',CASE WHEN EXISTS(SELECT 1 FROM recurrence_exdates x WHERE x.series_id=o.series_id AND x.recurrence_id=o.recurrence_id) THEN json('true') ELSE json('false') END) FROM occurrences o LEFT JOIN occurrence_overrides oo ON oo.occurrence_id=o.occurrence_id WHERE o.occurrence_id=?1",
                 [&args.occurrence_id], |row| row.get(0)
             ).map_err(|e| store_error(StoreError::from(e)))?;
             transaction.execute(
@@ -1299,7 +1310,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| store_error(StoreError::from(e)))?;
             let before: String = transaction.query_row(
-                "SELECT json_object('occurrence_id',occurrence_id,'series_id',series_id,'recurrence_id',recurrence_id,'status',status,'start_at',start_at,'end_at',end_at) FROM occurrences WHERE occurrence_id=?1",
+                "SELECT json_object('occurrence_id',occurrence_id,'series_id',series_id,'recurrence_id',recurrence_id,'status',status,'start_at',start_at,'end_at',end_at,'start_date',start_date,'end_date',end_date) FROM occurrences WHERE occurrence_id=?1",
                 [&args.occurrence_id], |row| row.get(0)
             ).optional().map_err(|e| store_error(StoreError::from(e)))?
                 .ok_or_else(|| invalid(format!("occurrence {} was not found",args.occurrence_id)))?;
