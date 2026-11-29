@@ -131,3 +131,7 @@ The normative decisions T1–T11 are in docs/architecture/time-events-decisions.
 - SQLite changes are additive and transactional. The actual migration head must be inspected in source; sqlite-schema-v1.sql is only the v1 baseline.
 - Local OS permissions are the initial trust boundary; actor_id is attribution, not authentication. No network API exposure is introduced.
 - Windows and Linux are mandatory targets; migration recovery uses a verified snapshot, not assumed reverse SQL.
+
+
+### Holiday data provider
+Use Nager.Date Community API v4 as the initial source for downloadable public-holiday data. Todoing stores the downloaded country/year and first-level subdivision data locally with source/version metadata. Tick never calls the provider. Only Public holidays affect WEEKDAYS. Missing coverage returns needs_input. The provider documents country and ISO 3166-2 first-level subdivision coverage and an MIT-licensed repository; city/district-specific calendars are not supported. Reassess provider API and license before implementation.
