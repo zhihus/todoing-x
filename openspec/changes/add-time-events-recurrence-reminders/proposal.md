@@ -18,6 +18,17 @@ Todoing currently stores tasks but does not own a schedule or durable reminder l
 - Keep message transport external through a configured command or webhook. Todoing owns scheduling decisions, not Telegram or another messaging provider.
 - Preserve existing task records and API v1 compatibility; introduce additive schema migrations and operation schemas.
 
+## Capabilities
+
+- `task-scheduling`: optional temporal attributes and recurring task occurrence lifecycle.
+- `calendar-events`: first-class timed and all-day events with participants.
+- `recurrence`: supported recurrence grammar, stable occurrence identity, exceptions and bounded expansion.
+- `temporal-model`: OS timezone discovery, IANA timezone semantics and regional UTC-offset transitions.
+- `alarm-delivery`: alarm configuration, recipient-level delivery, recovery summaries and user actions.
+- `schedule-queries`: agenda, busy intervals, overlap detection and conflict reporting.
+- `schedule-interface`: CLI and additive JSON API operations and capability discovery.
+- `reminder-import`: safe preview and import of supported legacy reminder formats.
+
 ## Product-boundary change
 
 This proposal expands Todoing from a task-only store into a project-local task and schedule source of truth. It supersedes the task-only boundary in `docs/architecture/decisions.md` §1 only after explicit approval. Each project retains its own database; a shared cross-project calendar is not included.
