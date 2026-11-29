@@ -42,3 +42,10 @@ The importer MUST use a stable source record ID when present. Otherwise it MUST 
 ### Requirement: Require strict preview before import
 
 The importer MUST accept UTF-8 input and MUST NOT guess missing dates, times or timezones. It MUST preview all accepted records and report each rejected or ambiguous line with its line number and reason. The source file MUST remain unchanged. The exact accepted line grammar remains the existing documented set: DAILY time, WEEKDAYS time, WEEKEND time, MONTHLY day/time, and one-off ISO date/time entries with recipient/chat lists. The grammar MUST be checked against the real legacy file before implementation.
+
+
+### Requirement: Never infer undocumented legacy syntax
+
+The importer MUST accept only the documented DAILY, WEEKDAYS, WEEKEND, MONTHLY and one-off ISO date/time forms until the actual legacy source file has been inspected. It MUST NOT infer delimiters, quoting, escaping, alternate encodings or recipient syntax from guesswork. Every unrecognized line MUST be reported with line number and reason. Import MUST remain preview-first and non-destructive.
+
+The actual legacy reminders.txt is not present in the repository or available materials. Therefore exact compatibility with the user's historical file is an explicit pre-implementation verification prerequisite, not a completed claim.
