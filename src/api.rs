@@ -2812,9 +2812,15 @@ fn apply_recurrence_series_edit(
                 ],
             )
             .map_err(|error| invalid(format!("cannot update recurrence series: {error}")))?;
+        let superseded_segments = transaction.execute(
+            "UPDATE recurrence_series SET segment_active=0, updated_at=?2
+             WHERE parent_series_id=?1 AND segment_active=1",
+            rusqlite::params![args.series_id, now],
+        ).map_err(|error| invalid(format!("cannot supersede previous recurrence segments: {error}")))?;
         json!({
             "status": "committed", "scope": "series", "series_id": args.series_id,
-            "preview_id": preview_id, "mutation_applied": true
+            "preview_id": preview_id, "superseded_segments": superseded_segments,
+            "mutation_applied": true
         })
     } else {
         let boundary = args.boundary_recurrence_id.as_deref().unwrap_or_default();
