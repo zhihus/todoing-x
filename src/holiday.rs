@@ -716,8 +716,9 @@ mod tests {
                 )
                 .unwrap();
         });
+        let client = Client::builder().no_proxy().build().unwrap();
         assert_eq!(
-            fetch_payload(&format!("http://{address}/holidays"))
+            fetch_payload_with_client(&client, &format!("http://{address}/holidays"))
                 .unwrap_err()
                 .code(),
             "holiday.source_unavailable"
@@ -736,8 +737,9 @@ mod tests {
                 .respond(tiny_http::Response::from_string(body))
                 .unwrap();
         });
+        let client = Client::builder().no_proxy().build().unwrap();
         assert_eq!(
-            fetch_payload(&format!("http://{address}/holidays"))
+            fetch_payload_with_client(&client, &format!("http://{address}/holidays"))
                 .unwrap_err()
                 .code(),
             "holiday.dataset_invalid"
