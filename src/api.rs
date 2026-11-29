@@ -1100,16 +1100,31 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let args: Args = parse_args(request.args).map_err(invalid)?;
             let connection = store.connection().map_err(store_error)?;
             let series_json: String = connection.query_row(
-                "SELECT json_object('series_id', series_id, 'task_id', task_id, 'event_id', event_id, 'recurrence_rule', recurrence_rule, 'timezone_id', timezone_id, 'dtstart', dtstart, 'occurrence_count', occurrence_count, 'until_at', until_at, 'all_day', all_day, 'duration_seconds', duration_seconds, 'duration_days', duration_days, 'monthly_missing_day_policy', monthly_missing_day_policy, 'leap_day_policy', leap_day_policy, 'parent_series_id', parent_series_id, 'segment_start_recurrence_id', segment_start_recurrence_id, 'segment_boundary_recurrence_id', segment_boundary_recurrence_id, 'created_at', created_at, 'updated_at', updated_at) FROM recurrence_series WHERE series_id = ?1",
+                "SELECT json_object('series_id', series_id, 'task_id', task_id, 'event_id', event_id, 'recurrence_rule', recurrence_rule, 'timezone_id', timezone_id, 'dtstart', dtstart, 'occurrence_count', occurrence_count, 'until_at', until_at, 'all_day', all_day, 'duration_seconds', duration_seconds, 'duration_days', duration_days, 'monthly_missing_day_policy', monthly_missing_day_policy, 'leap_day_policy', leap_day_policy, 'parent_series_id', parent_series_id, 'segment_start_recurrence_id', segment_start_recurrence_id, 'segment_boundary_recurrence_id', segment_boundary_recurrence_id, 'segment_active', segment_active, 'created_at', created_at, 'updated_at', updated_at) FROM recurrence_series WHERE series_id = ?1",
                 [&args.series_id], |row| row.get(0)
             ).optional().map_err(|e| store_error(StoreError::from(e)))?.ok_or_else(|| invalid(format!("recurrence series {} was not found", args.series_id)))?;
             let occurrences_json: String = connection.query_row(
                 "SELECT COALESCE(json_group_array(json_object('occurrence_id', occurrence_id, 'recurrence_id', recurrence_id, 'start_at', start_at, 'end_at', end_at, 'due_at', due_at, 'start_date', start_date, 'end_date', end_date, 'status', status)), json('[]')) FROM occurrences WHERE series_id = ?1 ORDER BY start_at, recurrence_id",
                 [&args.series_id], |row| row.get(0)
             ).map_err(|e| store_error(StoreError::from(e)))?;
+            let segments_json: String = connection.query_row(
+                "SELECT COALESCE(json_group_array(json_object(
+                    'series_id', series_id, 'recurrence_rule', recurrence_rule, 'timezone_id', timezone_id,
+                    'dtstart', dtstart, 'segment_start_recurrence_id', segment_start_recurrence_id,
+                    'segment_boundary_recurrence_id', segment_boundary_recurrence_id,
+                    'segment_active', segment_active, 'occurrence_count', occurrence_count, 'until_at', until_at
+                )), json('[]')) FROM (
+                    SELECT series_id, recurrence_rule, timezone_id, dtstart, segment_start_recurrence_id,
+                           segment_boundary_recurrence_id, segment_active, occurrence_count, until_at
+                    FROM recurrence_series WHERE parent_series_id=?1
+                    ORDER BY segment_start_recurrence_id
+                )",
+                [&args.series_id], |row| row.get(0)
+            ).map_err(|e| store_error(StoreError::from(e)))?;
             let series: Value = serde_json::from_str(&series_json).map_err(|e| invalid(format!("stored series JSON is invalid: {e}")))?;
             let occurrences: Value = serde_json::from_str(&occurrences_json).map_err(|e| invalid(format!("stored occurrence JSON is invalid: {e}")))?;
-            Ok(json!({"series": series, "occurrences": occurrences}))
+            let segments: Value = serde_json::from_str(&segments_json).map_err(|e| invalid(format!("stored series segments JSON is invalid: {e}")))?;
+            Ok(json!({"series": series, "occurrences": occurrences, "segments": segments}))
         }
         "recurrence.series.expand" => {
             #[derive(Deserialize)]
