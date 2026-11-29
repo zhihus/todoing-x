@@ -78,6 +78,16 @@ pub fn is_iso_country_code(value: &str) -> bool {
         .any(|code| code == value)
 }
 
+pub fn is_iso_subdivision_code(country_code: &str, subdivision_code: &str) -> bool {
+    let Some(suffix) = subdivision_code.strip_prefix(&format!("{country_code}-")) else {
+        return false;
+    };
+    (1..=3).contains(&suffix.len())
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+}
+
 #[cfg(windows)]
 fn windows_explicit_country() -> Option<String> {
     // GetUserDefaultGeoName reads the Windows Region setting, not the UI language.
@@ -254,8 +264,7 @@ impl ProjectRegionConfig {
             let Some(country) = self.project_country_code.as_deref() else {
                 return Err("subdivision requires an explicit project country code".into());
             };
-            let prefix = format!("{country}-");
-            if !subdivision.starts_with(&prefix) || subdivision.len() <= prefix.len() {
+            if !is_iso_subdivision_code(country, subdivision) {
                 return Err(format!(
                     "invalid ISO 3166-2 subdivision code: {subdivision}"
                 ));
