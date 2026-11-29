@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday as ChronoWeekday};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, Utc, Weekday as ChronoWeekday};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
