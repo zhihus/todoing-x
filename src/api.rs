@@ -4083,6 +4083,72 @@ mod contract_tests {
         assert_eq!(series["occurrences"][0]["end_date"], "2027-03-29");
         assert!(series["occurrences"][0]["start_at"].is_null());
 
+        let overridden_occurrence_id = created["occurrences"][1]["occurrence_id"]
+            .as_str()
+            .unwrap();
+        let overridden = execute(
+            request(
+                "api-test-project",
+                "recurrence.occurrence.override",
+                json!({
+                    "occurrence_id": overridden_occurrence_id,
+                    "start_date": "2027-03-31",
+                    "end_date": "2027-04-02"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(overridden["start_date"], "2027-03-31");
+        assert_eq!(overridden["end_date"], "2027-04-02");
+        assert!(overridden["start_at"].is_null());
+
+        let agenda = execute(
+            request(
+                "api-test-project",
+                "schedule.agenda",
+                json!({
+                    "start_at": "2027-03-30T22:00:00Z",
+                    "end_at": "2027-04-01T22:00:00Z"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert!(agenda["items"].as_array().unwrap().iter().any(|item| {
+            item["occurrence_id"] == overridden_occurrence_id
+                && item["start_date"] == "2027-03-31"
+                && item["end_date"] == "2027-04-02"
+                && item["all_day"] == true
+        }));
+
+        let excluded_occurrence_id = created["occurrences"][2]["occurrence_id"]
+            .as_str()
+            .unwrap();
+        let excluded = execute(
+            request(
+                "api-test-project",
+                "recurrence.occurrence.exclude",
+                json!({"occurrence_id": excluded_occurrence_id}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(excluded["excluded"], true);
+        let excluded_status = execute(
+            request(
+                "api-test-project",
+                "recurrence.occurrence.status.set",
+                json!({
+                    "occurrence_id": overridden_occurrence_id,
+                    "status": "in_progress"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(excluded_status["status"], "in_progress");
+
         let store = Store::open(root.path(), None).unwrap();
         let connection = store.connection().unwrap();
         let (count, timed_count): (i64, i64) = connection
