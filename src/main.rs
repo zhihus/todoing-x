@@ -305,6 +305,8 @@ enum LockCommands {
 struct InitArgs {
     #[arg(long)]
     project_id: Option<String>,
+    #[arg(long, value_name = "IANA_TZID", help = "Explicit project timezone (e.g. Europe/Berlin) when system detection is unavailable or a different project timezone is required")]
+    timezone_id: Option<String>,
 }
 
 #[derive(Args)]
@@ -1051,6 +1053,11 @@ fn open_sqlite_context(
     });
     let store =
         SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
+    if let Ok(Some(status)) = todoing::timezone::project_timezone_status(root)
+        && let Some(warning) = status.warning
+    {
+        eprintln!("warning: {warning}");
+    }
     let repository = TaskRepository::new(store.clone(), config.clone())
         .unwrap_or_else(|error| fail_store(json_output, error));
     let lock_service = repository
@@ -1266,7 +1273,7 @@ fn run_sqlite(cli: Cli) {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
         let report =
-            todoing::initialization::initialize(&root, project_id).unwrap_or_else(|error| {
+            todoing::initialization::initialize(&root, project_id, args.timezone_id.as_deref()).unwrap_or_else(|error| {
                 let (code, exit) = match &error {
                     StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
                     StoreError::InvalidConfig(_) => ("config_invalid", 2),
@@ -1281,11 +1288,12 @@ fn run_sqlite(cli: Cli) {
             serde_json::json!({
                 "project_id": report.project_id.clone(),
                 "schema_version": report.schema_version,
-                "api_version": 1
+                "api_version": 1,
+                "timezone_id": report.timezone_id.clone()
             }),
             format!(
-                "Initialized Todoing project {} (schema {})",
-                report.project_id, report.schema_version
+                "Initialized Todoing project {} (schema {}, timezone {})",
+                report.project_id, report.schema_version, report.timezone_id
             ),
         );
         return;
