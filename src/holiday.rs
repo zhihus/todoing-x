@@ -31,6 +31,7 @@ pub struct HolidayDataset {
     pub subdivision_code: Option<String>,
     pub year: i32,
     pub dataset_version: String,
+    pub source_payload_json: String,
     pub fetched_at: String,
     pub coverage_start: String,
     pub coverage_end: String,
@@ -320,6 +321,8 @@ fn parse_api_payload(
         subdivision_code: subdivision_code.map(str::to_owned),
         year,
         dataset_version,
+        source_payload_json: String::from_utf8(payload.to_vec())
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?,
         fetched_at: Utc::now().to_rfc3339(),
         coverage_start,
         coverage_end,
@@ -428,6 +431,7 @@ fn validate_dataset(dataset: &HolidayDataset) -> Result<(), HolidayError> {
     if dataset.format_version != 1
         || dataset.source != SOURCE_ID
         || !is_sha256(&dataset.dataset_version)
+        || hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes())) != dataset.dataset_version
         || dataset.fetched_at.parse::<chrono::DateTime<Utc>>().is_err()
         || dataset.coverage_start != format!("{:04}-01-01", dataset.year)
         || dataset.coverage_end != format!("{:04}-12-31", dataset.year)
