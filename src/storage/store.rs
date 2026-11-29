@@ -1172,7 +1172,6 @@ fn task_time_blocking_schema_checksum() -> String {
     hex::encode(Sha256::digest(TASK_TIME_BLOCKING_SCHEMA.as_bytes()))
 }
 
-
 fn recurrence_materialization_schema_checksum() -> String {
     hex::encode(Sha256::digest(RECURRENCE_MATERIALIZATION_SCHEMA.as_bytes()))
 }
