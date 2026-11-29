@@ -15,3 +15,24 @@ CREATE TABLE recurrence_series_segments (
 
 CREATE INDEX idx_recurrence_segments_effective
 ON recurrence_series_segments(series_id, effective_from);
+
+CREATE TABLE recurrence_series_history (
+    history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    series_id TEXT NOT NULL REFERENCES recurrence_series(series_id) ON DELETE RESTRICT,
+    actor_id TEXT NOT NULL CHECK(length(trim(actor_id)) BETWEEN 1 AND 128),
+    operation TEXT NOT NULL CHECK(operation IN ('edited')),
+    occurred_at TEXT NOT NULL,
+    before_json TEXT NOT NULL CHECK(json_valid(before_json)),
+    after_json TEXT NOT NULL CHECK(json_valid(after_json))
+);
+
+CREATE INDEX idx_recurrence_series_history_series
+ON recurrence_series_history(series_id, history_id);
+
+CREATE TRIGGER recurrence_series_history_no_update
+BEFORE UPDATE ON recurrence_series_history
+BEGIN SELECT RAISE(ABORT, 'recurrence series history is append-only'); END;
+
+CREATE TRIGGER recurrence_series_history_no_delete
+BEFORE DELETE ON recurrence_series_history
+BEGIN SELECT RAISE(ABORT, 'recurrence series history is append-only'); END;
