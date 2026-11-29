@@ -23,6 +23,28 @@ The system MUST support DAILY, WEEKLY with BYDAY, and MONTHLY with BYMONTHDAY ru
 - **THEN** the system returns a stable recurrence validation error
 - **AND** does not silently ignore the component
 
+### Requirement: Present one recurring task with independent occurrences
+
+A recurring task MUST be represented as one logical series in the user-facing interface. The system MUST maintain separate occurrence instances internally, each with its own status and history. Completing, skipping, cancelling or rescheduling one occurrence MUST NOT complete or mutate other occurrences or the recurrence rule unless the series itself is explicitly edited.
+
+#### Scenario: Complete one occurrence
+
+- **WHEN** a user completes today's occurrence of a recurring task
+- **THEN** only today's occurrence is completed
+- **AND** the recurring task remains active
+- **AND** future occurrences remain scheduled
+
+#### Scenario: Inspect occurrence history
+
+- **WHEN** a user opens a recurring task's history
+- **THEN** the system can show the status and history of each occurrence independently
+
+#### Scenario: Edit one occurrence
+
+- **WHEN** a user changes the time or attributes of one occurrence
+- **THEN** the change is stored as an occurrence override
+- **AND** other occurrences and the series rule remain unchanged
+
 ### Requirement: Preserve recurrence identity and exceptions
 
 Every occurrence MUST have a stable identity derived from its series and original local recurrence ID. EXDATE MUST suppress an occurrence. A per-occurrence override MUST replace the generated occurrence while preserving its original recurrence ID. An occurrence MUST NOT simultaneously have an EXDATE and an override.
