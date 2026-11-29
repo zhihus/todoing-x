@@ -726,7 +726,6 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 rusqlite::params![task_id.get(),actor.actor_id().as_str(),chrono::Utc::now().to_rfc3339(),temporal.to_string()])
                 .map_err(|e| store_error(e.into()))?;
             tx.commit().map_err(|e| store_error(e.into()))?;
-            tx.commit().map_err(|e| store_error(e.into()))?;
             Ok(json!({"task_id":task_id,"temporal":temporal,"warning":if conflicts.is_empty(){Value::Null}else{Some(json!("schedule_overlap"))},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
         }
         "calendar.event.create" | "calendar.event.update" => {
