@@ -479,6 +479,29 @@ mod tests {
     }
 
     #[test]
+    fn weekdays_rejects_calendar_without_requested_year_coverage() {
+        let calendar = HolidayCalendar {
+            country_code: "ES".into(),
+            subdivision_code: None,
+            dataset_version: "2026.1".into(),
+            covered_from: date("2026-01-01"),
+            covered_through: date("2026-12-31"),
+            dates: HashSet::new(),
+        };
+        let error = expand(
+            "WEEKDAYS",
+            "2027-01-04",
+            "2027-01-08",
+            &[],
+            MonthlyMissingDayPolicy::Ask,
+            LeapDayPolicy::Ask,
+            Some(calendar),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "holiday.coverage_missing");
+    }
+
+    #[test]
     fn ordinal_weekday_and_weekend_rules_expand() {
         let last_friday = expand("MONTHLY;BYDAY=-1FR", "2026-10-01", "2026-12-31", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap();
