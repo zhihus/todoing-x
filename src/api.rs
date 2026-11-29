@@ -1,8 +1,8 @@
 use crate::{
     config::ProjectConfig,
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
-    storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
     schedule_queries::{self, Exclusion},
+    storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
