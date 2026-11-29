@@ -1024,7 +1024,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 rusqlite::params![args.occurrence_id,args.start_at,args.end_at,args.due_at,args.title,args.description,now],
             ).map_err(|e| invalid(format!("cannot save occurrence override: {e}")))?;
             transaction.execute(
-                "UPDATE occurrences SET status='pending',updated_at=?2 WHERE occurrence_id=?1 AND status='cancelled'",
+                "UPDATE occurrences SET status='pending',updated_at=?2 WHERE occurrence_id=?1 AND status='cancelled' AND EXISTS (SELECT 1 FROM recurrence_exdates x WHERE x.series_id=occurrences.series_id AND x.recurrence_id=occurrences.recurrence_id)",
                 rusqlite::params![args.occurrence_id,now],
             ).map_err(|e| store_error(StoreError::from(e)))?;
             let after: String = transaction.query_row(
