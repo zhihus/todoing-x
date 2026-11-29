@@ -155,8 +155,7 @@ mod tests {
         let original =
             crate::timezone::initialize_project_timezone(root.path(), Some("Europe/Berlin"))
                 .unwrap();
-        let reopened =
-            crate::timezone::initialize_project_timezone(root.path(), None).unwrap();
+        let reopened = crate::timezone::initialize_project_timezone(root.path(), None).unwrap();
 
         assert_eq!(reopened, original);
         assert_eq!(reopened.project_timezone_id, "Europe/Berlin");
@@ -252,7 +251,11 @@ mod tests {
         fs::write(tasks.join("1.md"), "legacy task").unwrap();
 
         assert!(matches!(
-            initialize(root.path(), Some(ProjectId::new("test-project").unwrap()), None),
+            initialize(
+                root.path(),
+                Some(ProjectId::new("test-project").unwrap()),
+                None
+            ),
             Err(StoreError::InvalidTask(_))
         ));
         assert!(!root.path().join(TODOING_DIR).join("todoing.db").exists());
