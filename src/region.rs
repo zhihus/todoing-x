@@ -112,7 +112,10 @@ fn country_from_locale(raw: &str) -> Option<String> {
 
         // Accept POSIX locale (ll_CC.encoding@modifier) and BCP 47 (ll-CC).
         let without_modifier = locale.split('@').next().unwrap_or(locale);
-        let without_encoding = without_modifier.split('.').next().unwrap_or(without_modifier);
+        let without_encoding = without_modifier
+            .split('.')
+            .next()
+            .unwrap_or(without_modifier);
         let normalized = without_encoding.replace('_', "-");
         let mut subtags = normalized.split('-');
         let language = subtags.next().unwrap_or_default();
