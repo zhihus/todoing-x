@@ -22,6 +22,30 @@ At project initialization, the system MUST detect the operating system's configu
 - **THEN** initialization asks the user to select or confirm an IANA timezone
 - **AND** does not silently infer it from IP address or country alone
 
+### Requirement: Persist the project timezone and detect system timezone changes
+
+The system MUST persist the project IANA TZID and the system IANA TZID observed at initialization. A user MAY explicitly select a different project TZID. On subsequent CLI and API operations, the system MUST compare the current OS TZID with the initialization baseline and warn when it changes. It MUST NOT change the project TZID automatically. Existing project timezone metadata MUST NOT be overwritten by repeated initialization.
+
+#### Scenario: Initialize with an explicit project timezone
+
+- **WHEN** a user initializes a project and supplies a valid `--timezone-id`
+- **THEN** the project persists that IANA TZID
+- **AND** also persists the detected OS timezone when available
+
+#### Scenario: Warn after system timezone changes
+
+- **WHEN** the current OS timezone differs from the OS timezone recorded at initialization
+- **THEN** CLI operations emit a warning and API project information reports the change
+- **AND** the stored project timezone remains unchanged
+
+#### Scenario: System timezone detection is unavailable
+
+- **WHEN** the OS timezone cannot be mapped reliably and no explicit project timezone is supplied
+- **THEN** initialization fails with an actionable request to provide an IANA TZID
+- **AND** the system does not guess from IP address or country alone
+
+- **WHEN** the OS timezone cannot be mapped reliably but the user supplies a valid IANA TZID
+- **THEN** initialization stores the explicit project timezone without inventing an OS baseline
 ### Requirement: Preserve instants and timezone context
 
 Timed schedule values MUST preserve the UTC instant and the IANA timezone used for local interpretation. Recurrence MUST preserve local wall-clock time and timezone. User-facing CLI/API output MUST include enough information to interpret the instant in the applicable timezone.
