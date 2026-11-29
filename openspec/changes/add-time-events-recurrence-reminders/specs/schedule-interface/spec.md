@@ -1,5 +1,9 @@
 # Schedule CLI and JSON API
 
+## Purpose
+
+This capability exposes scheduling, event, recurrence and reminder behavior through stable, discoverable CLI and JSON contracts.
+
 ## ADDED Requirements
 
 ### Requirement: Expose schedule operations through the CLI
