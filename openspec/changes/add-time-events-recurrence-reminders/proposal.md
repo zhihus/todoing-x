@@ -27,6 +27,7 @@ Todoing currently stores tasks but does not own a schedule or durable reminder l
 - `alarm-delivery`: alarm configuration, recipient-level delivery, recovery summaries and user actions.
 - `schedule-queries`: agenda, busy intervals, overlap detection and conflict reporting.
 - `schedule-interface`: CLI and additive JSON API operations and capability discovery.
+- `machine-client-access`: complete non-interactive, auditable and idempotent access to task, schedule and delivery operations for agents and other API clients.
 - `reminder-import`: safe preview and import of supported legacy reminder formats.
 
 ## Product-boundary change
