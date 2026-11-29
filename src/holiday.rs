@@ -74,6 +74,7 @@ pub struct HolidayDatasetStatus {
 pub enum HolidayError {
     RegionRequired,
     InvalidYear,
+    InvalidRange,
     SourceUnavailable(String),
     InvalidDataset(String),
     CoverageMissing,
@@ -86,6 +87,7 @@ impl HolidayError {
         match self {
             Self::RegionRequired => "holiday.region_required",
             Self::InvalidYear => "holiday.invalid_year",
+            Self::InvalidRange => "holiday.invalid_range",
             Self::SourceUnavailable(_) => "holiday.source_unavailable",
             Self::InvalidDataset(_) => "holiday.dataset_invalid",
             Self::CoverageMissing => "holiday.coverage_missing",
@@ -102,6 +104,7 @@ impl std::fmt::Display for HolidayError {
                 formatter.write_str("Configure a project country before refreshing holidays")
             }
             Self::InvalidYear => formatter.write_str("Holiday year must be between 1 and 9999"),
+            Self::InvalidRange => formatter.write_str("Holiday range start must not be after its end"),
             Self::SourceUnavailable(message)
             | Self::InvalidDataset(message)
             | Self::CacheCorrupt(message)
@@ -250,19 +253,47 @@ pub fn read_project_calendar(
     root: &Path,
     year: i32,
 ) -> Result<crate::recurrence::HolidayCalendar, HolidayError> {
+    validate_year(year)?;
+    read_project_calendar_range(
+        root,
+        NaiveDate::from_ymd_opt(year, 1, 1).ok_or(HolidayError::InvalidYear)?,
+        NaiveDate::from_ymd_opt(year, 12, 31).ok_or(HolidayError::InvalidYear)?,
+    )
+}
+
+pub fn read_project_calendar_range(
+    root: &Path,
+    range_start: NaiveDate,
+    range_end: NaiveDate,
+) -> Result<crate::recurrence::HolidayCalendar, HolidayError> {
+    if range_start > range_end {
+        return Err(HolidayError::InvalidRange);
+    }
     let region = crate::region::read_project_region(root)
         .map_err(HolidayError::InvalidDataset)?
         .ok_or(HolidayError::RegionRequired)?;
-    let country = region
-        .project_country_code
-        .ok_or(HolidayError::RegionRequired)?;
-    let dataset = load_current_dataset(
-        root,
-        &country,
-        region.project_subdivision_code.as_deref(),
-        year,
-    )?;
-    dataset.to_calendar()
+    let country = region.project_country_code.ok_or(HolidayError::RegionRequired)?;
+    let subdivision = region.project_subdivision_code;
+    let first_year = range_start.year();
+    let last_year = range_end.year();
+    let mut dates = std::collections::HashSet::new();
+    let mut version_material = String::new();
+
+    for year in first_year..=last_year {
+        let dataset = load_current_dataset(root, &country, subdivision.as_deref(), year)?;
+        let calendar = dataset.to_calendar()?;
+        dates.extend(calendar.dates);
+        version_material.push_str(&format!("{year}:{}\n", dataset.dataset_version));
+    }
+
+    Ok(crate::recurrence::HolidayCalendar {
+        country_code: country,
+        subdivision_code: subdivision,
+        dataset_version: hex::encode(Sha256::digest(version_material.as_bytes())),
+        covered_from: NaiveDate::from_ymd_opt(first_year, 1, 1).ok_or(HolidayError::InvalidYear)?,
+        covered_through: NaiveDate::from_ymd_opt(last_year, 12, 31).ok_or(HolidayError::InvalidYear)?,
+        dates,
+    })
 }
 
 pub fn list_project_calendars(root: &Path) -> Result<Vec<HolidayDatasetStatus>, HolidayError> {
@@ -924,6 +955,39 @@ mod tests {
             expanded.holiday_dataset_version.as_deref(),
             Some(calendar.dataset_version.as_str())
         );
+    }
+
+    #[test]
+    fn range_calendar_merges_years_for_cross_year_weekday_expansion() {
+        let root = tempfile::tempdir().unwrap();
+        crate::region::initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        install_dataset(root.path(), parse(None)).unwrap();
+        let payload_2027 = NATIONAL_PAYLOAD.replace("2026-", "2027-");
+        let next_year = parse_api_payload(payload_2027.as_bytes(), "ES", None, 2027).unwrap();
+        install_dataset(root.path(), next_year).unwrap();
+
+        let start = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let end = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        let calendar = read_project_calendar_range(root.path(), start, end).unwrap();
+        let rule = crate::recurrence::RecurrenceRule::parse("WEEKDAYS").unwrap();
+        let exclusions = std::collections::HashSet::new();
+        let expanded = crate::recurrence::expand_dates(
+            &rule,
+            start,
+            crate::recurrence::ExpansionOptions {
+                range_start: start,
+                range_end: end,
+                exdates: &exclusions,
+                monthly_missing_day_policy: crate::recurrence::MonthlyMissingDayPolicy::Ask,
+                leap_day_policy: crate::recurrence::LeapDayPolicy::Ask,
+                holidays: Some(&calendar),
+                max_results: 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(expanded.dates, vec![start]);
+        assert_eq!(calendar.covered_from.year(), 2026);
+        assert_eq!(calendar.covered_through.year(), 2027);
     }
 
     #[test]
