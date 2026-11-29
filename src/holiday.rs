@@ -260,6 +260,9 @@ pub fn list_project_calendars(root: &Path) -> Result<Vec<HolidayDatasetStatus>, 
                     continue;
                 }
                 let year = year_entry.file_name().to_string_lossy().parse::<i32>().map_err(|_| HolidayError::CacheCorrupt("invalid holiday cache year directory".into()))?;
+                if !year_entry.path().join("current.json").is_file() {
+                    continue;
+                }
                 let dataset = load_current_dataset(root, &country, subdivision.as_deref(), year)?;
                 results.push(dataset.status());
             }
