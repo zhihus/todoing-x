@@ -88,7 +88,7 @@ todoing holidays refresh --year 2027
 todoing holidays status
 ```
 
-Statuses remain `todo`, `in_progress`, `done`, and `cancelled`. Custom status definitions are stored in `.todoing/config.toml`. Holiday data is downloaded only by the explicit `todoing holidays refresh --year YYYY` command. Recurrence runtime and `tick` read the local versioned cache and never fetch from the network; missing coverage fails closed.
+Statuses remain `todo`, `in_progress`, `done`, and `cancelled`. Custom status definitions are stored in `.todoing/config.toml`. Holiday data is downloaded only by the explicit `todoing holidays refresh --year YYYY` command. The implemented holiday commands maintain a local versioned cache. The planned recurrence scheduler and `tick` will read this cache only and will fail closed on missing coverage; `tick` is not implemented yet.
 
 Physical deletion is disabled. The legacy `delete` command remains recognized but always rejects deletion; use `cancel` to record a terminal outcome while retaining task history.
 
