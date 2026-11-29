@@ -29,7 +29,7 @@ The system MUST expose one cross-platform regional-detection contract backed by 
 
 The adapter MUST prefer an explicit OS regional/country setting. A BCP 47 locale region subtag MAY be returned only as an unconfirmed candidate; it MUST NOT be silently treated as an authoritative OS country setting. The implementation MUST NOT infer country from locale language, timezone, IP address or geolocation, and MUST NOT inject a default locale such as `en-US` when no locale is configured. If no unambiguous explicit OS country setting is available, the system MUST return `unknown` or a candidate and request user confirmation before saving the project country. Subdivision MUST be detected or supplied separately; it MUST NOT be inferred from country or timezone.
 
-The system MUST distinguish the detected system region, the user-confirmed project region and the region used for holiday lookup. Changes to OS regional settings MUST NOT silently overwrite the project region. Platforms lacking an API for a particular setting MUST report that capability as unsupported rather than fabricate a value.
+The system MUST distinguish the detected system region, the user-confirmed project region and the region used for holiday lookup. Changes to OS regional settings MUST NOT silently overwrite the project region. Platforms lacking an API for a particular setting MUST report that capability as unsupported rather than fabricate a value. The confirmed project country and optional subdivision MUST be persisted separately from the system detection baseline. CLI initialization MUST accept `--country-code` and optional `--subdivision-code`; JSON API `store.init` MUST accept `country_code` and `subdivision_code`. The `store.info` response MUST expose the project region, current system detection and whether the system baseline changed.
 
 #### Scenario: Detect an explicit OS region
 
@@ -98,7 +98,14 @@ Timed schedule values MUST preserve the UTC instant and the IANA timezone used f
 
 ### Requirement: Represent all-day values as local dates
 
-All-day task and event values MUST be represented as local calendar dates with an exclusive end date, not as UTC midnight instants.
+All-day task and event values MUST be represented as local calendar dates with an exclusive end date, not as UTC midnight instants. The interval MUST be half-open `[start_date, end_date)`. The timezone identifier provides the calendar context for calculations but MUST NOT convert the stored dates to UTC or replace them with instants. All-day values MUST NOT carry `duration_seconds`.
+
+#### Scenario: Preserve an all-day date interval
+
+- **WHEN** a client stores an all-day task or event from `2026-12-24` through exclusive end date `2026-12-26`
+- **THEN** the API stores and returns those exact local dates and the timezone context
+- **AND** it does not convert the dates to UTC instants
+- **AND** it rejects `duration_seconds` for the all-day value
 
 #### Scenario: Convert all-day interval for busy calculations
 

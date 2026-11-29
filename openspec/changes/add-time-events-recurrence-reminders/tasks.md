@@ -6,7 +6,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 
 - [x] Add tests for system IANA timezone detection, project timezone persistence/explicit override, and timezone-change warning without automatic project-timezone mutation.
 - [ ] Add OS country/region discovery tests and explicit handling for unreliable or unmappable system settings.
-- [ ] Add temporal validation and serialization tests, including all-day local dates and timezone output.
+- [x] Add temporal validation and serialization tests, including all-day local dates and timezone output. Covered timed RFC3339 values, local-date round trips, exclusive end dates, invalid dates and all-day duration rejection.
 - [x] Add DST gap/overlap resolver tests, including Europe/Berlin transitions and the non-hour Australia/Lord_Howe transition.
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
 - [ ] Add recurrence parser and expansion tests for the supported grammar, DTSTART, COUNT/UNTIL, EXDATE, overrides, ordinal weekdays and missing calendar dates.

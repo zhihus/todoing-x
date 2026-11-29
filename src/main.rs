@@ -311,6 +311,19 @@ struct InitArgs {
         help = "Explicit project timezone (e.g. Europe/Berlin) when system detection is unavailable or a different project timezone is required"
     )]
     timezone_id: Option<String>,
+    #[arg(
+        long,
+        value_name = "ISO_3166_1_ALPHA2",
+        help = "Explicit project country code, e.g. ES"
+    )]
+    country_code: Option<String>,
+    #[arg(
+        long,
+        value_name = "ISO_3166_2",
+        requires = "country_code",
+        help = "Explicit first-level subdivision, e.g. ES-MD"
+    )]
+    subdivision_code: Option<String>,
 }
 
 #[derive(Args)]
@@ -1276,32 +1289,49 @@ fn run_sqlite(cli: Cli) {
             .unwrap_or_else(|error| {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
-        let report =
-            todoing::initialization::initialize(&root, project_id, args.timezone_id.as_deref())
-                .unwrap_or_else(|error| {
-                    let (code, exit) = match &error {
-                        StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
-                        StoreError::InvalidConfig(_) => ("config_invalid", 2),
-                        StoreError::InvalidTask(_) => ("migration_required", 2),
-                        StoreError::Io(_) => ("io_error", 5),
-                        _ => ("internal_error", 70),
-                    };
-                    cli_failure(json_output, code, exit, error.to_string(), false)
-                });
+        let report = todoing::initialization::initialize_with_region(
+            &root,
+            project_id,
+            args.timezone_id.as_deref(),
+            args.country_code.as_deref(),
+            args.subdivision_code.as_deref(),
+        )
+        .unwrap_or_else(|error| {
+            let (code, exit) = match &error {
+                StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
+                StoreError::InvalidConfig(_) => ("config_invalid", 2),
+                StoreError::InvalidTask(_) => ("migration_required", 2),
+                StoreError::Io(_) => ("io_error", 5),
+                _ => ("internal_error", 70),
+            };
+            cli_failure(json_output, code, exit, error.to_string(), false)
+        });
         cli_success(
             json_output,
             serde_json::json!({
                 "project_id": report.project_id.clone(),
                 "schema_version": report.schema_version,
                 "api_version": 1,
-                "timezone_id": report.timezone_id.clone()
+                "timezone_id": report.timezone_id.clone(),
+                "region_detection": report.region_detection.clone(),
+                "project_country_code": report.project_country_code,
+                "project_subdivision_code": report.project_subdivision_code
             }),
             format!(
-                "Initialized Todoing project {} (schema {}, timezone {})",
-                report.project_id, report.schema_version, report.timezone_id
+                "Initialized Todoing project {} (schema {}, timezone {}; region status: {:?})",
+                report.project_id,
+                report.schema_version,
+                report.timezone_id,
+                report.region_detection.status
             ),
         );
         return;
+    }
+    if !matches!(&cli.command, Some(Commands::Api))
+        && let Ok(Some(status)) = todoing::region::project_region_status(&root)
+        && let Some(warning) = status.warning.as_deref()
+    {
+        eprintln!("warning: {warning}");
     }
     if matches!(&cli.command, Some(Commands::Api)) {
         todoing::api::run();

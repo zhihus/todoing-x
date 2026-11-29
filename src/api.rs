@@ -62,6 +62,10 @@ struct EmptyArgs {}
 struct InitArgs {
     #[serde(default)]
     timezone_id: Option<String>,
+    #[serde(default)]
+    country_code: Option<String>,
+    #[serde(default)]
+    subdivision_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -535,17 +539,22 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             return Err(invalid("lock_token is not accepted by store.init".into()));
         }
         let args: InitArgs = parse_args(request.args.clone()).map_err(invalid)?;
-        let report = crate::initialization::initialize(
+        let report = crate::initialization::initialize_with_region(
             root,
             Some(project_id.clone()),
             args.timezone_id.as_deref(),
+            args.country_code.as_deref(),
+            args.subdivision_code.as_deref(),
         )
         .map_err(initialization_error)?;
         return Ok(json!({
             "project_id": report.project_id,
             "schema_version": report.schema_version,
             "api_version": 1,
-            "timezone_id": report.timezone_id
+            "timezone_id": report.timezone_id,
+            "region_detection": report.region_detection,
+            "project_country_code": report.project_country_code,
+            "project_subdivision_code": report.project_subdivision_code
         }));
     }
     if request.operation == "store.migrate" {
@@ -587,6 +596,15 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if let Some(warning) = timezone_status.as_ref().and_then(|status| status.warning.as_deref()) {
         eprintln!("warning: {warning}");
     }
+    let region_status = crate::region::project_region_status(root).map_err(|error| ApiError {
+        code: "config_invalid",
+        message: error,
+        retryable: false,
+        details: json!({}),
+    })?;
+    if let Some(warning) = region_status.as_ref().and_then(|status| status.warning.as_deref()) {
+        eprintln!("warning: {warning}");
+    }
     let mut repository = TaskRepository::new(store.clone(), config.clone()).map_err(store_error)?;
     let lock_service = repository.lock_service().map_err(store_error)?;
     if let Some(token) = request.lock_token.as_deref() {
@@ -613,7 +631,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 .map_err(|error| store_error(StoreError::from(error)))?;
             let schema_version = store.verify().map_err(store_error)?.schema_version;
             Ok(
-                json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count, "timezone": timezone_status}),
+                json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count, "timezone": timezone_status, "region": region_status}),
             )
         }
         "store.verify" => {
@@ -643,10 +661,11 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             if has_instant == has_date || args.timezone_id.as_deref().is_none_or(str::is_empty)
                 || (args.all_day != has_date)
                 || args.duration_seconds.is_some_and(|v| v <= 0)
+                || (args.all_day && args.duration_seconds.is_some())
                 || (args.start_at.is_some() != args.due_at.is_some())
                 || (args.start_date.is_some() != args.due_date.is_some())
             {
-                return Err(invalid("Temporal fields must be either a complete timed range or an all-day date range, with timezone_id; duration_seconds must be positive".into()));
+                return Err(invalid("Temporal fields must be either a complete timed range or an all-day date range, with timezone_id; duration_seconds must be positive for timed ranges and absent for all-day ranges".into()));
             }
             if let (Some(start), Some(end)) = (&args.start_at, &args.due_at) {
                 let start = chrono::DateTime::parse_from_rfc3339(start)
@@ -3044,6 +3063,117 @@ mod contract_tests {
             root.path(),
         ).unwrap_err();
         assert_eq!(invalid_event.code,"invalid_request");
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn all_day_task_and_event_dates_round_trip_without_utc_conversion() {
+        let root = setup_project();
+        let created = execute(
+            request("api-test-project", "task.create", json!({"title":"All-day task"})),
+            root.path(),
+        )
+        .unwrap();
+        let task_id = created["task"]["id"].as_i64().unwrap();
+
+        execute(
+            request("api-test-project", "task.temporal.set", json!({
+                "task_id": task_id,
+                "timezone_id": "Europe/Madrid",
+                "all_day": true,
+                "start_date": "2026-12-24",
+                "due_date": "2026-12-26"
+            })),
+            root.path(),
+        )
+        .unwrap();
+
+        let fetched = execute(
+            request("api-test-project", "task.get", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(fetched["temporal"]["start_date"], "2026-12-24");
+        assert_eq!(fetched["temporal"]["due_date"], "2026-12-26");
+        assert_eq!(fetched["temporal"]["timezone_id"], "Europe/Madrid");
+        assert!(fetched["temporal"]["all_day"].as_bool().unwrap());
+        assert!(fetched["temporal"]["start_at"].is_null());
+        assert!(fetched["temporal"]["due_at"].is_null());
+        assert!(fetched["temporal"]["duration_seconds"].is_null());
+
+        let invalid_duration = execute(
+            request("api-test-project", "task.temporal.set", json!({
+                "task_id": task_id,
+                "timezone_id": "Europe/Madrid",
+                "all_day": true,
+                "start_date": "2026-12-24",
+                "due_date": "2026-12-26",
+                "duration_seconds": 172800
+            })),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(invalid_duration.code, "invalid_request");
+
+        let unchanged = execute(
+            request("api-test-project", "task.get", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(unchanged["temporal"]["start_date"], "2026-12-24");
+        assert_eq!(unchanged["temporal"]["due_date"], "2026-12-26");
+
+        execute(
+            request("api-test-project", "calendar.event.create", json!({
+                "event_id": "all-day-event",
+                "title": "Holiday",
+                "timezone_id": "Europe/Madrid",
+                "start_date": "2026-12-24",
+                "end_date": "2026-12-26"
+            })),
+            root.path(),
+        )
+        .unwrap();
+        let event = execute(
+            request("api-test-project", "calendar.event.get", json!({"event_id":"all-day-event"})),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(event["event"]["start_date"], "2026-12-24");
+        assert_eq!(event["event"]["end_date"], "2026-12-26");
+        assert!(event["event"]["start_at"].is_null());
+        assert!(event["event"]["end_at"].is_null());
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn all_day_ranges_reject_invalid_or_non_increasing_dates() {
+        let root = setup_project();
+        let created = execute(
+            request("api-test-project", "task.create", json!({"title":"Invalid all-day"})),
+            root.path(),
+        )
+        .unwrap();
+        let task_id = created["task"]["id"].as_i64().unwrap();
+
+        for (start, end) in [
+            ("2026-02-30", "2026-03-01"),
+            ("2026-12-26", "2026-12-24"),
+            ("2026-12-24", "2026-12-24"),
+        ] {
+            let error = execute(
+                request("api-test-project", "task.temporal.set", json!({
+                    "task_id": task_id,
+                    "timezone_id": "Etc/UTC",
+                    "all_day": true,
+                    "start_date": start,
+                    "due_date": end
+                })),
+                root.path(),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "invalid_request");
+        }
     }
 
     #[test]

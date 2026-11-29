@@ -7,17 +7,36 @@ use crate::{
 use std::{fs, io::Write, path::Path};
 use tempfile::NamedTempFile;
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct InitializationReport {
     pub project_id: String,
     pub schema_version: u32,
     pub timezone_id: String,
+    pub region_detection: crate::region::SystemRegionDetection,
+    pub project_country_code: Option<String>,
+    pub project_subdivision_code: Option<String>,
 }
 
 pub fn initialize(
     root: &Path,
     requested_project_id: Option<ProjectId>,
     requested_timezone_id: Option<&str>,
+) -> Result<InitializationReport, StoreError> {
+    initialize_with_region(
+        root,
+        requested_project_id,
+        requested_timezone_id,
+        None,
+        None,
+    )
+}
+
+pub fn initialize_with_region(
+    root: &Path,
+    requested_project_id: Option<ProjectId>,
+    requested_timezone_id: Option<&str>,
+    requested_country_code: Option<&str>,
+    requested_subdivision_code: Option<&str>,
 ) -> Result<InitializationReport, StoreError> {
     crate::git_safety::protect_private_project_data(root)?;
     let todoing_dir = root.join(TODOING_DIR);
@@ -32,6 +51,12 @@ pub fn initialize(
     ensure_project_config(&todoing_dir)?;
     let timezone = crate::timezone::initialize_project_timezone(root, requested_timezone_id)
         .map_err(|error| StoreError::InvalidConfig(error.to_string()))?;
+    let region = crate::region::initialize_project_region(
+        root,
+        requested_country_code,
+        requested_subdivision_code,
+    )
+    .map_err(StoreError::InvalidConfig)?;
 
     let project_id = match requested_project_id {
         Some(project_id) => project_id,
@@ -44,6 +69,9 @@ pub fn initialize(
         project_id: store.project_id().as_str().to_owned(),
         schema_version: integrity.schema_version,
         timezone_id: timezone.project_timezone_id,
+        region_detection: region.system_region_at_init,
+        project_country_code: region.project_country_code,
+        project_subdivision_code: region.project_subdivision_code,
     })
 }
 
