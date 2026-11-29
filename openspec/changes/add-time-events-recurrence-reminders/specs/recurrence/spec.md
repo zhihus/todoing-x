@@ -103,7 +103,7 @@ A yearly rule for 29 February MUST ask the user what to do in non-leap years. Th
 
 ### Requirement: Apply series edits prospectively
 
-The system MUST support editing one occurrence, the selected occurrence and subsequent occurrences, or the whole series. A series edit MUST update the recurrence rule for occurrences that have not yet been materialized. Already materialized, incomplete future occurrences MUST remain unchanged. Completed occurrence history MUST remain immutable.
+The system MUST support editing one occurrence, the selected occurrence and subsequent occurrences, or the whole series. For a chain edit, the client MUST allow the user to select an effective boundary date. Occurrences on or before that date MUST remain unchanged; the new recurrence rule MUST apply starting with the first occurrence after that boundary. Existing occurrences before the boundary MUST NOT be silently regenerated or moved. Completed occurrence history MUST remain immutable.
 
 #### Scenario: Edit the whole series
 
@@ -111,6 +111,13 @@ The system MUST support editing one occurrence, the selected occurrence and subs
 - **THEN** the new recurrence rule is used for occurrences that have not yet been materialized
 - **AND** already materialized, incomplete future occurrences remain unchanged
 - **AND** completed occurrences and their history remain unchanged
+
+#### Scenario: Change a series from a selected date
+
+- **WHEN** a weekly task is scheduled on Mondays and the user chooses to change the chain to Tuesdays starting after December 14
+- **THEN** all occurrences through December 14 remain unchanged
+- **AND** the new Tuesday rule applies from the next occurrence after December 14
+- **AND** the system shows which existing and future occurrences will be affected before committing the change
 
 #### Scenario: Preserve materialized occurrences after a series edit
 
