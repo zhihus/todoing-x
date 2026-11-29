@@ -109,12 +109,15 @@ Temporal task mutations MUST participate in the existing atomic task mutation, v
 
 ### Requirement: Correct a skipped occurrence
 
-The system MUST allow a skipped occurrence to be marked completed later. The current occurrence outcome MUST become completed, while the original skip and subsequent completion remain separately recorded in append-only history.
+The system MUST allow a skipped occurrence to be reopened to an active status before it can be completed. A direct transition from skipped to completed MUST NOT be allowed. The original skip and subsequent reopening and completion MUST remain separately recorded in append-only history.
 
 #### Scenario: Complete a previously skipped occurrence
 
-- **WHEN** a user marks a previously skipped occurrence as completed
-- **THEN** the occurrence's current status becomes completed
-- **AND** the original skip record remains in history
+- **WHEN** a user wants to complete a previously skipped occurrence
+- **THEN** the user must first explicitly reopen it to an active status
+- **AND** the occurrence cannot transition directly from skipped to completed
+- **WHEN** the reopened occurrence is later marked completed
+- **THEN** its current status becomes completed
+- **AND** the original skip record and reopening event remain in history
 - **AND** a completion record is appended
 - **AND** no other occurrence or the recurrence rule is changed
