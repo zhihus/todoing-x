@@ -10,7 +10,8 @@ SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initializ
 - [x] Add DST gap/overlap resolver tests, including Europe/Berlin transitions and the non-hour Australia/Lord_Howe transition.
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
 - [x] Add unit tests for date-native all-day recurrence expansion: exclusive query end, exclusive occurrence end, duration, COUNT and EXDATE.
-- [x] Add API/storage tests for durable all-day occurrence creation, bounded materialization, local-date identity and repeated-expansion idempotency.\n- [ ] Add series-edit preview/commit tests, including preservation of completed history and materialized future occurrences.
+- [x] Add API/storage tests for durable all-day occurrence creation, bounded materialization, local-date identity, repeated-expansion idempotency, date overrides, exclusion, status transitions, agenda and busy intervals.
+- [ ] Add series-edit preview/commit tests, including preservation of completed history and materialized future occurrences.
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
 - [x] Add recurring task series identity, independent occurrence lifecycle/history, EXDATE/override behavior and idempotent bounded timed-expansion tests.
 - [ ] Add one/this-and-following/whole-series edit preview and commit tests.
@@ -39,8 +40,10 @@ SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initializ
 - [x] Implement IANA TZDB local-time resolution: DST gaps shift by the gap size and overlaps choose the first occurrence.
 - [ ] Implement OS country/region discovery and remaining all-day date semantics.
 - [x] Implement constrained recurrence parsing, timed expansion, stable occurrence identity, EXDATE/override operations, occurrence lifecycle/history and idempotent bounded timed-series expansion.
-- [x] Implement all-day recurrence API creation and bounded expansion/materialization using local start_date/end_date columns (not UTC timestamps). Schema v9 provides additive date columns, date indexes and shape-enforcing triggers; creation, get and expansion APIs persist/read the date values.\n- [ ] Integrate all-day occurrence exclude/override/status operations and agenda/busy queries; these paths still assume timed timestamp fields.\n- [ ] Implement one/this-and-following/whole-series edit preview/commit behavior.
-- [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration includes materialized occurrences; bounded series expansion is an explicit operation, not yet scheduler-driven.
+- [x] Implement all-day recurrence API creation, bounded expansion/materialization, local-date override, exclusion and status operations using start_date/end_date (not UTC timestamps). Schema v9 enforces strict date-only override shape.
+- [x] Integrate materialized all-day occurrences into agenda and busy interval queries; local dates resolve through the series IANA timezone and DST resolver.
+- [ ] Implement one/this-and-following/whole-series edit preview/commit behavior.
+- [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration includes materialized timed and all-day occurrences; bounded series expansion is an explicit operation, not yet scheduler-driven.
 - [x] Implement holiday dataset download, local versioning and explicit refresh. Nager.Date coverage for each configured project country/region and supported year remains a separate verification task; enable holiday-based WEEKDAYS only where coverage is confirmed, otherwise fail closed with `holiday.coverage_missing`.
 - [x] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
 - [x] Add immutable SHA-256 source-payload versions, atomic current pointer, cache integrity checks and failed-refresh preservation tests.
