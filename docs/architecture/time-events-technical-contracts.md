@@ -4,6 +4,8 @@
 **Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy и редактирование recurrence series реализованы. Schema v10 добавляет lineage сегментов; schema v11 — их activation state. API preview/commit поддерживает оба scope, повторные split latest active segment и whole-series supersession без удаления occurrences. CI Run #46307350324 прошёл OpenSpec validation, formatting, Clippy, полный Rust test suite, SQLite locking и Linux/Windows release packaging/smoke tests.  
 **Изменение OpenSpec:** `add-time-events-recurrence-reminders`
 
+**API-контракт:** `docs/api/v1/recurrence-series-edit.md`
+
 > **Разрешение владельца.** 2026-11-29 владелец проекта прямо разрешил архитектору самостоятельно закрыть оставшиеся технические вопросы, принять необходимые технические решения, зафиксировать их в этом документе и привести OpenSpec в соответствие. Продуктовые решения владельца не переопределяются. Это разрешение относится к архитектурным решениям и спецификациям, а не является заявлением о готовности runtime-кода.
 
 ## 1. Повторения
