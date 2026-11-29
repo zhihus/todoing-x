@@ -652,6 +652,7 @@ fn migrate_schema(
     let _migration_lock = if version < SCHEMA_VERSION {
         let lock_file = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(todoing_dir.join("migration.lock"))?;
