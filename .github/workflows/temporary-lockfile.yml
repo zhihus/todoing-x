@@ -3,6 +3,8 @@ name: Temporary Cargo.lock generator
 on:
   push:
     branches: [feature/holiday-dataset-cache]
+  pull_request:
+    branches: [develop]
 
 permissions:
   contents: write
