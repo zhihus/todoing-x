@@ -41,6 +41,7 @@ Approved 2026-11-29: Todoing expands from a task-only store into a project-local
 - No always-running scheduler daemon in the initial delivery.
 - No medical advice, dosage logic or dedicated medication application.
 - No full RFC 5545 recurrence implementation.
+- No legacy reminder-file import; `reminders.txt` does not exist and is not part of this new functionality.
 - No central database shared by unrelated projects.
 - No agent registry, dispatch, heartbeat, agent-run lifecycle, role/tool orchestration or agent approval workflow. Agents use Todoing as clients through its ordinary CLI/JSON API.
 
