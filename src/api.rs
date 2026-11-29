@@ -5135,6 +5135,26 @@ mod contract_tests {
         )
         .unwrap();
         let occurrence_id = created["occurrences"][0]["occurrence_id"].as_str().unwrap();
+        let completed_occurrence_id = created["occurrences"][1]["occurrence_id"].as_str().unwrap();
+        let in_progress_occurrence_id = created["occurrences"][2]["occurrence_id"].as_str().unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "recurrence.occurrence.status.set",
+                json!({"occurrence_id":completed_occurrence_id,"status":"completed"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "recurrence.occurrence.status.set",
+                json!({"occurrence_id":in_progress_occurrence_id,"status":"in_progress"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
         let preview_args = json!({
             "series_id":"series-edit-whole",
             "scope":"series",
@@ -5143,6 +5163,19 @@ mod contract_tests {
             "range_end":"2027-04-15",
             "max_results":100
         });
+        let mut bounded_args = preview_args.clone();
+        bounded_args["max_results"] = json!(1);
+        let bounded = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                bounded_args,
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(bounded["status"], "needs_input");
+        assert_eq!(bounded["mutation_applied"], false);
         let preview = execute(
             request(
                 "api-test-project",
@@ -5238,6 +5271,23 @@ mod contract_tests {
         assert_eq!(after["series"]["recurrence_rule"], "WEEKLY;BYDAY=MO");
         assert_eq!(after["occurrences"].as_array().unwrap().len(), 3);
         assert_eq!(after["occurrences"][0]["start_date"], "2027-03-27");
+        assert_eq!(after["occurrences"][1]["status"], "completed");
+        assert_eq!(after["occurrences"][2]["status"], "in_progress");
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+        let completed_history: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
+            [completed_occurrence_id],
+            |row| row.get(0),
+        ).unwrap();
+        let in_progress_history: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
+            [in_progress_occurrence_id],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(completed_history, 1);
+        assert_eq!(in_progress_history, 1);
+        drop(connection);
         let store = Store::open(root.path(), None).unwrap();
         let connection = store.connection().unwrap();
         let audits: i64 = connection.query_row(
@@ -5431,6 +5481,19 @@ mod contract_tests {
             "range_end":"2027-04-25",
             "max_results":100
         });
+        let mut invalid_boundary_args = second_preview_args.clone();
+        invalid_boundary_args["boundary_recurrence_id"] = json!("2027-04-11");
+        let invalid_boundary = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                invalid_boundary_args,
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(invalid_boundary["status"], "needs_input");
+        assert_eq!(invalid_boundary["mutation_applied"], false);
         let second_preview = execute(
             request(
                 "api-test-project",
@@ -5590,6 +5653,88 @@ mod contract_tests {
         )
         .unwrap();
         assert_eq!(second_segment["series"]["segment_active"], 0);
+    }
+
+    #[test]
+    fn recurrence_series_edit_preview_resolves_dst_gap_and_enforces_bounded_window() {
+        let root = setup_project();
+        let task = execute(
+            request("api-test-project", "task.create", json!({"title":"DST series"})),
+            root.path(),
+        )
+        .unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        let created = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.create",
+                json!({
+                    "series_id":"series-edit-dst",
+                    "task_id":task_id,
+                    "recurrence_rule":"DAILY;COUNT=4",
+                    "timezone_id":"Europe/Brussels",
+                    "dtstart":"2027-03-27T02:30:00",
+                    "duration_seconds":3600,
+                    "range_start":"2027-03-27T00:00:00+01:00",
+                    "range_end":"2027-03-28T00:00:00+01:00"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(created["materialized_count"], 1);
+
+        let preview_args = json!({
+            "series_id":"series-edit-dst",
+            "scope":"series",
+            "recurrence_rule":"DAILY;COUNT=4",
+            "range_start":"2027-03-27T00:00:00+01:00",
+            "range_end":"2027-03-31T00:00:00+02:00",
+            "max_results":100
+        });
+        let mut bounded_args = preview_args.clone();
+        bounded_args["max_results"] = json!(1);
+        let bounded = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                bounded_args,
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(bounded["status"], "needs_input");
+        assert_eq!(bounded["mutation_applied"], false);
+
+        let preview = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                preview_args,
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(preview["status"], "preview");
+        let gap_candidate = preview["new_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["recurrence_id"] == "2027-03-28T02:30:00")
+            .unwrap();
+        assert_eq!(gap_candidate["resolved_local"], "2027-03-28T03:30:00");
+        assert_eq!(gap_candidate["resolution"], "GapShiftedForward");
+        assert!(gap_candidate["start_at"].as_str().unwrap().contains("01:30:00"));
+        let after_preview = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":"series-edit-dst"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(after_preview["occurrences"].as_array().unwrap().len(), 1);
     }
 
     #[test]
