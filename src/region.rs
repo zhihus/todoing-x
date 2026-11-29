@@ -222,9 +222,8 @@ mod tests {
 
     #[test]
     fn locale_detection_returns_unconfirmed_candidate_with_source() {
-        let result = detect_region_from_locale_sources([
-            ("env:LC_ALL".into(), "de_DE.UTF-8".into()),
-        ]);
+        let result =
+            detect_region_from_locale_sources([("env:LC_ALL".into(), "de_DE.UTF-8".into())]);
         assert_eq!(result.country_code.as_deref(), Some("DE"));
         assert_eq!(result.source.as_deref(), Some("env:LC_ALL"));
         assert_eq!(result.confidence, RegionConfidence::Candidate);
@@ -527,11 +526,21 @@ mod persistence_tests {
         let root = tempfile::tempdir().unwrap();
         let mut config = initialize_project_region(root.path(), Some("ES"), None).unwrap();
         config.system_region_at_init.subdivision_code = Some("ES-MD".into());
-        assert!(config.validate().unwrap_err().contains("requires a detected country"));
+        assert!(
+            config
+                .validate()
+                .unwrap_err()
+                .contains("requires a detected country")
+        );
 
         config.system_region_at_init.country_code = Some("ES".into());
         config.system_region_at_init.subdivision_code = Some("BE-BRU".into());
-        assert!(config.validate().unwrap_err().contains("detected ISO 3166-2"));
+        assert!(
+            config
+                .validate()
+                .unwrap_err()
+                .contains("detected ISO 3166-2")
+        );
     }
 
     #[test]
@@ -539,7 +548,12 @@ mod persistence_tests {
         let root = tempfile::tempdir().unwrap();
         let mut config = initialize_project_region(root.path(), Some("ES"), None).unwrap();
         config.system_region_at_init.source = Some("  ".into());
-        assert!(config.validate().unwrap_err().contains("source must not be empty"));
+        assert!(
+            config
+                .validate()
+                .unwrap_err()
+                .contains("source must not be empty")
+        );
     }
 
     #[test]
