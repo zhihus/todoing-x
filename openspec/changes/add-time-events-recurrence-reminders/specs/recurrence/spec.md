@@ -63,7 +63,7 @@ A recurring task MUST be represented as one logical series in the user-facing in
 
 ### Requirement: Preserve recurrence identity and exceptions
 
-Every occurrence MUST have a stable identity derived from its series and original local recurrence ID. EXDATE MUST suppress an occurrence. A per-occurrence override MUST replace the generated occurrence while preserving its original recurrence ID. An occurrence MUST NOT simultaneously have an EXDATE and an override.
+Every occurrence MUST have a stable identity derived from its series and original local recurrence ID. EXDATE MUST suppress an occurrence. A per-occurrence override MUST replace the generated occurrence while preserving its original recurrence ID. If an occurrence has both an EXDATE and an override that moves it, the override MUST take precedence: the occurrence MUST happen once at the overridden date/time, the original date MUST be skipped, and subsequent occurrences MUST follow the unchanged series rule.
 
 #### Scenario: Exclude an occurrence
 
@@ -75,6 +75,14 @@ Every occurrence MUST have a stable identity derived from its series and origina
 - **WHEN** an override moves an occurrence to another date or time
 - **THEN** the occurrence is returned at the overridden time
 - **AND** retains its original recurrence identity
+- **AND** subsequent occurrences remain on the original series schedule
+
+#### Scenario: Move an excluded occurrence
+
+- **WHEN** an occurrence is both excluded with EXDATE on its original date and moved with an override
+- **THEN** the occurrence happens exactly once at the overridden date/time
+- **AND** it does not happen on the original date
+- **AND** subsequent occurrences follow the unchanged series schedule
 
 ### Requirement: Handle annual leap-day recurrence explicitly
 
