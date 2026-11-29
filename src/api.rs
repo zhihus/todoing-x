@@ -3828,6 +3828,22 @@ mod contract_tests {
         let root = setup_project();
         let task = execute(request("api-test-project", "task.create", json!({"title":"Recurring task"})), root.path()).unwrap();
         let task_id = task["task"]["id"].as_i64().unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "task.temporal.set",
+                json!({
+                    "task_id": task_id,
+                    "all_day": true,
+                    "start_date": "2027-03-27",
+                    "due_date": "2027-03-29",
+                    "timezone_id": "Europe/Brussels",
+                    "time_blocking": true
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
         let created = execute(request("api-test-project", "recurrence.series.create", json!({
             "series_id":"series-daily",
             "task_id":task_id,
@@ -4102,6 +4118,25 @@ mod contract_tests {
         assert_eq!(overridden["start_date"], "2027-03-31");
         assert_eq!(overridden["end_date"], "2027-04-02");
         assert!(overridden["start_at"].is_null());
+
+        let busy = execute(
+            request(
+                "api-test-project",
+                "schedule.busy",
+                json!({
+                    "start_at": "2027-03-30T22:00:00Z",
+                    "end_at": "2027-04-01T22:00:00Z"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert!(busy["items"].as_array().unwrap().iter().any(|item| {
+            item["occurrence_id"] == overridden_occurrence_id
+                && item["start_date"] == "2027-03-31"
+                && item["end_date"] == "2027-04-02"
+                && item["busy"] == true
+        }));
 
         let agenda = execute(
             request(
