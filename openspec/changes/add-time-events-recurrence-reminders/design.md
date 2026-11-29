@@ -151,3 +151,19 @@ The detailed normative decisions are maintained in `docs/architecture/time-event
 - Legacy reminder-file import is explicitly out of scope. Todoing creates its calendar, schedules and reminders as new project-local data; there is no historical reminders.txt source to inspect or migrate.
 
 Architecture decisions are closed; implementation and verification tasks remain. Do not mark runtime features complete based only on these documents.
+
+## Series-edit preview and commit contract
+
+Series edits are a two-step operation. Preview is read-only; commit is the only operation allowed to mutate the series or occurrence records.
+
+- `recurrence.series.edit.preview` accepts `series_id`, `scope` (`occurrence`, `this_and_following`, `series`), `occurrence_id`, and the proposed rule/temporal definition. For `this_and_following`, `boundary_recurrence_id` is required and identifies the last original occurrence that remains unchanged.
+- Preview returns a deterministic `preview_id`, the current series revision/fingerprint, the proposed definition, the effective boundary, and bounded lists of preserved, changed, and newly generated occurrences. It performs no writes, including no materialization.
+- `occurrence` scope delegates to the existing single-occurrence override semantics and MUST NOT alter the series rule. Completed, skipped, cancelled, or in-progress occurrences are not editable through this operation; return a stable error and no mutation.
+- `this_and_following` changes the recurrence definition prospectively after the selected boundary. The original recurrence IDs through the boundary remain unchanged. The new rule's DTSTART is the first valid occurrence after the boundary, resolved in the series timezone.
+- `series` scope replaces the recurrence definition prospectively from its original DTSTART. It does not rewrite, delete, or move any already materialized occurrence, override, planned delivery, or completed/skipped history.
+- For both series scopes, existing materialized occurrences are pinned at their current dates and attributes, including occurrences after the selected boundary. The new rule creates only recurrence IDs not already represented by preserved occurrences. No physical occurrence deletion is permitted.
+- Preview MUST detect collisions, ambiguous mapping between old and new recurrence IDs, invalid date policies, and any result that cannot preserve identity safely. It returns structured `needs_input` with `mutation_applied: false`; it MUST NOT guess or partially change data.
+- Commit accepts only the `preview_id` plus the original request identity. In one IMMEDIATE SQLite transaction it rechecks the series fingerprint and the preview's affected-set assumptions, applies the new series definition and occurrence materialization, writes append-only occurrence/series history, and consumes the preview. If the series changed after preview, return `recurrence.preview_stale` with no mutation; the client must preview again.
+- Preview records are ephemeral and need not be persisted: commit recomputes the preview from the supplied canonical proposal and compares its deterministic fingerprint. The request idempotency layer protects repeated commit requests. No preview token may authorize a different proposal or series.
+- All-day series use local ISO dates and exclusive end dates. Timed series use the original IANA timezone and local wall-clock DTSTART; DST resolution remains the existing gap-forward/first-overlap policy.
+- Every preview and commit is bounded by an explicit half-open date/time window and a maximum occurrence count. A commit MUST fail closed if the complete affected set cannot be evaluated within those bounds.
