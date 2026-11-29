@@ -59,6 +59,13 @@ struct EmptyArgs {}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct InitArgs {
+    #[serde(default)]
+    timezone_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateArgs {
     title: String,
     #[serde(default)]
@@ -527,13 +534,18 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         if request.lock_token.is_some() {
             return Err(invalid("lock_token is not accepted by store.init".into()));
         }
-        parse_args::<EmptyArgs>(request.args.clone()).map_err(invalid)?;
-        let report = crate::initialization::initialize(root, Some(project_id.clone()))
-            .map_err(initialization_error)?;
+        let args: InitArgs = parse_args(request.args.clone()).map_err(invalid)?;
+        let report = crate::initialization::initialize(
+            root,
+            Some(project_id.clone()),
+            args.timezone_id.as_deref(),
+        )
+        .map_err(initialization_error)?;
         return Ok(json!({
             "project_id": report.project_id,
             "schema_version": report.schema_version,
-            "api_version": 1
+            "api_version": 1,
+            "timezone_id": report.timezone_id
         }));
     }
     if request.operation == "store.migrate" {
