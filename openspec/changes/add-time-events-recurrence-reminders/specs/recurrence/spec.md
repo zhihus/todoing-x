@@ -10,6 +10,18 @@ This capability defines the supported recurring schedule grammar and the stable 
 
 The system MUST support DAILY, WEEKLY with BYDAY, and MONTHLY with BYMONTHDAY rules, plus WEEKDAYS and WEEKEND input aliases. COUNT and UNTIL MUST be mutually exclusive. Unsupported recurrence components MUST be rejected with a stable error; the system MUST NOT claim full RFC 5545 compatibility.
 
+#### Scenario: Apply COUNT inclusively
+
+- **WHEN** a recurrence starts on its DTSTART and specifies COUNT=5
+- **THEN** the first occurrence is counted
+- **AND** exactly five occurrences are generated in total, including DTSTART
+
+#### Scenario: Apply UNTIL inclusively
+
+- **WHEN** a recurrence specifies an UNTIL date or instant
+- **THEN** an occurrence exactly on the UNTIL boundary is included
+- **AND** occurrences after that boundary are excluded
+
 #### Scenario: Expand a weekly rule
 
 - **WHEN** a weekly rule specifies selected weekdays
