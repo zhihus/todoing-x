@@ -8,7 +8,7 @@
 - [x] Specify deterministic DST gap/overlap resolver.
 - [x] Specify recovery-summary grouping window and retry cap; exact backoff values and error classification remain open.
 - [x] Product-boundary expansion approved 2026-11-29: Todoing is a project-local source of tasks, calendar events and schedules.
-- [ ] Reconcile all legacy task-only wording in architecture/Product Definition documents; do not treat approval as implementation authorization.
+- [x] Reconcile legacy task-only wording in architecture/Product Definition documents; product approval does not mean implementation has started.
 
 ## Test first — contract and domain tests
 
