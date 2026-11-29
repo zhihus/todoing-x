@@ -215,6 +215,10 @@ fn fetch_payload(url: &str) -> Result<Vec<u8>, HolidayError> {
         .user_agent(format!("todoing/{}", crate::VERSION))
         .build()
         .map_err(|error| HolidayError::SourceUnavailable(error.to_string()))?;
+    fetch_payload_with_client(&client, url)
+}
+
+fn fetch_payload_with_client(client: &Client, url: &str) -> Result<Vec<u8>, HolidayError> {
     let response = client
         .get(url)
         .header(reqwest::header::ACCEPT, "application/json")
@@ -696,7 +700,8 @@ mod tests {
                 .respond(tiny_http::Response::from_string(PAYLOAD))
                 .unwrap();
         });
-        let payload = fetch_payload(&format!("http://{address}/holidays")).unwrap();
+        let client = Client::builder().no_proxy().build().unwrap();
+        let payload = fetch_payload_with_client(&client, &format!("http://{address}/holidays")).unwrap();
         thread.join().unwrap();
         assert_eq!(payload, PAYLOAD.as_bytes());
 
