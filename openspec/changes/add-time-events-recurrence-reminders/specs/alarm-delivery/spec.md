@@ -64,12 +64,12 @@ After scheduler recovery from downtime, the system MUST send one separate summar
 
 ### Requirement: Apply bounded retry policy
 
-A delivery MUST use automatic retries with increasing delays for transient failures. Permanent failures MUST transition to `failed` without further automatic retries. The system MUST stop automatic retries after 10 attempts and MUST expose a manual retry operation for failed deliveries. The exact backoff schedule and error classification MUST be specified in the sink contract before implementation.
+A delivery MUST use automatic retries with increasing delays for transient failures. The default retry schedule MUST be 1, 5, 15 and 30 minutes after the preceding failed attempt, followed by 1, 2, 4, 8 and 16 hours. The initial attempt counts toward the maximum of 10 total attempts. Permanent failures MUST transition to `failed` without further automatic retries. The system MUST stop automatic retries after 10 attempts and MUST expose a manual retry operation for failed deliveries. The sink contract MUST define how transient and permanent failures are classified.
 
 #### Scenario: Retry a transient failure
 
 - **WHEN** a sink reports a transient delivery failure
-- **THEN** the delivery is scheduled for a later attempt with an increased delay
+- **THEN** the delivery is scheduled using the configured increasing-delay retry schedule
 - **AND** the same idempotency key is reused
 
 #### Scenario: Stop after permanent failure or retry limit
