@@ -54,7 +54,7 @@ Busy policies:
 - `skip`: record a terminal skip and reason;
 - `defer_until_free`: remain pending until the end of the continuous merged busy interval; re-evaluate before dispatch.
 
-Retry/backoff uses increasing delays for transient failures, permanent failures transition to `failed`, automatic attempts stop after 10, and manual retry is supported. Exact delay values and error classification remain to be specified. Recovery summaries cover the interval from the last successful tick to the current tick; a failed summary retry reuses the same summary identity.
+Retry/backoff uses 1/5/15/30 minutes, then 1/2/4/8/16 hours; 10 total attempts per cycle including the initial attempt. Network/timeout/HTTP 408/429/5xx are transient; other 4xx and invalid configuration are permanent unless explicitly classified by the adapter. Manual retry starts a new audited cycle while retaining logical delivery identity and outbound idempotency key. Recovery summaries cover the interval from the last successful tick to the current tick; a failed summary retry reuses the same summary identity.
 
 ## External sink boundary
 
@@ -68,7 +68,7 @@ Agents are ordinary Todoing clients, not entities orchestrated by Todoing. Every
 
 Every mutation MUST carry a trusted actor context and request/correlation identity into the audit record. The audit MUST identify the actor and client, timestamp, operation, target and outcome; material changes MUST retain a structured before/after diff. Mutating API requests MUST support idempotency keys so retries cannot apply the same effect twice. Reusing a key with a different normalized payload MUST return a stable conflict error. API request idempotency is distinct from outbound delivery idempotency.
 
-Agents MUST be able to inspect delivery status/history and invoke manual retry for eligible failed deliveries. Retry MUST preserve the delivery's logical identity and delivery idempotency key while creating an auditable retry attempt. All operations remain project-scoped and subject to an explicit authorization policy. The concrete local authentication mechanism, actor identity trust boundary and permission matrix remain open technical contracts; do not infer that every agent is automatically authorized for every operation. Product confirmation behavior is settled: archive tasks instead of deleting them; apply an authorized operation when domain rules determine one unambiguous outcome; otherwise return `needs_input` and make no mutation.
+Agents MUST be able to inspect delivery status/history and invoke manual retry for eligible failed deliveries. Retry MUST preserve the delivery's logical identity and delivery idempotency key while creating an auditable retry attempt. All operations remain project-scoped and subject to an explicit authorization policy. The local trust boundary, OS-derived actor identity and Reader/Agent/Operator/Owner permission matrix are defined in `docs/architecture/time-events-technical-contracts.md`; unknown roles are denied by default. Same-OS-user process isolation is out of scope. Product confirmation behavior is settled: archive tasks instead of deleting them; apply an authorized operation when domain rules determine one unambiguous outcome; otherwise return `needs_input` and make no mutation.
 
 Todoing does not register, dispatch, schedule or supervise agents. Tick dispatches reminders only. Do not add agent registry, heartbeat, agent sessions, role orchestration, handoff or agent-run lifecycle to this change.
 
@@ -84,7 +84,7 @@ Write automated tests before implementation tasks. Cover OS timezone discovery a
 
 ## Remaining implementation contract
 
-Before implementation, specify the remaining technical contracts listed in `docs/architecture/time-events-decisions.md` and test the accepted DST resolver, recovery-summary identity and retry behavior. Do not reopen accepted product decisions without an explicit product-owner decision.
+Before implementation, implement and verify the normative technical contracts in `docs/architecture/time-events-technical-contracts.md`, including backup/restore, ACL, API schemas, recurrence, delivery and migration tests. Do not reopen accepted product decisions without an explicit product-owner decision.
 
 
 ## Owner-approved behavioral decisions (2026-11-29)
@@ -94,7 +94,7 @@ These decisions override any conflicting provisional examples above:
 - Project timezone is detected from OS timezone and country/region at init, mapped to IANA TZID. Later OS timezone changes only produce a warning; project timezone is changed only by explicit user action.
 - DST gap: shift forward by the gap. DST overlap: choose the first occurrence. Use regional TZDB rules.
 - Monthly recurrence on day 28 means literal day 28. For day 29/30/31 when absent, ask whether to interpret as last day; if declined, skip the missing month. Annual 29 February asks the user; default in non-leap years is 28 February, with 1 March and skip as alternatives.
-- One series is shown in UI; internal occurrences have independent lifecycle/history. Editing options are one occurrence, this and subsequent occurrences, or whole series. Series changes affect future occurrences; completed history is immutable. The treatment of already materialized but incomplete occurrences still requires a precise technical contract.
+- One series is shown in UI; internal occurrences have independent lifecycle/history. Editing options are one occurrence, this and subsequent occurrences, or whole series. Series changes affect future occurrences; completed history is immutable. Already materialized occurrences, including incomplete future occurrences, are preserved at their existing dates and attributes; see the normative series-edit contract.
 - Overlaps are allowed and returned as warnings; do not reject by default.
 - Recovery batch is bounded by the last successful tick and current tick. It yields one summary per recipient; an unsuccessful summary retry reuses the same summary identity. Individual missed records and reasons remain auditable.
 - Per-recipient delivery; recipient snapshots are immutable for an already-created delivery. Changed recipient lists affect only future deliveries.
