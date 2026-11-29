@@ -8,6 +8,7 @@ pub mod migration;
 #[rustfmt::skip]
 pub mod recurrence;
 pub mod region;
+pub mod schedule_queries;
 pub mod storage;
 pub mod timezone;
 pub mod ui_server;
