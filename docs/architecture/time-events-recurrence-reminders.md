@@ -22,7 +22,7 @@ This is a material expansion of the current task-only product boundary. The acce
 | Task time fields | Add nullable `start_at`, `due_at`, `end_at`, `all_day`, and `timezone_id` to tasks. | `due_at` is a deadline; `start_at/end_at` describe a planned work interval. Completion time remains a separate lifecycle timestamp, not `end_at`. |
 | Event model | New `events` entity with required interval semantics, participants and notes. | Events represent commitments/occupancy independently of task completion. |
 | Time representation | Persist instants in UTC; persist an IANA TZID on every scheduled task, event, recurrence series and alarm. Recurrence is evaluated in local wall time in that TZID. | UTC alone cannot preserve “09:00 every month” across DST or timezone-rule changes. |
-| Default display timezone | Project setting `default_timezone = "Europe/Ulyanovsk"`; callers may explicitly request another valid IANA TZID. | Stable output for the owner and agent. Do not infer timezone from machine locale. |
+| Default display timezone | Project setting `default_timezone` is detected from the operating system at project initialization and stored as an IANA TZID; callers may explicitly request another valid IANA TZID. A later OS timezone change raises a warning and does not silently change the project timezone. | Stable output for the owner and agent. Do not infer timezone from machine locale. |
 | Recurrence | Store a constrained RRULE definition and generate occurrences on demand for bounded query windows. Persist exceptions/overrides and a durable occurrence ledger for alarms. | Avoid unbounded pre-materialization while retaining durable delivery state and stable occurrence identity. |
 | Scheduler | First implementation: `todoing tick --now <RFC3339>` invoked by the OS timer. No always-running daemon in the initial release. | Fits the existing synchronous CLI, keeps process supervision outside Todoing and avoids a new service lifecycle. |
 | Delivery state | Durable outbox/attempt tables in SQLite. State transitions occur transactionally; external delivery occurs outside the DB transaction. | Survives restart and avoids holding SQLite locks while a sink runs. |
@@ -87,7 +87,7 @@ DST policy must be explicit:
 
 A timezone database update may change future UTC instants while preserving the local wall-clock rule. Already dispatched occurrences are immutable; pending, undispatched future occurrences may be recalculated under a controlled refresh operation.
 
-All API responses containing local presentation values must include the UTC instant and TZID/local representation. The default CLI/agent rendering uses the project `default_timezone`, currently proposed as `Europe/Ulyanovsk`.
+All API responses containing local presentation values must include the UTC instant and TZID/local representation. The default CLI/agent rendering uses the stored project `default_timezone`. The project timezone changes only through an explicit user action.
 
 ## 4. Recurrence
 
@@ -104,7 +104,7 @@ Implement and validate only:
 
 Do not claim full RFC 5545 compatibility. Reject unsupported RRULE parts with a stable error code. Store a canonical normalized rule and the original local DTSTART/TZID.
 
-Monthly dates that do not exist in a month (e.g. day 31) are skipped; they are not clamped to the last day.
+For day 28, preserve the literal day-of-month meaning. For selected days 29, 30 or 31 when the date is absent in a month, ask whether the user intended the last day of the month. If confirmed, use a dedicated last-day rule; if declined, skip that month. For annual 29 February, ask what to do in non-leap years; default selection is 28 February, with 1 March and skip also available.
 
 ### 4.2 Occurrence identity and overrides
 
@@ -279,7 +279,7 @@ Do not use a generic `entity_kind/entity_id` reference without referential-integ
 
 ### 9.3 Versioning and migrations
 
-- Keep API envelope `api_version: "1"`; additions are backward-compatible.
+- Keep API envelope `api_version: 1` (numeric); additions are backward-compatible.
 - Add per-operation schemas for every new operation and contract tests.
 - Add a capability/version operation so agents can discover scheduling support instead of guessing from binary version.
 - Increment SQLite schema version through the next unused numbered migration after inspecting the actual migration head; never edit an already released migration.
@@ -447,3 +447,10 @@ Until these decisions are approved, this document is a proposal only. The next a
 Текущий change делает Todoing системой задач/расписания, доступной агентам через CLI/JSON. Он **не** добавляет регистрацию и диспетчеризацию агентов, выбор исполнителя, agent heartbeat, управление разрешениями, approvals, независимый review, handoff или запуск агента по расписанию. `tick` отправляет уведомления и не запускает агента. Полный аудит находится в `docs/architecture/agent-autonomy-gap-analysis.md`.
 
 Пока владелец продукта явно не выбрал и не утвердил расширение границы, orchestration остаётся внешней ответственностью Manifest. Не добавлять фиктивные требования полного управления агентами в текущий change.
+
+
+## 12. Owner-approved decisions and agent boundary
+
+The product decisions recorded in `docs/architecture/time-events-decisions.md` supersede conflicting provisional text in earlier sections of this document. In particular, they define project timezone stability, DST gap/overlap resolution, monthly missing-date prompts, annual leap-day handling, series edit scopes, pause/resume/finish, allow-and-warn conflicts, recovery-summary boundaries, recipient snapshots, retry limits, alarm triggers, busy defaults, import, history retention and sink security.
+
+The current change does not implement full agent orchestration. It provides task/schedule data and machine operations to agent clients. Agent registration, dispatch, selection, permission enforcement, approvals, independent review, handoff and agent-run scheduling remain outside Todoing unless the product boundary is explicitly changed. See `docs/architecture/agent-autonomy-gap-analysis.md`.
