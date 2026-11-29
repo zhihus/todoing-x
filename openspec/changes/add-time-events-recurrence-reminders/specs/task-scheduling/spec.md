@@ -121,3 +121,20 @@ The system MUST allow a skipped occurrence to be reopened only to the `in_progre
 - **AND** the original skip record and reopening event remain in history
 - **AND** a completion record is appended
 - **AND** no other occurrence or the recurrence rule is changed
+
+
+### Requirement: Resolve series changes deterministically or request user input
+
+A series edit MUST be applied according to its selected scope and the approved boundary rule. Completed history MUST remain unchanged. The system MUST NOT invent a default for a case not covered by the rules. If the treatment of an affected occurrence cannot be derived uniquely, the machine interface MUST return `needs_input` with the relevant occurrence(s), scope, boundary and available choices; the edit MUST have no side effects until the user responds.
+
+#### Scenario: Series edit has a defined result
+
+- **WHEN** a client edits a series and the selected scope and boundary rules uniquely determine the affected future occurrences
+- **THEN** Todoing applies the edit to exactly those occurrences
+- **AND** preserves completed history and unaffected occurrences
+
+#### Scenario: Series edit has no defined result
+
+- **WHEN** an edit affects materialized or incomplete occurrences whose treatment is not uniquely specified
+- **THEN** Todoing returns `needs_input`
+- **AND** makes no changes to the recurrence rule or occurrence records
