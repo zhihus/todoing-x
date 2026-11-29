@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-Schema v4 implementation and verification are complete; Windows/Linux CI Run #752 passed. Schema v5 adds event participants and immutable event history. Task temporal and calendar event API implementation added; CI verification pending for the task temporal and calendar API operations. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+Schema v4 implementation and verification are complete; Windows/Linux CI Run #752 passed. Schema v5 adds event participants and immutable event history. Task temporal and calendar event API implementation added; CI verification pending for the task temporal and calendar API operations; latest implementation commit is `ed10a18`. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
 
 ### 1. Tests first
 
