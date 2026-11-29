@@ -355,7 +355,6 @@ fn err(status: u16, message: String) -> (u16, String, String) {
 }
 
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,8 +379,7 @@ mod tests {
 
     #[test]
     fn label_route_rejects_empty_label_before_storage_access() {
-        let (status, _, body) =
-            route("POST", "/api/tasks/1/labels", "{}", &test_context());
+        let (status, _, body) = route("POST", "/api/tasks/1/labels", "{}", &test_context());
 
         assert_eq!(status, 400);
         let payload: Value = serde_json::from_str(&body).expect("valid JSON");
