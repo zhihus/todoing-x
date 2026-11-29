@@ -1,78 +1,84 @@
-# Todoing UI prototype
+# Todoing-X UI
 
-A local Kanban companion for Todoing. It uses SVAR React Kanban for the board and Todoing JSON API v1 as the only task store. It does not create a second database and does not change Todoing's Rust core.
+Локальный Kanban-интерфейс Todoing-X. React-приложение использует встроенный HTTP-сервер Rust и JSON API v1 Todoing. Отдельная база данных или второй backend не создаются.
 
-## Requirements
+## Пользовательский запуск
 
-- Node.js 20+
-- npm
-- A built Todoing CLI available on PATH (or set `TODOING_BIN`)
-- An initialized Todoing project
+Требуется собранный бинарник Todoing-X и инициализированный проект Todoing.
 
-## Configure and run
+Из корня проекта:
 
-Run from the Todoing project root.
-
-**PowerShell**
-```powershell
-$env:TODOING_PROJECT_ID = "<project-id>"
-$env:TODOING_ROOT = (Get-Location).Path
-npm --prefix ui install
-npm --prefix ui run dev
-```
-
-**Linux/macOS**
 ```bash
-export TODOING_PROJECT_ID="<project-id>"
-export TODOING_ROOT="$PWD"
-npm --prefix ui install
+todoing ui
+```
+
+Откройте http://127.0.0.1:4174.
+
+По умолчанию сервер слушает только loopback-интерфейс. Другой порт можно задать параметром:
+
+```bash
+todoing ui --port 4175
+```
+
+## Разработка интерфейса
+
+Требуются Node.js и npm. Из корня репозитория:
+
+```bash
+npm --prefix ui ci
 npm --prefix ui run dev
 ```
 
-Open http://127.0.0.1:5173. The dev script starts Vite and the Fastify adapter. The adapter listens only on 127.0.0.1:4174.
+Vite запускается на http://127.0.0.1:5173 и проксирует запросы `/api` на встроенный сервер Todoing. Поэтому параллельно запустите в корне инициализированного тестового проекта:
 
-For a production-like local run:
+```bash
+todoing ui
+```
+
+Проверка production-сборки интерфейса:
 
 ```bash
 npm --prefix ui run build
-npm --prefix ui start
 ```
 
-Then open http://127.0.0.1:4174.
+После сборки Vite создаёт `ui/dist`. Rust включает эти файлы в бинарник при компиляции:
 
-## Supported prototype operations
-
-- Read active or archived tasks.
-- Read workflow columns from `.todoing/config.toml`.
-- Create tasks.
-- Edit task title, description, and labels.
-- Move tasks between configured statuses (Todoing validates transitions).
-- Complete, cancel, archive, and restore tasks.
-- Search title, description, and labels.
-
-The board intentionally does not persist ordering within a status column: Todoing v1 has no task-order operation. Locked tasks are hidden by Todoing's `task.list` contract.
-
-## Architecture
-
-```
-Browser (React + Vite + SVAR Kanban)
-              |
-          HTTP /api
-              |
-       Fastify localhost adapter
-              |
-    spawn("todoing", ["api"])
-              |
-      Todoing JSON API v1
-              |
-       .todoing/todoing.db
+```bash
+cargo build --release
 ```
 
-The adapter starts one Todoing CLI process per API request and passes one JSON envelope over stdin. It reads status definitions from the project's TOML config because API v1 does not expose a status-list operation.
+Node.js не требуется для запуска собранного Todoing-X.
 
-## Security notes
+## MVP
 
-- The adapter binds to loopback only and rejects non-local Host/Origin headers.
-- Do not expose this prototype on a LAN or the public internet.
-- `TODOING_PROJECT_ID` is a namespace identifier, not an authentication secret.
-- This is a local single-user prototype, not a multi-user service.
+- Просмотр включённых статусов и задач.
+- Перемещение карточек между статусами перетаскиванием.
+- Создание задач.
+- Редактирование названия, описания и меток.
+
+Список колонок берётся из `.todoing/config.toml`. Изменения задач выполняются через существующий JSON API v1 и сохраняются в хранилище Todoing.
+
+## Архитектура
+
+```
+Browser (React)
+      |
+      | HTTP /api
+      v
+Embedded Rust HTTP server (127.0.0.1)
+      |
+      v
+In-process JSON API v1 handler
+      |
+      v
+Todoing storage (.todoing/)
+```
+
+Встроенный сервер вызывает обработчик API непосредственно в процессе Todoing. Запуск дочернего CLI-процесса на каждый запрос, Fastify и отдельный Node.js backend не используются.
+
+## Безопасность
+
+- Сервер привязывается только к `127.0.0.1`.
+- Не публикуйте сервер в локальную сеть или интернет.
+- Используйте тестовый проект при разработке интерфейса.
+- Каталог `.todoing/` содержит локальные данные проекта и не должен попадать в Git.
