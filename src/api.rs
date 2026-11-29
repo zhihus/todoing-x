@@ -1039,6 +1039,20 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut connection = store.connection().map_err(store_error)?;
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|error| store_error(StoreError::from(error)))?;
+            let supplied_preview_id = args.preview_id.as_deref().unwrap_or_default();
+            if !supplied_preview_id.is_empty() {
+                let prior: Option<String> = transaction.query_row(
+                    "SELECT json_extract(details_json, '$.response') FROM operation_history
+                     WHERE operation = 'recurrence.series.edit.commit'
+                       AND json_extract(details_json, '$.preview_id') = ?1
+                     ORDER BY event_id DESC LIMIT 1",
+                    [supplied_preview_id], |row| row.get(0)
+                ).optional().map_err(|error| store_error(StoreError::from(error)))?;
+                if let Some(response) = prior {
+                    return serde_json::from_str(&response)
+                        .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")));
+                }
+            }
             let preview = recurrence_series_edit_preview(&transaction, &args)?;
             if preview["status"] == "needs_input" {
                 return Ok(preview);
@@ -1047,19 +1061,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             if preview_id.is_empty() {
                 return Err(invalid("series edit preview did not produce a preview_id".into()));
             }
-            let prior: Option<String> = transaction.query_row(
-                "SELECT json_extract(details_json, '$.response') FROM operation_history
-                 WHERE operation = 'recurrence.series.edit.commit'
-                   AND json_extract(details_json, '$.preview_id') = ?1
-                 ORDER BY event_id DESC LIMIT 1",
-                [preview_id], |row| row.get(0)
-            ).optional().map_err(|error| store_error(StoreError::from(error)))?;
-            if let Some(response) = prior {
-                return serde_json::from_str(&response)
-                    .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")));
-            }
-            let supplied_preview_id = request.args.get("preview_id").and_then(Value::as_str);
-            if supplied_preview_id != Some(preview_id) {
+            if supplied_preview_id != preview_id {
                 return Err(ApiError {
                     code: "recurrence.preview_stale",
                     message: "The recurrence preview ID does not match the current series state and proposal.".into(),
