@@ -2196,15 +2196,17 @@ fn recurrence_series_edit_preview(
         String,
         String,
         Option<String>,
+        i64,
     );
     let series: Option<SeriesRow> = connection.query_row(
         "SELECT recurrence_rule, timezone_id, dtstart, all_day, duration_seconds, duration_days,
-                task_id, event_id, monthly_missing_day_policy, leap_day_policy, parent_series_id
+                task_id, event_id, monthly_missing_day_policy, leap_day_policy, parent_series_id,
+                segment_active
          FROM recurrence_series WHERE series_id=?1",
         [&args.series_id],
         |row| Ok((
             row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?,
-            row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?
+            row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?, row.get(11)?
         ))
     ).optional().map_err(|error| invalid(format!("cannot load recurrence series: {error}")))?;
     let Some(series) = series else {
@@ -2213,6 +2215,13 @@ fn recurrence_series_edit_preview(
             args.series_id
         )));
     };
+    if series.11 == 0 {
+        return Ok(series_edit_needs_input(
+            "recurrence.segment_inactive",
+            "The selected recurrence segment has been superseded by a whole-series edit."
+        ));
+    }
+    let root_series_id = series.10.clone().unwrap_or_else(|| args.series_id.clone());
     let all_day = series.3 == 1;
     let timezone_id = args.timezone_id.as_deref().unwrap_or(&series.1);
     let timezone = crate::timezone::parse_timezone(timezone_id)
@@ -2466,36 +2475,54 @@ fn recurrence_series_edit_preview(
 
     let child_count: i64 = connection
         .query_row(
-            "SELECT COUNT(*) FROM recurrence_series WHERE parent_series_id=?1",
+            "SELECT COUNT(*) FROM recurrence_series WHERE parent_series_id=?1 AND segment_active=1",
             [&args.series_id],
             |row| row.get(0),
         )
         .map_err(|error| invalid(format!("cannot inspect recurrence segments: {error}")))?;
-    if args.scope == "series" && (series.10.is_some() || child_count > 0) {
+    if args.scope == "series" && series.10.is_some() {
         return Ok(series_edit_needs_input(
-            "recurrence.segmented_series",
-            "Whole-series edits on an already segmented series require an explicit segment policy.",
+            "recurrence.segment_scope",
+            "Whole-series edits must target the root series ID.",
         ));
     }
-    if args.scope == "this_and_following" && (child_count > 0 || series.10.is_some()) {
+    if args.scope == "this_and_following" && child_count > 0 {
         return Ok(series_edit_needs_input(
             "recurrence.segment_has_children",
-            "Edit the latest segment first; the selected segment already has a following segment.",
+            "A segment with an active following segment cannot be split again.",
         ));
+    }
+    if args.scope == "this_and_following" && series.10.is_some() {
+        let current_start: Option<String> = connection.query_row(
+            "SELECT segment_start_recurrence_id FROM recurrence_series WHERE series_id=?1",
+            [&args.series_id], |row| row.get(0)
+        ).map_err(|error| invalid(format!("cannot inspect current segment boundary: {error}")))?;
+        let latest_start: Option<String> = connection.query_row(
+            "SELECT MAX(segment_start_recurrence_id) FROM recurrence_series
+             WHERE parent_series_id=?1 AND segment_active=1",
+            [&root_series_id], |row| row.get(0)
+        ).map_err(|error| invalid(format!("cannot inspect latest active segment: {error}")))?;
+        if current_start != latest_start {
+            return Ok(series_edit_needs_input(
+                "recurrence.segment_not_latest",
+                "Only the latest active segment can be edited with this_and_following."
+            ));
+        }
     }
 
     let state_json: String = connection.query_row(
         "SELECT json_object(
-            'series', (SELECT json_object(
+            'series', (SELECT COALESCE(json_group_array(json_object(
                 'series_id', series_id, 'recurrence_rule', recurrence_rule, 'timezone_id', timezone_id,
                 'dtstart', dtstart, 'all_day', all_day, 'duration_seconds', duration_seconds,
                 'duration_days', duration_days, 'monthly_missing_day_policy', monthly_missing_day_policy,
                 'leap_day_policy', leap_day_policy, 'parent_series_id', parent_series_id,
                 'segment_start_recurrence_id', segment_start_recurrence_id,
-                'segment_boundary_recurrence_id', segment_boundary_recurrence_id
-             ) FROM recurrence_series WHERE series_id=?1),
+                'segment_boundary_recurrence_id', segment_boundary_recurrence_id,
+                'segment_active', segment_active
+            )), json('[]')) FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?1),
             'occurrences', (SELECT COALESCE(json_group_array(json_object(
-                'occurrence_id', o.occurrence_id, 'recurrence_id', o.recurrence_id,
+                'occurrence_id', o.occurrence_id, 'series_id', o.series_id, 'recurrence_id', o.recurrence_id,
                 'start_at', o.start_at, 'end_at', o.end_at, 'start_date', o.start_date,
                 'end_date', o.end_date, 'status', o.status,
                 'override', json_object('start_at', v.start_at, 'end_at', v.end_at,
@@ -2505,18 +2532,19 @@ fn recurrence_series_edit_preview(
                     WHERE x.series_id=o.series_id AND x.recurrence_id=o.recurrence_id)
             )), json('[]')) FROM occurrences o
                LEFT JOIN occurrence_overrides v ON v.occurrence_id=o.occurrence_id
-               WHERE o.series_id=?1),
-            'exdates', (SELECT COALESCE(json_group_array(recurrence_id), json('[]'))
-                FROM recurrence_exdates WHERE series_id=?1)
+               WHERE o.series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?1)),
+            'exdates', (SELECT COALESCE(json_group_array(json_object('series_id', series_id, 'recurrence_id', recurrence_id)), json('[]'))
+                FROM recurrence_exdates WHERE series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?1))
         )",
-        [&args.series_id],
+        [&root_series_id],
         |row| row.get(0)
     ).map_err(|error| invalid(format!("cannot fingerprint recurrence series: {error}")))?;
 
     let pinned_count: i64 = connection
         .query_row(
-            "SELECT COUNT(*) FROM occurrences WHERE series_id=?1",
-            [&args.series_id],
+            "SELECT COUNT(*) FROM occurrences
+             WHERE series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?1)",
+            [&root_series_id],
             |row| row.get(0),
         )
         .map_err(|error| invalid(format!("cannot count pinned occurrences: {error}")))?;
@@ -2529,11 +2557,16 @@ fn recurrence_series_edit_preview(
     let pinned_json: String = connection
         .query_row(
             "SELECT COALESCE(json_group_array(json_object(
-            'occurrence_id', o.occurrence_id, 'recurrence_id', o.recurrence_id,
-            'start_at', o.start_at, 'end_at', o.end_at, 'start_date', o.start_date,
-            'end_date', o.end_date, 'status', o.status
-        )), json('[]')) FROM occurrences o WHERE o.series_id=?1",
-            [&args.series_id],
+                'occurrence_id', o.occurrence_id, 'series_id', o.series_id, 'recurrence_id', o.recurrence_id,
+                'start_at', o.start_at, 'end_at', o.end_at, 'start_date', o.start_date,
+                'end_date', o.end_date, 'status', o.status,
+                'override', json_object('start_at', v.start_at, 'end_at', v.end_at,
+                    'start_date', v.start_date, 'end_date', v.end_date, 'due_at', v.due_at,
+                    'title', v.title, 'description', v.description)
+            )), json('[]')) FROM occurrences o
+               LEFT JOIN occurrence_overrides v ON v.occurrence_id=o.occurrence_id
+               WHERE o.series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?1)",
+            [&root_series_id],
             |row| row.get(0),
         )
         .map_err(|error| invalid(format!("cannot load pinned occurrences: {error}")))?;
@@ -2541,11 +2574,13 @@ fn recurrence_series_edit_preview(
         .map_err(|error| invalid(format!("pinned occurrence JSON is invalid: {error}")))?;
     let existing_ids: HashSet<String> = connection
         .prepare(
-            "SELECT recurrence_id FROM occurrences WHERE series_id=?1
-         UNION SELECT recurrence_id FROM recurrence_exdates WHERE series_id=?1",
+            "SELECT recurrence_id FROM occurrences
+             WHERE series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?1)
+             UNION SELECT recurrence_id FROM recurrence_exdates
+             WHERE series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?1)",
         )
         .and_then(|mut statement| {
-            let rows = statement.query_map([&args.series_id], |row| row.get(0))?;
+            let rows = statement.query_map([&root_series_id], |row| row.get(0))?;
             rows.collect::<Result<HashSet<String>, _>>()
         })
         .map_err(|error| {
