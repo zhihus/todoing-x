@@ -24,7 +24,25 @@ The system MUST provide bounded agenda and next-alarm queries across scheduled t
 
 ### Requirement: Query busy intervals and overlaps
 
-The system MUST provide busy and overlap queries over active events and tasks explicitly marked as time-blocking. Intervals MUST use half-open semantics. A deadline without a blocking interval MUST NOT be included.
+The system MUST provide busy and overlap queries over active events and tasks explicitly marked as time-blocking. Intervals MUST use half-open semantics. A deadline without a blocking interval MUST NOT be included. Task time-blocking MUST be opt-in and default to false; active calendar events are always busy. All-day date ranges MUST be converted to instants using the entity timezone and the shared DST resolver. Query windows and intervals MUST be compared as UTC instants. Materialized recurrence occurrences and overrides MUST be included once each; a recurrence master MUST NOT be duplicated alongside its occurrences.
+
+#### Scenario: A scheduled task is not busy unless explicitly marked
+
+- **WHEN** a task has a temporal range and `time_blocking=false` or the flag is omitted
+- **THEN** it appears in the agenda
+- **AND** it does not appear in busy intervals or overlap results
+
+#### Scenario: A blocking task participates in overlap checks
+
+- **WHEN** a task has a complete temporal range and `time_blocking=true`
+- **THEN** its interval is included in busy queries
+- **AND** overlapping mutations return it as a conflict without rejecting the mutation
+
+#### Scenario: Convert all-day ranges using the entity timezone
+
+- **WHEN** an all-day event or blocking task spans a DST transition
+- **THEN** its half-open local-date range is converted using the timezone's actual transition rules
+- **AND** the resulting UTC interval may be 23 or 25 hours per local day
 
 #### Scenario: Adjacent intervals do not overlap
 
