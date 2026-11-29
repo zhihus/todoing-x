@@ -44,6 +44,50 @@ pub struct RecurrenceRule {
     pub until: Option<UntilBoundary>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HolidayCalendar {
+    pub country_code: String,
+    pub subdivision_code: Option<String>,
+    pub dataset_version: String,
+    pub covered_from: NaiveDate,
+    pub covered_through: NaiveDate,
+    pub dates: HashSet<NaiveDate>,
+}
+
+impl HolidayCalendar {
+    fn validate(&self) -> Result<(), RecurrenceError> {
+        if self.country_code.len() != 2
+            || !self.country_code.bytes().all(|byte| byte.is_ascii_uppercase())
+            || self.dataset_version.trim().is_empty()
+            || self.covered_from > self.covered_through
+            || self.subdivision_code.as_ref().is_some_and(|code| {
+                !code.starts_with(&format!("{}-", self.country_code))
+                    || code.len() <= self.country_code.len() + 1
+            })
+            || self.dates.iter().any(|date| {
+                *date < self.covered_from || *date > self.covered_through
+            })
+        {
+            return Err(RecurrenceError::InvalidRule(
+                "invalid holiday calendar identity, version or coverage".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn covers(&self, start: NaiveDate, end: NaiveDate) -> bool {
+        self.covered_from <= start && self.covered_through >= end
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpandedDates {
+    pub dates: Vec<NaiveDate>,
+    pub holiday_country_code: Option<String>,
+    pub holiday_subdivision_code: Option<String>,
+    pub holiday_dataset_version: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonthlyMissingDayPolicy { Ask, LastDay, Skip }
 
@@ -234,17 +278,28 @@ pub fn expand_dates(
     exdates: &HashSet<NaiveDate>,
     monthly_missing_day_policy: MonthlyMissingDayPolicy,
     leap_day_policy: LeapDayPolicy,
-    holidays: Option<&HashSet<NaiveDate>>,
+    holidays: Option<&HolidayCalendar>,
     max_results: usize,
-) -> Result<Vec<NaiveDate>, RecurrenceError> {
+) -> Result<ExpandedDates, RecurrenceError> {
     if range_start > range_end || max_results == 0 { return Err(RecurrenceError::InvalidWindow); }
     if matches!(&rule.until, Some(UntilBoundary::Instant(_))) {
         return Err(RecurrenceError::InvalidBoundary("date-only expansion requires a date UNTIL boundary".into()));
     }
-    if matches!(&rule.frequency, Frequency::Weekdays) && holidays.is_none() {
-        return Err(RecurrenceError::HolidayCoverageMissing);
+    if matches!(&rule.frequency, Frequency::Weekdays) {
+        let calendar = holidays.ok_or(RecurrenceError::HolidayCoverageMissing)?;
+        calendar.validate()?;
+        if !calendar.covers(range_start, range_end) {
+            return Err(RecurrenceError::HolidayCoverageMissing);
+        }
     }
-    if dtstart > range_end { return Ok(Vec::new()); }
+    if dtstart > range_end {
+        return Ok(ExpandedDates {
+            dates: Vec::new(),
+            holiday_country_code: None,
+            holiday_subdivision_code: None,
+            holiday_dataset_version: None,
+        });
+    }
 
     let until = match &rule.until { Some(UntilBoundary::Date(date)) => Some(*date), _ => None };
     let mut results = Vec::new();
@@ -264,7 +319,17 @@ pub fn expand_dates(
         if date == range_end { break; }
         date = date.succ_opt().ok_or(RecurrenceError::InvalidWindow)?;
     }
-    Ok(results)
+    let holiday_metadata = if matches!(&rule.frequency, Frequency::Weekdays) {
+        holidays
+    } else {
+        None
+    };
+    Ok(ExpandedDates {
+        dates: results,
+        holiday_country_code: holiday_metadata.map(|calendar| calendar.country_code.clone()),
+        holiday_subdivision_code: holiday_metadata.and_then(|calendar| calendar.subdivision_code.clone()),
+        holiday_dataset_version: holiday_metadata.map(|calendar| calendar.dataset_version.clone()),
+    })
 }
 
 fn is_candidate(
@@ -272,7 +337,7 @@ fn is_candidate(
     date: NaiveDate,
     monthly_policy: MonthlyMissingDayPolicy,
     leap_policy: LeapDayPolicy,
-    holidays: Option<&HashSet<NaiveDate>>,
+    holidays: Option<&HolidayCalendar>,
 ) -> Result<bool, RecurrenceError> {
     let weekday = date.weekday();
     Ok(match frequency {
@@ -307,7 +372,7 @@ fn is_candidate(
             } else { false }
         }
         Frequency::Weekdays => matches!(weekday, ChronoWeekday::Mon | ChronoWeekday::Tue | ChronoWeekday::Wed | ChronoWeekday::Thu | ChronoWeekday::Fri)
-            && !holidays.is_some_and(|dates| dates.contains(&date)),
+            && !holidays.is_some_and(|calendar| calendar.dates.contains(&date)),
         Frequency::Weekend => matches!(weekday, ChronoWeekday::Sat | ChronoWeekday::Sun),
     })
 }
