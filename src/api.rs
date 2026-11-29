@@ -1028,7 +1028,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 rusqlite::params![args.occurrence_id,now],
             ).map_err(|e| store_error(StoreError::from(e)))?;
             let after: String = transaction.query_row(
-                "SELECT json_object('occurrence_id',o.occurrence_id,'series_id',o.series_id,'recurrence_id',o.recurrence_id,'status',o.status,'start_at',COALESCE(oo.start_at,o.start_at),'end_at',COALESCE(oo.end_at,o.end_at),'due_at',COALESCE(oo.due_at,o.due_at),'title',oo.title,'description',oo.description,'excluded',EXISTS(SELECT 1 FROM recurrence_exdates x WHERE x.series_id=o.series_id AND x.recurrence_id=o.recurrence_id)) FROM occurrences o LEFT JOIN occurrence_overrides oo ON oo.occurrence_id=o.occurrence_id WHERE o.occurrence_id=?1",
+                "SELECT json_object('occurrence_id',o.occurrence_id,'series_id',o.series_id,'recurrence_id',o.recurrence_id,'status',o.status,'start_at',COALESCE(oo.start_at,o.start_at),'end_at',COALESCE(oo.end_at,o.end_at),'due_at',COALESCE(oo.due_at,o.due_at),'title',oo.title,'description',oo.description,'excluded',CASE WHEN EXISTS(SELECT 1 FROM recurrence_exdates x WHERE x.series_id=o.series_id AND x.recurrence_id=o.recurrence_id) THEN json('true') ELSE json('false') END) FROM occurrences o LEFT JOIN occurrence_overrides oo ON oo.occurrence_id=o.occurrence_id WHERE o.occurrence_id=?1",
                 [&args.occurrence_id], |row| row.get(0)
             ).map_err(|e| store_error(StoreError::from(e)))?;
             transaction.execute(
