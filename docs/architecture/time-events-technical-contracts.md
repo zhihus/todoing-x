@@ -75,6 +75,17 @@
 - API `store.info` возвращает `region` и предупреждает при изменении системного country/subdivision baseline; настройки региона проекта не меняются автоматически.
 - Ограничение первого этапа: явная независимая региональная настройка реализована нативно для Windows. На Linux/macOS текущий источник — locale, поэтому он остаётся кандидатом и требует явного подтверждения через init-параметры. Нативные адаптеры этих ОС и полноценная валидация списка ISO 3166-2 остаются незавершёнными.
 
+### 1.7 Agenda, busy intervals и overlap
+
+- API: `schedule.agenda`, `schedule.busy`, `schedule.overlaps`. Query bounds и proposed timed bounds — RFC3339 instants, полуоткрытый диапазон `[start,end)`; `start < end`.
+- Активные `calendar_events` всегда busy. Task busy только при `tasks.time_blocking=1`; новое поле добавляется миграцией 0006, default `0`. `task.temporal.set` принимает необязательный `time_blocking`; если поле опущено, текущее значение сохраняется. `true` допускается только при полном timed/all-day диапазоне.
+- Tasks с `outcome IS NULL` и `archived_at IS NULL` считаются активными. События — только `status='active'`. Occurrences — только `pending/in_progress`, с активным родителем; override применяется к occurrence. Если у сущности есть recurrence series, master не дублирует occurrences в agenda.
+- Timed интервалы разбираются как RFC3339 и сравниваются как UTC instants. All-day `[start_date,end_date)` преобразуется в UTC через local midnight в timezone сущности и общий `resolve_local_datetime`; длительность учитывает DST.
+- Busy/overlap: `a.start < b.end && b.start < a.end`. Соприкосновение `a.end == b.start` не является конфликтом. Deadline-only без start/end не создаёт busy interval.
+- Agenda включает активные scheduled tasks/events и материализованные occurrences, сортировка детерминирована по start instant, затем kind и stable ID. Каждый элемент содержит стабильный task/event/occurrence reference.
+- Create/update события и `task.temporal.set` для blocking task выполняют overlap query в той же транзакции. Изменение всегда сохраняется; ответ содержит `warning` и полный `conflicts[]`. Исключается изменяемый entity/occurrence. Запрет конфликтов не вводится.
+- Recurrence expansion/materialization — отдельный этап. Query слой читает materialized `occurrences` и `occurrence_overrides`, не генерирует новые occurrences самостоятельно.
+
 ## 2. Праздничный календарь
 
 - Источник первого релиза — Nager.Date Community API v4; лицензия проекта-источника MIT. Загружаются только праздники типа `Public`; банковские, школьные и иные типы не исключаются.
