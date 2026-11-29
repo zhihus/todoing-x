@@ -714,6 +714,23 @@ mod tests {
     }
 
     #[test]
+    fn failed_refresh_keeps_the_previous_current_pointer() {
+        let root = tempfile::tempdir().unwrap();
+        install_dataset(root.path(), parse(None)).unwrap();
+        let pointer_path = cache_directory(root.path(), "ES", None, 2026).join("current.json");
+        let before = fs::read(&pointer_path).unwrap();
+        let invalid = PAYLOAD.replace("\\"countryCode\\":\\"ES\\"", "\\"countryCode\\":\\"PT\\"");
+        assert_eq!(
+            refresh_from_payload(root.path(), "ES", None, 2026, invalid.as_bytes())
+                .unwrap_err()
+                .code(),
+            "holiday.dataset_invalid"
+        );
+        assert_eq!(fs::read(&pointer_path).unwrap(), before);
+        assert!(load_current_dataset(root.path(), "ES", None, 2026).is_ok());
+    }
+
+    #[test]
     fn corrupt_cache_pointer_is_rejected() {
         let root = tempfile::tempdir().unwrap();
         let dataset = parse(None);
