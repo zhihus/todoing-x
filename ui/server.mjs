@@ -102,7 +102,13 @@ app.addHook("onRequest", async (request, reply) => {
   if (origin) {
     let url;
     try { url = new URL(origin); } catch { return reply.code(403).send({ error: "Invalid Origin" }); }
-    if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    const allowedOrigins = new Set([
+      "http://127.0.0.1:5173",
+      "http://localhost:5173",
+      `http://127.0.0.1:${port}`,
+      `http://localhost:${port}`
+    ]);
+    if (!allowedOrigins.has(origin)) {
       return reply.code(403).send({ error: "Cross-origin request rejected" });
     }
   }
