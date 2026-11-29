@@ -49,6 +49,12 @@ The importer MUST use a stable source record ID when present. Otherwise it MUST 
 
 The importer MUST accept UTF-8 input and MUST NOT guess missing dates, times or timezones. It MUST preview all accepted records and report each rejected or ambiguous line with its line number and reason. The source file MUST remain unchanged. The exact accepted line grammar is limited to DAILY time, WEEKDAYS time, WEEKEND time, MONTHLY day/time, and one-off ISO date/time entries with recipient/chat lists. The importer implementation MUST be tested using synthetic fixtures for every supported form and malformed input.
 
+#### Scenario: Reject invalid UTF-8 input
+
+- **WHEN** an input file contains bytes that are not valid UTF-8
+- **THEN** the importer rejects the file with a clear encoding error
+- **AND** does not import records or modify the source file
+
 
 ### Requirement: Never infer undocumented legacy syntax
 
