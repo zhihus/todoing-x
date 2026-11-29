@@ -137,29 +137,79 @@ A yearly rule for 29 February MUST ask the user what to do in non-leap years. Th
 - **AND** preselects 28 February
 - **AND** persists the user's selected policy
 
+### Requirement: Separate single-occurrence overrides from series edits
+
+The system MUST use `recurrence.occurrence.override` as the sole immediate mutation operation for editing one existing occurrence. This operation MUST preserve the original recurrence ID, MUST NOT change the series rule or any other occurrence, and MUST apply the existing lifecycle, date-shape, audit and idempotency rules.
+
+Series-definition changes MUST use `recurrence.series.edit.preview` followed by `recurrence.series.edit.commit`. These operations MUST support only `this_and_following` and `series` scopes; a single-occurrence scope MUST NOT be exposed by this API because it is already handled by the override operation.
+
+#### Scenario: Edit one occurrence without changing the series
+
+- **WHEN** a client invokes `recurrence.occurrence.override` for one mutable occurrence
+- **THEN** only that occurrence's effective attributes are changed
+- **AND** its original recurrence ID is retained
+- **AND** the series definition and all other occurrences remain unchanged
+- **AND** the mutation is atomic, idempotent and appended to occurrence history
+
+#### Scenario: Reject override of immutable lifecycle states
+
+- **WHEN** a client attempts to override an occurrence in `completed`, `skipped` or `in_progress` state
+- **THEN** the operation is rejected without mutation
+- **AND** the occurrence and its history remain unchanged
+
+#### Scenario: Preview a series edit without side effects
+
+- **WHEN** a client requests a preview for `this_and_following` or `series` scope
+- **THEN** the preview returns a deterministic preview ID, current-state fingerprint, effective boundary and bounded preserved/new occurrence sets
+- **AND** it does not update the series, materialize occurrences or alter alarms/deliveries
+
+#### Scenario: Commit only the exact previewed proposal
+
+- **WHEN** a client commits with the preview ID and the exact canonical inputs returned/used for preview
+- **THEN** the system recomputes the preview inside an IMMEDIATE transaction
+- **AND** applies only the series-definition change if the fingerprint and affected set still match
+- **AND** records the series change in the same transaction's audit
+
+#### Scenario: Reject stale preview
+
+- **WHEN** relevant series, occurrence, override or EXDATE state changes after preview
+- **AND** the client submits the old preview
+- **THEN** the API returns `recurrence.preview_stale`
+- **AND** no series, occurrence, alarm or delivery data is mutated
+
 ### Requirement: Apply series edits prospectively
 
-The system MUST support editing one occurrence, the selected occurrence and subsequent occurrences, or the whole series. For a chain edit, the client MUST allow the user to select an effective boundary date. Occurrences on or before that date MUST remain unchanged; the new recurrence rule MUST apply starting with the first occurrence after that boundary. Existing occurrences before the boundary MUST NOT be silently regenerated or moved. Completed occurrence history MUST remain immutable.
+A series edit MUST support changing the selected occurrence and subsequent recurrence candidates, or the whole series. For `this_and_following`, the boundary MUST be the original recurrence ID of the last candidate that remains under the old rule, not an ambiguous timestamp. The new rule's DTSTART MUST be the first valid matching candidate strictly after that boundary in the series timezone. For `series`, the new rule starts from the original DTSTART.
+
+All already materialized occurrences MUST remain pinned at their current dates and attributes, including materialized occurrences after a `this_and_following` boundary. Completed, skipped and in-progress occurrence state/history MUST remain immutable. No physical occurrence deletion or implicit occurrence remapping is allowed. The new rule generates only not-yet-materialized recurrence identities within the bounded evaluation window. If identity mapping, collision handling or full bounded evaluation is ambiguous, return structured `needs_input` with `mutation_applied: false`.
 
 #### Scenario: Edit the whole series
 
-- **WHEN** a user edits the whole recurring series
-- **THEN** the new recurrence rule is used for occurrences that have not yet been materialized
-- **AND** already materialized, incomplete future occurrences remain unchanged
-- **AND** completed occurrences and their history remain unchanged
+- **WHEN** a user previews and commits a whole-series edit
+- **THEN** the new rule is used for not-yet-materialized occurrences from the original DTSTART
+- **AND** every already materialized occurrence, override, EXDATE and planned delivery remains unchanged
+- **AND** completed occurrence history remains unchanged
 
-#### Scenario: Change a series from a selected date
+#### Scenario: Change a series from a selected recurrence boundary
 
-- **WHEN** a weekly task is scheduled on Mondays and the user chooses to change the chain to Tuesdays starting after December 14
-- **THEN** all occurrences through December 14 remain unchanged
-- **AND** the new Tuesday rule applies from the next occurrence after December 14
-- **AND** the system shows which existing and future occurrences will be affected before committing the change
+- **WHEN** a weekly task is scheduled on Mondays and the user selects the original Monday recurrence ID for December 14 as the last unchanged occurrence
+- **THEN** all original recurrence identities through December 14 remain unchanged
+- **AND** the new rule begins with the first valid matching candidate strictly after December 14
+- **AND** already materialized occurrences after December 14 remain pinned on their existing dates
+- **AND** the preview identifies pinned occurrences and newly generated candidates before commit
 
 #### Scenario: Preserve materialized occurrences after a series edit
 
 - **WHEN** a weekly task has materialized pending occurrences on December 7, 14 and 21, and the user changes its rule from Monday to Wednesday
 - **THEN** the pending occurrences on December 7, 14 and 21 remain scheduled on those Mondays
-- **AND** subsequent not-yet-materialized occurrences are generated on Wednesdays after the preserved occurrences
+- **AND** subsequent not-yet-materialized occurrences are generated on Wednesdays after the preserved materialized horizon
+- **AND** no duplicate occurrence identity is created
+
+#### Scenario: Preserve planned deliveries
+
+- **WHEN** a materialized occurrence has one or more planned deliveries before a series edit
+- **THEN** the edit leaves those delivery rows, recipient snapshots, scheduled times and idempotency keys unchanged
+- **AND** the edit does not reschedule or cancel those deliveries
 
 ### Requirement: Expand recurrence in bounded windows
 
