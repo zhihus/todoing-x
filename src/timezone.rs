@@ -139,7 +139,6 @@ fn find_valid_local(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
 
     fn local(value: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S").unwrap()
