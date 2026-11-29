@@ -429,6 +429,54 @@ mod tests {
     }
 
     #[test]
+    fn dtstart_is_only_an_occurrence_when_it_matches_the_rule() {
+        let dates = expand(
+            "WEEKLY;BYDAY=MO;COUNT=2",
+            "2026-12-02",
+            "2026-12-20",
+            &[],
+            MonthlyMissingDayPolicy::Ask,
+            LeapDayPolicy::Ask,
+            None,
+        )
+        .unwrap();
+        assert_eq!(dates.dates, vec![date("2026-12-07"), date("2026-12-14")]);
+    }
+
+    #[test]
+    fn date_only_expansion_rejects_instant_until_without_timezone_resolution() {
+        let rule = RecurrenceRule::parse("DAILY;UNTIL=2026-12-03T10:00:00Z").unwrap();
+        let error = expand_dates(
+            &rule,
+            date("2026-12-01"),
+            date("2026-12-01"),
+            date("2026-12-05"),
+            &HashSet::new(),
+            MonthlyMissingDayPolicy::Ask,
+            LeapDayPolicy::Ask,
+            None,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "recurrence.invalid_boundary");
+    }
+
+    #[test]
+    fn monthly_day_28_is_literal_and_never_means_last_day() {
+        let dates = expand(
+            "MONTHLY;BYMONTHDAY=28;COUNT=3",
+            "2027-01-28",
+            "2027-04-30",
+            &[],
+            MonthlyMissingDayPolicy::Ask,
+            LeapDayPolicy::Ask,
+            None,
+        )
+        .unwrap();
+        assert_eq!(dates.dates, vec![date("2027-01-28"), date("2027-02-28"), date("2027-03-28")]);
+    }
+
+    #[test]
     fn until_is_inclusive() {
         let dates = expand("DAILY;UNTIL=2026-12-03", "2026-12-01", "2026-12-10", &[],
             MonthlyMissingDayPolicy::Ask, LeapDayPolicy::Ask, None).unwrap();
