@@ -3051,7 +3051,8 @@ mod contract_tests {
         let root = setup_project();
         let cases: Vec<Value> = serde_json::from_str(include_str!(
             "../tests/fixtures/api-v1-legacy-contract.json"
-        )).expect("legacy API v1 contract fixture");
+        ))
+        .expect("legacy API v1 contract fixture");
 
         for case in cases {
             let request: Request = serde_json::from_value(case["request"].clone())
@@ -3069,12 +3070,12 @@ mod contract_tests {
                 request_id: request_id.clone(),
                 ok: true,
                 data,
-            }).unwrap();
+            })
+            .unwrap();
             assert_eq!(response["api_version"], 1);
             assert_eq!(response["ok"], true);
             assert_eq!(response["request_id"], request_id.unwrap());
             assert!(response.get("data").is_some());
         }
     }
-
 }
