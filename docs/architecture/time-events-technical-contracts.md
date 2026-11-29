@@ -42,7 +42,7 @@
 - Cache path: `.todoing/holidays/{country}/{subdivision-or-_}/{year}/`; `versions/{sha256}.json` хранит неизменяемый dataset с исходным JSON payload, normalized dates, source, fetched_at и full-year coverage. `current.json` содержит версию и SHA-256 сериализованного cache-файла.
 - Dataset version — SHA-256 исходного ответа. Cache-файл проверяет SHA-256 payload; pointer проверяет SHA-256 cache-файла. Новая версия сохраняется до атомарной замены pointer; прежние версии не удаляются. Ошибка загрузки/валидации не меняет current pointer.
 - HTTP: только фиксированный HTTPS host без redirects, timeout 20 секунд, response cap 1 MiB. Любые country/year/date/subdivision mismatches и некорректная применимость — invalid dataset. Успешный пустой Public-набор допустим как полное покрытие года; cache miss или неподтверждённое покрытие — `holiday.coverage_missing`.
-- `store.info` возвращает `holiday_datasets` с country/subdivision/year, dataset version, fetched_at, coverage и количеством дат. Runtime получает локальный `HolidayCalendar`; сеть не используется.
+- `store.info` возвращает `holiday_datasets` с country/subdivision/year, dataset version, fetched_at, coverage и количеством дат. Runtime получает локальный `HolidayCalendar`; сеть не используется. Для окна, пересекающего несколько календарных лет, runtime объединяет локальные datasets каждого года; отсутствие хотя бы одного года возвращает `holiday.coverage_missing`, composite version — SHA-256 упорядоченного списка годовых версий.
 
 ### 1.3 DST и календарные крайние случаи
 
