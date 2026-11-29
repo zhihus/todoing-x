@@ -1295,7 +1295,7 @@ fn run_sqlite(cli: Cli) {
                 "schema_version": report.schema_version,
                 "api_version": 1,
                 "timezone_id": report.timezone_id.clone(),
-                "region_detection": report.region_detection
+                "region_detection": report.region_detection.clone()
             }),
             format!(
                 "Initialized Todoing project {} (schema {}, timezone {}; region status: {:?})",
