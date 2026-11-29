@@ -61,8 +61,7 @@ impl HolidayCalendar {
             || self.dataset_version.trim().is_empty()
             || self.covered_from > self.covered_through
             || self.subdivision_code.as_ref().is_some_and(|code| {
-                !code.starts_with(&format!("{}-", self.country_code))
-                    || code.len() <= self.country_code.len() + 1
+                !crate::region::is_iso_subdivision_code(&self.country_code, code)
             })
             || self.dates.iter().any(|date| {
                 *date < self.covered_from || *date > self.covered_through
