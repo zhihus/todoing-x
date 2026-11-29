@@ -5255,6 +5255,42 @@ mod contract_tests {
             "2027-03-28"
         );
         assert_eq!(new_series["series"]["recurrence_rule"], "WEEKLY;BYDAY=MO");
+
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "INSERT INTO recurrence_exdates(series_id, recurrence_id, created_at)
+             VALUES ('series-edit-following', '2027-04-05', '2027-03-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        drop(connection);
+        let expanded = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.expand",
+                json!({
+                    "series_id":new_series_id,
+                    "range_start":"2027-03-29",
+                    "range_end":"2027-04-15"
+                }),
+            ),
+            root.path(),
+        ).unwrap();
+        assert_eq!(expanded["materialized_count"], 1);
+        assert_eq!(expanded["preserved_count"], 1);
+        assert_eq!(expanded["occurrences"][0]["recurrence_id"], "2027-04-12");
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+        let root_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM occurrences WHERE series_id='series-edit-following'",
+            [], |row| row.get(0)
+        ).unwrap();
+        let child_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM occurrences WHERE series_id=?1",
+            [new_series_id], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(root_count, 5);
+        assert_eq!(child_count, 1);
     }
 
     #[test]
