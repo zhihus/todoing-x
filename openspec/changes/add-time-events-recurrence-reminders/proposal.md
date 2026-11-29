@@ -46,7 +46,7 @@ This proposal expands Todoing from a task-only store into a project-local task a
 ## Accepted decisions
 
 - **Timezone discovery:** detect the user's country/region settings and current timezone from the operating system during project initialization. Use the OS timezone identifier, mapped to an IANA TZID, as the authoritative source for local time rules. Use the IANA timezone database so region-specific rules apply where they differ from country-wide assumptions. Do not hard-code a country or timezone. If the OS settings do not identify a reliable timezone, ask the user instead of guessing.
-- **DST:** apply the transition rules of the detected IANA TZID, including regional exceptions. The exact deterministic resolution of nonexistent and ambiguous local wall times remains an implementation contract to specify and test; do not infer it from country alone.
+- **DST:** apply the transition rules of the detected IANA TZID, including regional exceptions. For a nonexistent local wall time, shift forward by the size of the gap; for an ambiguous local wall time, choose the first occurrence. Use the selected IANA TZID's regional TZDB rules.
 - **Recurring tasks:** one logical task/series in the user-facing interface, with separate occurrence instances internally. Each occurrence has its own status and history. Completing, skipping or rescheduling one occurrence does not complete or alter other occurrences or the recurrence rule unless the user explicitly edits the series.
 - **Conflicts:** allow overlapping schedule items and return a warning with conflict details. Keep conflict detection/reporting separable so the algorithm can be refined later; do not reject creation by default.
 - **Recovery after downtime:** do not replay every stale reminder individually. Send one separate recovery summary per recipient, reporting the count of missed reminders and the reason(s) they were missed. Preserve individual missed-delivery records for audit.
@@ -66,7 +66,7 @@ This proposal expands Todoing from a task-only store into a project-local task a
 
 The following decisions supplement and, where contradictory, supersede the earlier provisional wording in this proposal. The complete numbered register is `docs/architecture/time-events-decisions.md`.
 
-- The project timezone is detected from OS timezone and country/region settings at initialization and mapped to IANA TZID. An OS timezone change later only raises a warning; the project timezone changes only by explicit user action.
+- At initialization, detect OS timezone and country/region settings and map to IANA TZID. If mapping is unreliable, ask rather than guess. A later OS timezone change only raises a warning; the project timezone changes only by explicit user action.
 - DST gaps shift local wall time forward by the gap; DST overlaps choose the first occurrence. Apply regional IANA TZDB rules.
 - For monthly days 29–31, ask whether a missing date means the month's last day; day 28 always means literal day 28. For annual 29 February, ask what to do in non-leap years; default choice is 28 February, with 1 March and skip also available.
 - A recurring series remains one UI item with independent internal occurrences. Series edits affect future occurrences; completed history is immutable.
