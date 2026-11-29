@@ -15,6 +15,7 @@ Architecture and product decisions are closed in `docs/architecture/time-events-
 - [ ] Add recovery-window, summary aggregation, atomic watermark and duplicate-summary prevention tests.
 - [ ] Add concurrent tick, atomic claim, lease expiry and stale-claim fencing tests.
 - [ ] Add crash/restart, retry schedule/classification, sink timeout, fallback and delivery-audit tests.
+- [x] Add pre-upgrade SQLite backup-gate tests for schema transitions v1→v2 and v2→v3, including backup manifests and integrity metadata. Verified in CI on Windows and Linux.
 - [ ] Add SQLite v3-to-v4 migration, backup-gate failure, restart, checksum-mismatch and data-preservation tests.
 - [ ] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry.
 - [ ] Add authorization, OS actor identity, ACL and secret-redaction tests.
@@ -22,7 +23,8 @@ Architecture and product decisions are closed in `docs/architecture/time-events-
 
 ### 2. Implementation
 
-- [ ] Implement the verified SQLite Online Backup pre-upgrade gate, additive schema v4 migrations and required indexes.
+- [x] Implement the pre-upgrade SQLite Online Backup gate for existing schema transitions v1→v2 and v2→v3. Verified in CI on Windows and Linux.
+- [ ] Implement additive schema v4 migrations and required indexes.
 - [ ] Implement task temporal fields, first-class calendar events and participant/recipient records.
 - [ ] Implement OS timezone/country/region discovery, OS-to-IANA mapping, timezone conversion and all-day date semantics.
 - [ ] Implement recurrence parsing/expansion, stable occurrence identity, exceptions, overrides and series-edit preview/behavior.
