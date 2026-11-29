@@ -25,7 +25,7 @@
 | Operation | Required args | Optional args | Result |
 |---|---|---|---|
 | store.init | none | none | project_id, schema_version, API version; initializes a new store using the envelope project_id. |
-| store.info | none | none | project_id, schema_version, API version, task count. |
+| store.info | none | none | project_id, schema_version, API version, task count, timezone/system-region status and installed holiday dataset coverage/version metadata. |
 | store.verify | none | deep (boolean, default true) | integrity status and structured diagnostics. |
 | store.migrate | none | dry_run (boolean, default false) | migration report, imported count, warnings; requires legacy store and no active target DB. |
 | store.snapshot | output_path (non-empty string) | overwrite (boolean, default false) | verified snapshot path, byte size, checksum. |
