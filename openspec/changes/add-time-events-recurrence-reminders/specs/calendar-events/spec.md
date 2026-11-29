@@ -47,3 +47,14 @@ An event MAY contain participants with stable local IDs, display labels and opti
 - **WHEN** a client creates or updates an event with participants
 - **THEN** the system preserves participant order and routing data
 - **AND** does not send messages to participants
+
+
+### Requirement: Preserve event schedule and delivery lifecycle on edits
+
+Moving an event MUST recalculate its pending alarm deliveries. Cancelling an event MUST cancel unsent deliveries while preserving delivered messages and audit history. Recipient changes MUST affect only future deliveries; existing delivery records retain their recipient snapshot.
+
+#### Scenario: Cancel an event with pending alarms
+
+- **WHEN** an event is cancelled before its alarms are delivered
+- **THEN** pending unsent deliveries are marked cancelled
+- **AND** delivered records and event history remain unchanged
