@@ -109,6 +109,53 @@ struct UpdatePatch {
     body: Option<String>,
 }
 
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskTemporalArgs {
+    task_id: i64,
+    #[serde(default)] start_at: Option<String>,
+    #[serde(default)] due_at: Option<String>,
+    #[serde(default)] timezone_id: Option<String>,
+    #[serde(default)] all_day: bool,
+    #[serde(default)] start_date: Option<String>,
+    #[serde(default)] due_date: Option<String>,
+    #[serde(default)] duration_seconds: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventParticipantInput {
+    participant_id: String,
+    display_label: String,
+    #[serde(default)] routing_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventWriteArgs {
+    event_id: String,
+    title: String,
+    #[serde(default)] description: String,
+    timezone_id: String,
+    #[serde(default)] start_at: Option<String>,
+    #[serde(default)] end_at: Option<String>,
+    #[serde(default)] start_date: Option<String>,
+    #[serde(default)] end_date: Option<String>,
+    #[serde(default)] participants: Vec<EventParticipantInput>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventIdArgs { event_id: String }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventListArgs {
+    #[serde(default)] include_cancelled: bool,
+    #[serde(default)] limit: Option<usize>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StatusArgs {
@@ -400,7 +447,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "store.snapshot",
         "store.snapshot.verify",
         "store.snapshot.restore",
-        "task.create",
+        "task.temporal.set",\n        "calendar.event.create",\n        "calendar.event.update",\n        "calendar.event.get",\n        "calendar.event.list",\n        "calendar.event.cancel",\n        "task.create",
         "task.list",
         "task.get",
         "task.archive",
@@ -539,6 +586,119 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             Ok(
                 json!({"integrity_check": report.integrity_check, "foreign_key_violations": report.foreign_key_violations, "schema_version": report.schema_version, "deep": args.deep}),
             )
+        }
+
+        "task.temporal.set" => {
+            let args: TaskTemporalArgs = parse_args(request.args).map_err(invalid)?;
+            let task_id = id(args.task_id).map_err(|error| invalid(error.to_string()))?;
+            repository.get(task_id).map_err(store_error)?;
+            let has_instant = args.start_at.is_some() || args.due_at.is_some();
+            let has_date = args.start_date.is_some() || args.due_date.is_some();
+            if has_instant == has_date || args.timezone_id.as_deref().is_none_or(str::is_empty)
+                || (args.all_day != has_date)
+                || args.duration_seconds.is_some_and(|v| v <= 0)
+                || (args.start_at.is_some() != args.due_at.is_some())
+                || (args.start_date.is_some() != args.due_date.is_some())
+            {
+                return Err(invalid("Temporal fields must be either a complete timed range or an all-day date range, with timezone_id; duration_seconds must be positive".into()));
+            }
+            if let (Some(start), Some(end)) = (&args.start_at, &args.due_at) {
+                if chrono::DateTime::parse_from_rfc3339(start).is_err()
+                    || chrono::DateTime::parse_from_rfc3339(end).is_err()
+                    || start >= end {
+                    return Err(invalid("start_at and due_at must be ordered RFC3339 timestamps".into()));
+                }
+            }
+            if let (Some(start), Some(end)) = (&args.start_date, &args.due_date) {
+                if chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d").is_err()
+                    || chrono::NaiveDate::parse_from_str(end, "%Y-%m-%d").is_err()
+                    || start >= end {
+                    return Err(invalid("start_date and due_date must be ordered ISO dates".into()));
+                }
+            }
+            let mut connection = store.connection().map_err(store_error)?;
+            let tx = connection.transaction().map_err(|e| store_error(e.into()))?;
+            tx.execute("UPDATE tasks SET start_at=?1,due_at=?2,timezone_id=?3,all_day=?4,start_date=?5,due_date=?6,duration_seconds=?7,updated_at=?8 WHERE task_id=?9",
+                rusqlite::params![args.start_at,args.due_at,args.timezone_id,args.all_day as i64,args.start_date,args.due_date,args.duration_seconds,chrono::Utc::now().to_rfc3339(),task_id.get()])
+                .map_err(|e| store_error(e.into()))?;
+            let temporal = json!({"start_at":args.start_at,"due_at":args.due_at,"timezone_id":args.timezone_id,"all_day":args.all_day,"start_date":args.start_date,"due_date":args.due_date,"duration_seconds":args.duration_seconds});
+            tx.execute("INSERT INTO operation_history(task_id,actor_id,occurred_at,operation,requested_json,outcome) VALUES (?1,?2,?3,'task.temporal.set',?4,'succeeded')",
+                rusqlite::params![task_id.get(),actor.actor_id().as_str(),chrono::Utc::now().to_rfc3339(),temporal.to_string()])
+                .map_err(|e| store_error(e.into()))?;
+            tx.commit().map_err(|e| store_error(e.into()))?;
+            Ok(json!({"task_id":task_id,"temporal":temporal}))
+        }
+        "calendar.event.create" | "calendar.event.update" => {
+            let args: EventWriteArgs = parse_args(request.args).map_err(invalid)?;
+            if args.event_id.trim().is_empty() || args.event_id.len()>128 || args.title.trim().is_empty()
+                || args.title.len()>512 || args.timezone_id.trim().is_empty() || args.timezone_id.len()>128
+                || args.participants.iter().any(|p| p.participant_id.trim().is_empty() || p.participant_id.len()>128 || p.display_label.trim().is_empty() || p.display_label.len()>256)
+            { return Err(invalid("Invalid event identity, title, timezone or participant".into())); }
+            let timed=args.start_at.is_some() && args.end_at.is_some() && args.start_date.is_none() && args.end_date.is_none();
+            let dated=args.start_date.is_some() && args.end_date.is_some() && args.start_at.is_none() && args.end_at.is_none();
+            if !timed && !dated { return Err(invalid("Event must have either start_at/end_at or start_date/end_date".into())); }
+            if timed {
+                let start=chrono::DateTime::parse_from_rfc3339(args.start_at.as_deref().unwrap()).map_err(|_| invalid("start_at must be RFC3339".into()))?;
+                let end=chrono::DateTime::parse_from_rfc3339(args.end_at.as_deref().unwrap()).map_err(|_| invalid("end_at must be RFC3339".into()))?;
+                if start>=end { return Err(invalid("Event end must be after start".into())); }
+            } else {
+                let start=chrono::NaiveDate::parse_from_str(args.start_date.as_deref().unwrap(),"%Y-%m-%d").map_err(|_| invalid("start_date must be ISO date".into()))?;
+                let end=chrono::NaiveDate::parse_from_str(args.end_date.as_deref().unwrap(),"%Y-%m-%d").map_err(|_| invalid("end_date must be ISO date".into()))?;
+                if start>=end { return Err(invalid("Event end date must be after start date".into())); }
+            }
+            let mut connection=store.connection().map_err(store_error)?;
+            let tx=connection.transaction().map_err(|e| store_error(e.into()))?;
+            let before: Option<String>=tx.query_row("SELECT json_object('event_id',event_id,'title',title,'description',description,'start_at',start_at,'end_at',end_at,'start_date',start_date,'end_date',end_date,'timezone_id',timezone_id,'status',status) FROM calendar_events WHERE event_id=?1",[&args.event_id],|row|row.get(0)).optional().map_err(|e|store_error(e.into()))?;
+            let operation=if request.operation=="calendar.event.create" {"created"} else {"updated"};
+            if operation=="created" && before.is_some() { return Err(ApiError{code:"event_already_exists",message:"Calendar event already exists".into(),retryable:false,details:json!({})}); }
+            if operation=="updated" && before.is_none() { return Err(ApiError{code:"event_not_found",message:"Calendar event not found".into(),retryable:false,details:json!({})}); }
+            tx.execute("INSERT INTO calendar_events(event_id,title,description,start_at,end_at,start_date,end_date,timezone_id,status,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,'active',?9,?9) ON CONFLICT(event_id) DO UPDATE SET title=excluded.title,description=excluded.description,start_at=excluded.start_at,end_at=excluded.end_at,start_date=excluded.start_date,end_date=excluded.end_date,timezone_id=excluded.timezone_id,updated_at=excluded.updated_at",
+                rusqlite::params![args.event_id,args.title,args.description,args.start_at,args.end_at,args.start_date,args.end_date,args.timezone_id,chrono::Utc::now().to_rfc3339()])
+                .map_err(|e|store_error(e.into()))?;
+            if operation=="updated" { tx.execute("DELETE FROM calendar_event_participants WHERE event_id=?1",[&args.event_id]).map_err(|e|store_error(e.into()))?; }
+            for (position,p) in args.participants.iter().enumerate() {
+                tx.execute("INSERT INTO calendar_event_participants(participant_id,event_id,display_label,routing_key,position,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?6)",
+                    rusqlite::params![p.participant_id,args.event_id,p.display_label,p.routing_key,position as i64,chrono::Utc::now().to_rfc3339()])
+                    .map_err(|e|store_error(e.into()))?;
+            }
+            let after=json!({"event_id":args.event_id,"title":args.title,"description":args.description,"start_at":args.start_at,"end_at":args.end_at,"start_date":args.start_date,"end_date":args.end_date,"timezone_id":args.timezone_id,"participants":args.participants.iter().map(|p|json!({"participant_id":p.participant_id,"display_label":p.display_label,"routing_key":p.routing_key})).collect::<Vec<_>>()});
+            tx.execute("INSERT INTO calendar_event_history(event_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,?3,?4,?5,?6)",
+                rusqlite::params![args.event_id,actor.actor_id().as_str(),operation,chrono::Utc::now().to_rfc3339(),before,after.to_string()])
+                .map_err(|e|store_error(e.into()))?;
+            tx.commit().map_err(|e|store_error(e.into()))?;
+            Ok(json!({"event":after}))
+        }
+        "calendar.event.get" | "calendar.event.cancel" => {
+            let args: EventIdArgs=parse_args(request.args).map_err(invalid)?;
+            let mut connection=store.connection().map_err(store_error)?;
+            let tx=connection.transaction().map_err(|e|store_error(e.into()))?;
+            let event: Option<String>=tx.query_row("SELECT json_object('event_id',event_id,'title',title,'description',description,'start_at',start_at,'end_at',end_at,'start_date',start_date,'end_date',end_date,'timezone_id',timezone_id,'status',status,'created_at',created_at,'updated_at',updated_at) FROM calendar_events WHERE event_id=?1",[&args.event_id],|row|row.get(0)).optional().map_err(|e|store_error(e.into()))?;
+            let Some(event)=event else { return Err(ApiError{code:"event_not_found",message:"Calendar event not found".into(),retryable:false,details:json!({})}); };
+            if request.operation=="calendar.event.cancel" {
+                tx.execute("UPDATE calendar_events SET status='cancelled',updated_at=?1 WHERE event_id=?2",rusqlite::params![chrono::Utc::now().to_rfc3339(),args.event_id]).map_err(|e|store_error(e.into()))?;
+                let after: String=tx.query_row("SELECT json_object('event_id',event_id,'status',status) FROM calendar_events WHERE event_id=?1",[&args.event_id],|row|row.get(0)).map_err(|e|store_error(e.into()))?;
+                tx.execute("INSERT INTO calendar_event_history(event_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'cancelled',?3,?4,?5)",rusqlite::params![args.event_id,actor.actor_id().as_str(),chrono::Utc::now().to_rfc3339(),event,after]).map_err(|e|store_error(e.into()))?;
+                tx.commit().map_err(|e|store_error(e.into()))?;
+                Ok(json!({"event":serde_json::from_str::<Value>(&after).unwrap_or(Value::Null)}))
+            } else {
+                let participants: Vec<Value> = {
+                    let mut stmt=tx.prepare("SELECT participant_id,display_label,routing_key,position FROM calendar_event_participants WHERE event_id=?1 ORDER BY position").map_err(|e|store_error(e.into()))?;
+                    stmt.query_map([&args.event_id],|row|Ok(json!({"participant_id":row.get::<_,String>(0)?,"display_label":row.get::<_,String>(1)?,"routing_key":row.get::<_,Option<String>>(2)?,"position":row.get::<_,i64>(3)?}))).map_err(|e|store_error(e.into()))?.collect::<Result<Vec<_>,_>>().map_err(|e|store_error(e.into()))?
+                };
+                tx.commit().map_err(|e|store_error(e.into()))?;
+                Ok(json!({"event":serde_json::from_str::<Value>(&event).unwrap_or(Value::Null),"participants":participants}))
+            }
+        }
+        "calendar.event.list" => {
+            let args: EventListArgs=parse_args(request.args).map_err(invalid)?;
+            if args.limit==Some(0) { return Err(invalid("limit must be positive".into())); }
+            let connection=store.connection().map_err(store_error)?;
+            let sql=if args.include_cancelled {"SELECT event_id,title,description,start_at,end_at,start_date,end_date,timezone_id,status,created_at,updated_at FROM calendar_events ORDER BY COALESCE(start_at,start_date),event_id"} else {"SELECT event_id,title,description,start_at,end_at,start_date,end_date,timezone_id,status,created_at,updated_at FROM calendar_events WHERE status='active' ORDER BY COALESCE(start_at,start_date),event_id"};
+            let mut stmt=connection.prepare(sql).map_err(|e|store_error(e.into()))?;
+            let rows=stmt.query_map([],|row|Ok(json!({"event_id":row.get::<_,String>(0)?,"title":row.get::<_,String>(1)?,"description":row.get::<_,String>(2)?,"start_at":row.get::<_,Option<String>>(3)?,"end_at":row.get::<_,Option<String>>(4)?,"start_date":row.get::<_,Option<String>>(5)?,"end_date":row.get::<_,Option<String>>(6)?,"timezone_id":row.get::<_,String>(7)?,"status":row.get::<_,String>(8)?,"created_at":row.get::<_,String>(9)?,"updated_at":row.get::<_,String>(10)?}))).map_err(|e|store_error(e.into()))?;
+            let mut events=rows.collect::<Result<Vec<_>,_>>().map_err(|e|store_error(e.into()))?;
+            if let Some(limit)=args.limit { events.truncate(limit); }
+            Ok(json!({"events":events}))
         }
         "task.create" => {
             let args: CreateArgs =
