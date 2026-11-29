@@ -1,5 +1,9 @@
 # Task scheduling
 
+## Purpose
+
+This capability adds optional scheduling to tasks while preserving the existing task lifecycle, versioning and history contracts.
+
 ## ADDED Requirements
 
 ### Requirement: Store temporal task attributes
