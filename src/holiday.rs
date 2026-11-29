@@ -461,9 +461,7 @@ fn validate_region(country_code: &str, subdivision_code: Option<&str>) -> Result
         return Err(HolidayError::InvalidDataset("invalid ISO 3166-1 alpha-2 country code".into()));
     }
     if subdivision_code.is_some_and(|code| {
-        !code.starts_with(&format!("{country_code}-"))
-            || code.len() <= country_code.len() + 1
-            || !code.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
+        !crate::region::is_iso_subdivision_code(country_code, code)
     }) {
         return Err(HolidayError::InvalidDataset("invalid ISO 3166-2 subdivision code".into()));
     }
