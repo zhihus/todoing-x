@@ -27,6 +27,17 @@
 - [ ] Add migration preservation tests for existing tasks, versions, history, locks and project identity.
 - [ ] Add Windows and Linux integration coverage for scheduler/process behavior.
 
+## Machine-client contract and tests
+
+- [ ] Add a dedicated OpenSpec capability for complete agent/API-client access to task, event, recurrence, alarm, recipient, schedule-query and delivery operations.
+- [ ] Define JSON schemas and contract tests for every machine operation, including delivery history and manual retry.
+- [ ] Define structured needs_input responses for decisions that cannot be safely defaulted; verify unresolved mutations have no side effects.
+- [ ] Define trusted actor context, client identity, audit fields and structured before/after change records.
+- [ ] Define request-level idempotency keys, payload mismatch behavior, retention and replay semantics; distinguish them from outbound delivery keys.
+- [ ] Define project-scoped authorization and the confirmation policy for sensitive operations; prevent arbitrary command execution and secret disclosure through ordinary API calls.
+- [ ] Verify agents can complete all supported workflows without interactive terminal input.
+- [ ] Keep agent registration, dispatch, heartbeat, agent-run lifecycle and orchestration out of scope.
+
 ## Implementation — only after decisions and tests are approved
 
 - [ ] Implement additive SQLite migrations and typed task/event recurrence relationships.
