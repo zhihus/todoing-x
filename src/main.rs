@@ -2035,7 +2035,9 @@ fn run_sqlite(cli: Cli) {
             HolidayCommands::Status => {
                 let report = todoing::holiday::list_project_calendars(&root)
                     .unwrap_or_else(|error| {
-                        cli_failure(json_output, error.code(), 2, error.to_string(), false)
+                        let exit = if matches!(error.code(), "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt") { 5 } else { 2 };
+                        let retryable = error.code() == "holiday.source_unavailable";
+                        cli_failure(json_output, error.code(), exit, error.to_string(), retryable)
                     });
                 let count = report.len();
                 cli_success(
