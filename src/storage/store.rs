@@ -843,7 +843,11 @@ fn persist_backup_file(temporary_path: TempPath, destination: &Path) -> Result<(
         const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
         #[link(name = "Kernel32")]
         unsafe extern "system" {
-            fn MoveFileExW(existing_file_name: *const u16, new_file_name: *const u16, flags: u32) -> i32;
+            fn MoveFileExW(
+                existing_file_name: *const u16,
+                new_file_name: *const u16,
+                flags: u32,
+            ) -> i32;
         }
 
         let source: Vec<u16> = temporary_path
@@ -859,9 +863,8 @@ fn persist_backup_file(temporary_path: TempPath, destination: &Path) -> Result<(
             .collect();
         // Same-volume MoveFileEx is atomic; WRITE_THROUGH makes the move durable
         // before returning. Omitting REPLACE_EXISTING preserves no-overwrite semantics.
-        let moved = unsafe {
-            MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH)
-        };
+        let moved =
+            unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH) };
         if moved == 0 {
             return Err(StoreError::Io(std::io::Error::last_os_error()));
         }
