@@ -17,7 +17,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
 const EXTENSIONS_SCHEMA: &str = include_str!("../../migrations/0003_task_references_reviews.sql");
-const CALENDAR_SCHEMA: &str = include_str!("../../migrations/0004_calendar_recurrence_delivery.sql");
+const CALENDAR_SCHEMA: &str =
+    include_str!("../../migrations/0004_calendar_recurrence_delivery.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -163,19 +164,28 @@ impl Store {
             params![initial_schema_checksum(), created_at],
         )?;
         connection.execute_batch(ARCHIVE_SCHEMA)?;
-        connection.execute("UPDATE store_metadata SET value = '2' WHERE key = 'schema_version'", [])?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '2' WHERE key = 'schema_version'",
+            [],
+        )?;
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (2, ?1, ?2)",
             params![archive_schema_checksum(), created_at],
         )?;
         connection.execute_batch(EXTENSIONS_SCHEMA)?;
-        connection.execute("UPDATE store_metadata SET value = '3' WHERE key = 'schema_version'", [])?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '3' WHERE key = 'schema_version'",
+            [],
+        )?;
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (3, ?1, ?2)",
             params![extensions_schema_checksum(), created_at],
         )?;
         connection.execute_batch(CALENDAR_SCHEMA)?;
-        connection.execute("UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'", [])?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'",
+            [],
+        )?;
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (4, ?1, ?2)",
             params![calendar_schema_checksum(), created_at],
@@ -756,10 +766,16 @@ fn migrate_schema(
         if locked_version == 3 {
             verify_migration_checksum(&transaction, 3, extensions_schema_checksum())?;
             transaction.execute_batch(CALENDAR_SCHEMA)?;
-            transaction.execute("UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'", [])?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'",
+                [],
+            )?;
             transaction.execute(
                 "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (4, ?1, ?2)",
-                params![calendar_schema_checksum(), Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)],
+                params![
+                    calendar_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
             )?;
         } else if locked_version > SCHEMA_VERSION {
             return Err(StoreError::UnsupportedSchemaVersion(locked_version));

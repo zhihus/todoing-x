@@ -101,11 +101,13 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
     let connection = store.connection().unwrap();
-    connection.execute(
-        "INSERT INTO tasks(title, status_id, created_at, updated_at)
+    connection
+        .execute(
+            "INSERT INTO tasks(title, status_id, created_at, updated_at)
          VALUES ('scheduled task', 'todo', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
-        [],
-    ).unwrap();
+            [],
+        )
+        .unwrap();
     connection.execute(
         "INSERT INTO calendar_events(event_id, title, start_at, end_at, timezone_id, created_at, updated_at)
          VALUES ('event-1', 'Planning', '2026-11-30T09:00:00Z', '2026-11-30T10:00:00Z', 'Europe/Tallinn', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
@@ -133,21 +135,32 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
     ).unwrap();
     let delivery = "INSERT INTO deliveries(delivery_id, alarm_id, recipient_key, idempotency_key, status, scheduled_at, cycle_id, created_at, updated_at)
         VALUES (?1, 'alarm-1', 'user:1', ?2, 'pending', '2026-11-30T08:00:00Z', 'cycle-1', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')";
-    connection.execute(delivery, rusqlite::params!["delivery-1", "key-1"]).unwrap();
-    assert!(connection.execute(delivery, rusqlite::params!["delivery-2", "key-2"]).is_err());
+    connection
+        .execute(delivery, rusqlite::params!["delivery-1", "key-1"])
+        .unwrap();
+    assert!(
+        connection
+            .execute(delivery, rusqlite::params!["delivery-2", "key-2"])
+            .is_err()
+    );
     connection.execute(
         "INSERT INTO delivery_attempts(delivery_id, cycle_id, attempt_number, started_at, completed_at, outcome)
          VALUES ('delivery-1', 'cycle-1', 1, '2026-11-30T08:00:00Z', '2026-11-30T08:00:01Z', 'success')",
         [],
     ).unwrap();
-    assert!(connection.execute(
-        "UPDATE delivery_attempts SET outcome = 'transient_failure' WHERE attempt_id = 1",
-        [],
-    ).is_err());
-    assert!(connection.execute(
-        "DELETE FROM delivery_attempts WHERE attempt_id = 1",
-        [],
-    ).is_err());
+    assert!(
+        connection
+            .execute(
+                "UPDATE delivery_attempts SET outcome = 'transient_failure' WHERE attempt_id = 1",
+                [],
+            )
+            .is_err()
+    );
+    assert!(
+        connection
+            .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
+            .is_err()
+    );
     assert_eq!(store.verify().unwrap().schema_version, 4);
 }
 
@@ -850,14 +863,33 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
     assert_eq!(backup_files.len(), 2);
-    let manifests = backup_files.iter().map(|backup_path| {
-        let backup_name = backup_path.file_name().unwrap().to_string_lossy();
-        serde_json::from_slice::<serde_json::Value>(
-            &std::fs::read(todoing_dir.join("backups").join(format!("{backup_name}.manifest.json"))).unwrap()
-        ).unwrap()
-    }).collect::<Vec<_>>();
-    assert!(manifests.iter().any(|manifest| manifest["from_schema_version"] == 2 && manifest["to_schema_version"] == 3));
-    assert!(manifests.iter().any(|manifest| manifest["from_schema_version"] == 3 && manifest["to_schema_version"] == 4));
+    let manifests = backup_files
+        .iter()
+        .map(|backup_path| {
+            let backup_name = backup_path.file_name().unwrap().to_string_lossy();
+            serde_json::from_slice::<serde_json::Value>(
+                &std::fs::read(
+                    todoing_dir
+                        .join("backups")
+                        .join(format!("{backup_name}.manifest.json")),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 2
+                && manifest["to_schema_version"] == 3)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 3
+                && manifest["to_schema_version"] == 4)
+    );
 
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
     let legacy_version_diff = repository
