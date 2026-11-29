@@ -78,6 +78,7 @@ pub fn is_iso_country_code(value: &str) -> bool {
         .any(|code| code == value)
 }
 
+/// Validate ISO 3166-2 code structure and country prefix, not registry membership.
 pub fn is_iso_subdivision_code(country_code: &str, subdivision_code: &str) -> bool {
     let Some(suffix) = subdivision_code.strip_prefix(&format!("{country_code}-")) else {
         return false;
