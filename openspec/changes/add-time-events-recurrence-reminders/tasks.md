@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 9`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed expansion, date-native all-day expansion core, durable timed occurrences, EXDATE/overrides, agenda/busy queries and local Nager.Date cache/refresh are implemented; see checked tasks below. The timezone lifecycle implementation is verified on Windows and Linux by CI Run #46268532559 (`b1d962c`); OpenSpec validation passed. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 9`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed expansion, date-native all-day expansion, date overrides, EXDATE/status, durable occurrences and agenda/busy integration are implemented; see checked tasks below. CI Run #46296096602 passed OpenSpec, JSON Schema, formatting, Clippy, SQLite locking and release packaging, but Rust tests failed on stale schema-version assertions and a busy-test fixture that left `time_blocking=false`. Fixes are committed to `develop`; full Windows/Linux test and release smoke verification is pending. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
 
 ### 1. Tests first
 
@@ -10,7 +10,7 @@ SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initializ
 - [x] Add DST gap/overlap resolver tests, including Europe/Berlin transitions and the non-hour Australia/Lord_Howe transition.
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
 - [x] Add unit tests for date-native all-day recurrence expansion: exclusive query end, exclusive occurrence end, duration, COUNT and EXDATE.
-- [x] Add API/storage tests for durable all-day occurrence creation, bounded materialization, local-date identity, repeated-expansion idempotency, date overrides, exclusion, status transitions, agenda and busy intervals.
+- [x] Add API/storage tests for durable all-day occurrence creation, bounded materialization, local-date identity, repeated-expansion idempotency, date overrides, exclusion, status transitions, agenda and busy intervals. Busy fixture explicitly enables `time_blocking`; task default remains false.
 - [ ] Add series-edit preview/commit tests, including preservation of completed history and materialized future occurrences.
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
 - [x] Add recurring task series identity, independent occurrence lifecycle/history, EXDATE/override behavior and idempotent bounded timed-expansion tests.
@@ -58,7 +58,7 @@ SQLite schema v4–v9, task temporal/calendar event API, IANA timezone initializ
 - [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
 - [ ] Implement trusted local actor context, role permissions, OS ACL enforcement and mutation audit.
 - [ ] Implement request-level idempotency and the complete non-interactive CLI/JSON API v1, including capability discovery and structured `needs_input`.
-- [ ] Update user, API, architecture and migration documentation. API contract for agenda/busy/overlap added; remaining user and migration docs are pending.
+- [ ] Update user, API, architecture and migration documentation. Architecture contract now documents schema v8/v9 and the `time_blocking` prerequisite; remaining user and migration docs are pending.
 
 ### 3. Verification and completion
 
