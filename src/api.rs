@@ -911,7 +911,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 let after = json!({"occurrence_id": occurrence_id, "series_id": args.series_id, "recurrence_id": occurrence.recurrence_id, "start_at": start_text, "end_at": end_text, "resolution": occurrence.resolution});
                 transaction.execute(
                     "INSERT INTO occurrence_history(occurrence_id, actor_id, operation, occurred_at, before_json, after_json) VALUES (?1, ?2, 'created', ?3, NULL, ?4)",
-                    rusqlite::params![occurrence_id, request.actor_id, now, after.to_string()],
+                    rusqlite::params![occurrence_id, actor.actor_id().as_str(), now, after.to_string()],
                 ).map_err(|e| store_error(StoreError::from(e)))?;
                 inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id, "start_at": start_text, "end_at": end_text, "resolution": occurrence.resolution}));
             }
