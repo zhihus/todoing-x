@@ -114,13 +114,20 @@ struct UpdatePatch {
 #[serde(deny_unknown_fields)]
 struct TaskTemporalArgs {
     task_id: i64,
-    #[serde(default)] start_at: Option<String>,
-    #[serde(default)] due_at: Option<String>,
-    #[serde(default)] timezone_id: Option<String>,
-    #[serde(default)] all_day: bool,
-    #[serde(default)] start_date: Option<String>,
-    #[serde(default)] due_date: Option<String>,
-    #[serde(default)] duration_seconds: Option<i64>,
+    #[serde(default)]
+    start_at: Option<String>,
+    #[serde(default)]
+    due_at: Option<String>,
+    #[serde(default)]
+    timezone_id: Option<String>,
+    #[serde(default)]
+    all_day: bool,
+    #[serde(default)]
+    start_date: Option<String>,
+    #[serde(default)]
+    due_date: Option<String>,
+    #[serde(default)]
+    duration_seconds: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,7 +135,8 @@ struct TaskTemporalArgs {
 struct EventParticipantInput {
     participant_id: String,
     display_label: String,
-    #[serde(default)] routing_key: Option<String>,
+    #[serde(default)]
+    routing_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,24 +144,34 @@ struct EventParticipantInput {
 struct EventWriteArgs {
     event_id: String,
     title: String,
-    #[serde(default)] description: String,
+    #[serde(default)]
+    description: String,
     timezone_id: String,
-    #[serde(default)] start_at: Option<String>,
-    #[serde(default)] end_at: Option<String>,
-    #[serde(default)] start_date: Option<String>,
-    #[serde(default)] end_date: Option<String>,
-    #[serde(default)] participants: Vec<EventParticipantInput>,
+    #[serde(default)]
+    start_at: Option<String>,
+    #[serde(default)]
+    end_at: Option<String>,
+    #[serde(default)]
+    start_date: Option<String>,
+    #[serde(default)]
+    end_date: Option<String>,
+    #[serde(default)]
+    participants: Vec<EventParticipantInput>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EventIdArgs { event_id: String }
+struct EventIdArgs {
+    event_id: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EventListArgs {
-    #[serde(default)] include_cancelled: bool,
-    #[serde(default)] limit: Option<usize>,
+    #[serde(default)]
+    include_cancelled: bool,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -418,6 +436,7 @@ fn store_error(error: StoreError) -> ApiError {
     }
 }
 
+#[rustfmt::skip]
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if request.api_version != 1 {
         return Err(ApiError {
@@ -2890,6 +2909,7 @@ mod contract_tests {
     }
 
     #[test]
+    #[rustfmt::skip]
     fn temporal_task_and_calendar_event_operations_round_trip() {
         let root = setup_project();
         let created = execute(
@@ -2968,6 +2988,7 @@ mod contract_tests {
     }
 
     #[test]
+    #[rustfmt::skip]
     fn temporal_and_event_operations_reject_invalid_ranges() {
         let root=setup_project();
         let created=execute(
