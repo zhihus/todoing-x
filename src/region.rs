@@ -37,8 +37,19 @@ pub enum RegionDetectionStatus {
 /// marked as candidates. No default locale, timezone, IP or geolocation
 /// fallback is used.
 pub fn detect_system_region() -> SystemRegionDetection {
+    #[cfg(windows)]
+    if let Some(country) = windows_explicit_country() {
+        return SystemRegionDetection {
+            country_code: Some(country),
+            subdivision_code: None,
+            source: Some("windows:user_default_geo_name".into()),
+            confidence: RegionConfidence::Explicit,
+            status: RegionDetectionStatus::Detected,
+        };
+    }
+
     for (name, value) in locale_sources() {
-        if let Some(country) = country_from_locale(&value) {
+        if let Some(country) = country_from_locale(&value).filter(|code| is_iso_country_code(code)) {
             return SystemRegionDetection {
                 country_code: Some(country),
                 subdivision_code: None,
@@ -56,6 +67,29 @@ pub fn detect_system_region() -> SystemRegionDetection {
         confidence: RegionConfidence::None,
         status: RegionDetectionStatus::Unknown,
     }
+}
+
+const ISO_3166_1_ALPHA2: &str = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW";
+
+fn is_iso_country_code(value: &str) -> bool {
+    ISO_3166_1_ALPHA2.split_ascii_whitespace().any(|code| code == value)
+}
+
+#[cfg(windows)]
+fn windows_explicit_country() -> Option<String> {
+    // GetUserDefaultGeoName reads the Windows Region setting, not the UI language.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultGeoName(geo_name: *mut u16, geo_name_count: i32) -> i32;
+    }
+    let mut buffer = [0u16; 8];
+    // SAFETY: buffer is writable and its length is passed to the Win32 API.
+    let written = unsafe { GetUserDefaultGeoName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    if written < 3 {
+        return None;
+    }
+    let country = String::from_utf16(&buffer[..2]).ok()?.to_ascii_uppercase();
+    is_iso_country_code(&country).then_some(country)
 }
 
 fn locale_sources() -> Vec<(&'static str, String)> {
@@ -114,6 +148,8 @@ mod tests {
     fn parses_bcp47_locale_region() {
         assert_eq!(country_from_locale("sr-Latn-RS"), Some("RS".into()));
         assert_eq!(country_from_locale("zh-Hant-TW"), Some("TW".into()));
+        assert!(is_iso_country_code("ES"));
+        assert!(!is_iso_country_code("ZZ"));
     }
 
     #[test]
