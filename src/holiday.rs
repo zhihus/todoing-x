@@ -655,6 +655,41 @@ mod tests {
     }
 
     #[test]
+    fn new_refresh_retains_the_previous_immutable_version() {
+        let root = tempfile::tempdir().unwrap();
+        let first = parse(None);
+        let first_version = first.dataset_version.clone();
+        install_dataset(root.path(), first).unwrap();
+
+        let changed_payload = PAYLOAD.replace("New Year", "New Year's Day");
+        let second = parse_api_payload(changed_payload.as_bytes(), "ES", None, 2026).unwrap();
+        let second_version = second.dataset_version.clone();
+        assert_ne!(first_version, second_version);
+        install_dataset(root.path(), second).unwrap();
+
+        let current = load_current_dataset(root.path(), "ES", None, 2026).unwrap();
+        assert_eq!(current.dataset_version, second_version);
+        let versions = cache_directory(root.path(), "ES", None, 2026).join("versions");
+        assert_eq!(fs::read_dir(versions).unwrap().count(), 2);
+        assert!(cache_directory(root.path(), "ES", None, 2026)
+            .join("versions")
+            .join(format!("{first_version}.json"))
+            .is_file());
+    }
+
+    #[test]
+    fn source_payload_hash_is_verified_before_installation() {
+        let root = tempfile::tempdir().unwrap();
+        let mut dataset = parse(None);
+        dataset.source_payload_json.push(' ');
+        assert_eq!(
+            install_dataset(root.path(), dataset).unwrap_err().code(),
+            "holiday.dataset_invalid"
+        );
+        assert!(list_project_calendars(root.path()).unwrap().is_empty());
+    }
+
+    #[test]
     fn unchanged_refresh_reuses_the_existing_immutable_version() {
         let root = tempfile::tempdir().unwrap();
         let dataset = parse(None);
