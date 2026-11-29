@@ -171,12 +171,15 @@ Skipping or missing one occurrence MUST NOT change the recurrence rule, shift la
 
 ### Requirement: Allow correcting a skipped occurrence outcome
 
-A skipped occurrence MUST be allowed to transition to completed when a user later performs the task. The system MUST preserve the original skip event in append-only history and record the completion as a subsequent event; it MUST update the occurrence's current outcome to completed without changing other occurrences or the recurrence rule.
+A skipped occurrence MUST first be explicitly reopened to an active status before it can be completed. A direct transition from skipped to completed MUST NOT be allowed. The system MUST preserve the original skip event and the reopening event in append-only history, then record completion as a subsequent event; it MUST update the occurrence's current outcome to completed without changing other occurrences or the recurrence rule.
 
 #### Scenario: Complete a previously skipped occurrence
 
-- **WHEN** a user marks a previously skipped occurrence as completed
+- **WHEN** a user wants to complete a previously skipped occurrence
+- **THEN** the user must first explicitly reopen it to an active status
+- **AND** a direct transition from skipped to completed is rejected
+- **WHEN** the reopened occurrence is later marked completed
 - **THEN** its current outcome becomes completed
-- **AND** its earlier skipped event remains in history
+- **AND** its earlier skipped event and reopening event remain in history
 - **AND** a completion event is appended to history
 - **AND** other occurrences and the recurrence rule remain unchanged
