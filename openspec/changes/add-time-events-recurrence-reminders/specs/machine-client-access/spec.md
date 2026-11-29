@@ -127,3 +127,52 @@ Todoing MUST NOT register, dispatch, supervise or schedule agent processes as pa
 ### Requirement: Use the local operating system as the initial trust boundary
 
 The supplied actor_id MUST be treated as attribution, not proof of identity. Access to the project store and Todoing process MUST be restricted by operating-system account permissions; the private store and credentials MUST use owner-only ACL/permissions. The API MUST NOT be exposed as a network service in this change. Ordinary task/schedule operations MUST be separated from privileged sink/security configuration operations. All mutations MUST retain actor, client, request identity and structured change details. Any future credential-based multi-client trust model requires a separate explicit design.
+
+
+### Requirement: Authenticate local actor context and enforce operation roles
+
+The initial trust boundary MUST be the operating-system identity of the process that launches the local CLI/API. Linux UID or Windows SID MUST be derived by the execution boundary; a request-supplied actor_id MUST be treated only as an audit label and MUST NOT authenticate or authorize. The API MUST remain local/non-networked in this change. Same-OS-user process isolation is explicitly out of scope.
+
+The default for unknown clients/roles MUST be deny. The permission matrix is:
+- Reader: read project tasks, events, schedules, history and delivery status.
+- Agent: Reader permissions plus task/event/series/alarm CRUD, archive/restore, tick, delivery history and manual retry, within the active project only.
+- Operator: Agent permissions plus holiday dataset refresh.
+- Owner: all operations, including sink/fallback/secret-reference configuration, executable/host allowlists, role and ACL management.
+
+Ordinary CRUD MUST NOT expose secrets or authorize sink execution/configuration. Secret values MUST never be returned by ordinary API responses.
+
+#### Scenario: Client spoofs actor_id
+
+- **WHEN** a request supplies an actor_id different from the OS process identity
+- **THEN** authorization uses the OS-derived identity
+- **AND** the supplied value is retained only as untrusted audit metadata or rejected
+
+#### Scenario: Unknown client attempts a mutation
+
+- **WHEN** a client has no configured role
+- **THEN** the operation is denied
+- **AND** no domain mutation occurs
+
+### Requirement: Protect local project files with owner-only permissions
+
+On Linux, the private store directory and subdirectories MUST use mode 0700 and database, WAL/SHM, lock, backup, manifest and secret files MUST use 0600 with umask 077. On Windows, DACL MUST grant access only to the current user SID and SYSTEM, without broad Users, Authenticated Users or Everyone grants. The process MUST verify ownership/ACL and reject symlink or reparse-point traversal before opening the store. If required permissions cannot be established or verified, store access MUST fail closed.
+
+### Requirement: Make API request retries idempotent
+
+Every mutating API request MUST carry a UUIDv4 or UUIDv7 request_id scoped to project, OS-authenticated actor and operation. Todoing MUST atomically store the key, canonical normalized payload hash and original logical response with the mutation. Same key and same normalized payload MUST replay the original result. Same key with a different payload MUST return `idempotency.key_reused` and MUST NOT mutate. Concurrent same-key requests MUST serialize on a unique constraint. Validation failures before mutation do not reserve the key. Idempotency records MUST NOT expire automatically; if response bodies are explicitly purged, a key+payload-hash tombstone MUST remain. This key is distinct from outbound delivery idempotency.
+
+#### Scenario: Retry a timed-out create request
+
+- **WHEN** an agent retries a create operation with the same request_id and normalized payload
+- **THEN** Todoing returns the original created entity and version
+- **AND** does not create a duplicate
+
+#### Scenario: Reuse a request_id with a changed payload
+
+- **WHEN** a client submits a different normalized payload with an already used request_id in the same scope
+- **THEN** Todoing returns `idempotency.key_reused`
+- **AND** preserves the original operation and response
+
+### Requirement: Create audit records atomically
+
+Every mutation MUST write its audit record in the same database transaction as the state change. The record MUST contain OS actor key, client type, request ID, operation, target, timestamp, outcome, entity version and structured before/after diff. Denied privileged operations MUST also be logged without secret values.
