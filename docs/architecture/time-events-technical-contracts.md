@@ -34,6 +34,16 @@
 - Для WEEKDAYS требуется локальный holiday calendar с ISO country, необязательным subdivision, dataset version, диапазоном покрытия и набором дат. Покрытие должно включать всё запрошенное окно; отсутствие/недостаточное покрытие возвращает `holiday.coverage_missing`. Результат expansion возвращает metadata использованного набора. Получение/обновление набора и timed/persistent recurrence остаются отдельными задачами.
 
 
+### 1.2.1 Holiday dataset cache
+
+- Источник: Nager.Date Community API v4, фиксированный HTTPS endpoint `https://nagerholidays.com/api/v4/Holidays/{countryCode}/{year}`. Разбираются поля `date`, `name`, `countryCode`, `nationalHoliday`, `subdivisionCodes`, `holidayTypes`.
+- Обновление выполняется только явно: `todoing holidays refresh --year YYYY`. `todoing holidays status` показывает локальные версии. Ни init, ни API runtime, ни `tick` не скачивают данные автоматически.
+- Включать только `Public`. Национальный праздник применим ко всей стране; региональный — только к совпадающему ISO 3166-2 subdivision. Если subdivision проекта не задан, региональные праздники исключаются.
+- Cache path: `.todoing/holidays/{country}/{subdivision-or-_}/{year}/`; `versions/{sha256}.json` хранит неизменяемый dataset с исходным JSON payload, normalized dates, source, fetched_at и full-year coverage. `current.json` содержит версию и SHA-256 сериализованного cache-файла.
+- Dataset version — SHA-256 исходного ответа. Cache-файл проверяет SHA-256 payload; pointer проверяет SHA-256 cache-файла. Новая версия сохраняется до атомарной замены pointer; прежние версии не удаляются. Ошибка загрузки/валидации не меняет current pointer.
+- HTTP: только фиксированный HTTPS host, timeout 20 секунд, response cap 1 MiB. Любые country/year/date/subdivision mismatches, пустой набор и некорректная применимость — invalid dataset; cache miss или неполное покрытие — `holiday.coverage_missing`.
+- `store.info` возвращает `holiday_datasets` с country/subdivision/year, dataset version, fetched_at, coverage и количеством дат. Runtime получает локальный `HolidayCalendar`; сеть не используется.
+
 ### 1.3 DST и календарные крайние случаи
 
 Используется закреплённая версия IANA TZDB. Несуществующее локальное время сдвигается на размер DST-разрыва; повторяющееся локальное время разрешается в первое вхождение. Смена системного TZ не меняет TZ проекта автоматически.
