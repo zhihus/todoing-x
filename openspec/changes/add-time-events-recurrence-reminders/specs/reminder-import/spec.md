@@ -1,5 +1,9 @@
 # Legacy reminder import
 
+## Purpose
+
+This capability imports supported legacy reminder definitions into Todoing without modifying or discarding the original source data.
+
 ## ADDED Requirements
 
 ### Requirement: Preview and import supported legacy reminder formats
