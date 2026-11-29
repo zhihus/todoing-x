@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-Schema v4 implementation is committed; CI validation is pending after formatting fixes. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+Schema v4 implementation is committed; CI validation is pending after formatting fixes; re-run queued. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
 
 ### 1. Tests first
 
