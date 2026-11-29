@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -27,6 +27,8 @@ const RECURRENCE_MATERIALIZATION_SCHEMA: &str =
     include_str!("../../migrations/0007_recurrence_materialization.sql");
 const ALL_DAY_OCCURRENCE_DATES_SCHEMA: &str =
     include_str!("../../migrations/0008_all_day_occurrence_dates.sql");
+const ALL_DAY_OVERRIDE_VALIDATION_SCHEMA: &str =
+    include_str!("../../migrations/0009_all_day_override_validation.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -252,6 +254,15 @@ impl Store {
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (8, ?1, ?2)",
             params![all_day_occurrence_dates_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '9' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (9, ?1, ?2)",
+            params![all_day_override_validation_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -954,6 +965,36 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 8 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 8, 9)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 8 {
+            verify_migration_checksum(
+                &transaction,
+                8,
+                all_day_occurrence_dates_schema_checksum(),
+            )?;
+            transaction.execute_batch(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '9' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (9, ?1, ?2)",
+                params![
+                    all_day_override_validation_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -1194,6 +1235,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 6, task_time_blocking_schema_checksum())?;
     verify_migration_checksum(connection, 7, recurrence_materialization_schema_checksum())?;
     verify_migration_checksum(connection, 8, all_day_occurrence_dates_schema_checksum())?;
+    verify_migration_checksum(connection, 9, all_day_override_validation_schema_checksum())?;
     Ok(())
 }
 
@@ -1227,4 +1269,8 @@ fn recurrence_materialization_schema_checksum() -> String {
 
 fn all_day_occurrence_dates_schema_checksum() -> String {
     hex::encode(Sha256::digest(ALL_DAY_OCCURRENCE_DATES_SCHEMA.as_bytes()))
+}
+
+fn all_day_override_validation_schema_checksum() -> String {
+    hex::encode(Sha256::digest(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA.as_bytes()))
 }
