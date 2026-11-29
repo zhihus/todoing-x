@@ -78,7 +78,7 @@ The CLI and JSON API MUST expose the stored project timezone and a deliberate op
 
 ### Requirement: Support agent-driven task lifecycle operations
 
-The API MUST allow an agent client to create, inspect, update, assign and transition tasks through stable machine-readable operations, subject to the same authorization and audit rules as other clients. This requirement does not make Todoing responsible for agent registration, dispatch, tool permissions, approvals or orchestration.
+The API MUST allow an agent client to create, inspect, update and transition tasks through stable machine-readable operations, subject to the same authorization and audit rules as other clients. This requirement does not make Todoing responsible for agent registration, dispatch, tool permissions, approvals or orchestration.
 
 #### Scenario: Agent updates a task
 
