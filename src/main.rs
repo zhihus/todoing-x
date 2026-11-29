@@ -1280,12 +1280,12 @@ fn run_sqlite(cli: Cli) {
             todoing::initialization::initialize(&root, project_id, args.timezone_id.as_deref())
                 .unwrap_or_else(|error| {
                     let (code, exit) = match &error {
-                    StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
-                    StoreError::InvalidConfig(_) => ("config_invalid", 2),
-                    StoreError::InvalidTask(_) => ("migration_required", 2),
-                    StoreError::Io(_) => ("io_error", 5),
-                    _ => ("internal_error", 70),
-                };
+                        StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
+                        StoreError::InvalidConfig(_) => ("config_invalid", 2),
+                        StoreError::InvalidTask(_) => ("migration_required", 2),
+                        StoreError::Io(_) => ("io_error", 5),
+                        _ => ("internal_error", 70),
+                    };
                     cli_failure(json_output, code, exit, error.to_string(), false)
                 });
         cli_success(
