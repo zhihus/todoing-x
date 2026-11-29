@@ -16,6 +16,12 @@ The JSON API MUST expose every operation required to create, inspect, update and
 - **THEN** each operation is available without terminal interaction
 - **AND** the response contains stable IDs, resulting state and version information
 
+#### Scenario: Agent inspects an exhausted delivery failure
+
+- **WHEN** an authorized agent queries delivery history after all automatic attempts have failed
+- **THEN** the API returns the `failed` state, failure reason, attempt history and any configured fallback outcome
+- **AND** the agent can use this information to report the problem to the user
+
 #### Scenario: Agent inspects and retries a failed delivery
 
 - **WHEN** an authorized agent queries delivery history and requests retry of an eligible failed delivery
