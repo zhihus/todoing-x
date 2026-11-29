@@ -513,7 +513,7 @@ pub fn stable_occurrence_id(
             "series_id and recurrence_id must contain 1 to 128 characters".into(),
         ));
     }
-    let digest = Sha256::digest(format!("{series_id}\\0{recurrence_id}").as_bytes());
+    let digest = Sha256::digest(format!("{series_id}\0{recurrence_id}").as_bytes());
     Ok(format!("occ_{}", hex::encode(digest)))
 }
 
