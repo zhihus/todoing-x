@@ -2,6 +2,7 @@ use crate::{
     config::ProjectConfig,
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
     storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
+    schedule_queries::{self, Exclusion},
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -123,6 +124,21 @@ struct UpdatePatch {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ScheduleRangeArgs { start_at: String, end_at: String }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleOverlapArgs {
+    start_at: Option<String>, end_at: Option<String>,
+    start_date: Option<String>, end_date: Option<String>,
+    timezone_id: String,
+    #[serde(default)] task_id: Option<i64>,
+    #[serde(default)] event_id: Option<String>,
+    #[serde(default)] occurrence_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TaskTemporalArgs {
     task_id: i64,
     #[serde(default)]
@@ -139,6 +155,8 @@ struct TaskTemporalArgs {
     due_date: Option<String>,
     #[serde(default)]
     duration_seconds: Option<i64>,
+    #[serde(default)]
+    time_blocking: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -483,6 +501,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "calendar.event.get",
         "calendar.event.list",
         "calendar.event.cancel",
+        "schedule.agenda",
+        "schedule.busy",
+        "schedule.overlaps",
         "task.create",
         "task.list",
         "task.get",
@@ -691,15 +712,22 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             }
             let mut connection = store.connection().map_err(store_error)?;
             let tx = connection.transaction().map_err(|e| store_error(e.into()))?;
-            tx.execute("UPDATE tasks SET start_at=?1,due_at=?2,timezone_id=?3,all_day=?4,start_date=?5,due_date=?6,duration_seconds=?7,updated_at=?8 WHERE task_id=?9",
-                rusqlite::params![args.start_at,args.due_at,args.timezone_id,args.all_day as i64,args.start_date,args.due_date,args.duration_seconds,chrono::Utc::now().to_rfc3339(),task_id.get()])
+            let current_time_blocking: bool = tx.query_row("SELECT time_blocking FROM tasks WHERE task_id=?1", [task_id.get()], |row| row.get::<_, i64>(0).map(|v| v != 0)).map_err(|e| store_error(e.into()))?;
+            let time_blocking = args.time_blocking.unwrap_or(current_time_blocking);
+            let proposed = schedule_queries::parse_proposed_interval(args.start_at.as_deref(), args.due_at.as_deref(), args.start_date.as_deref(), args.due_date.as_deref(), args.timezone_id.as_deref().unwrap_or("")).map_err(|e| invalid(e.to_string()))?;
+            let conflicts = if time_blocking {
+                schedule_queries::overlaps(&tx, &proposed, &Exclusion { task_id: Some(task_id.get()), event_id: None, occurrence_id: None }).map_err(|e| invalid(e.to_string()))?
+            } else { Vec::new() };
+            tx.execute("UPDATE tasks SET start_at=?1,due_at=?2,timezone_id=?3,all_day=?4,start_date=?5,due_date=?6,duration_seconds=?7,time_blocking=?8,updated_at=?9 WHERE task_id=?10",
+                rusqlite::params![args.start_at,args.due_at,args.timezone_id,args.all_day as i64,args.start_date,args.due_date,args.duration_seconds,time_blocking as i64,chrono::Utc::now().to_rfc3339(),task_id.get()])
                 .map_err(|e| store_error(e.into()))?;
-            let temporal = json!({"start_at":args.start_at,"due_at":args.due_at,"timezone_id":args.timezone_id,"all_day":args.all_day,"start_date":args.start_date,"due_date":args.due_date,"duration_seconds":args.duration_seconds});
+            let temporal = json!({"start_at":args.start_at,"due_at":args.due_at,"timezone_id":args.timezone_id,"all_day":args.all_day,"start_date":args.start_date,"due_date":args.due_date,"duration_seconds":args.duration_seconds,"time_blocking":time_blocking});
             tx.execute("INSERT INTO operation_history(task_id,actor_id,occurred_at,operation,requested_json,outcome) VALUES (?1,?2,?3,'task.temporal.set',?4,'succeeded')",
                 rusqlite::params![task_id.get(),actor.actor_id().as_str(),chrono::Utc::now().to_rfc3339(),temporal.to_string()])
                 .map_err(|e| store_error(e.into()))?;
             tx.commit().map_err(|e| store_error(e.into()))?;
-            Ok(json!({"task_id":task_id,"temporal":temporal}))
+            tx.commit().map_err(|e| store_error(e.into()))?;
+            Ok(json!({"task_id":task_id,"temporal":temporal,"warning":if conflicts.is_empty(){Value::Null}else{Some(json!("schedule_overlap"))},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
         }
         "calendar.event.create" | "calendar.event.update" => {
             let args: EventWriteArgs = parse_args(request.args).map_err(invalid)?;
@@ -721,6 +749,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             }
             let mut connection=store.connection().map_err(store_error)?;
             let tx=connection.transaction().map_err(|e| store_error(e.into()))?;
+            let proposed = schedule_queries::parse_proposed_interval(args.start_at.as_deref(), args.end_at.as_deref(), args.start_date.as_deref(), args.end_date.as_deref(), &args.timezone_id).map_err(|e| invalid(e.to_string()))?;
+            let conflicts = schedule_queries::overlaps(&tx, &proposed, &Exclusion { task_id: None, event_id: Some(args.event_id.clone()), occurrence_id: None }).map_err(|e| invalid(e.to_string()))?;
             let before: Option<String>=tx.query_row("SELECT json_object('event_id',event_id,'title',title,'description',description,'start_at',start_at,'end_at',end_at,'start_date',start_date,'end_date',end_date,'timezone_id',timezone_id,'status',status) FROM calendar_events WHERE event_id=?1",[&args.event_id],|row|row.get(0)).optional().map_err(|e|store_error(e.into()))?;
             let operation=if request.operation=="calendar.event.create" {"created"} else {"updated"};
             if operation=="created" && before.is_some() { return Err(ApiError{code:"event_already_exists",message:"Calendar event already exists".into(),retryable:false,details:json!({})}); }
@@ -739,7 +769,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 rusqlite::params![args.event_id,actor.actor_id().as_str(),operation,chrono::Utc::now().to_rfc3339(),before,after.to_string()])
                 .map_err(|e|store_error(e.into()))?;
             tx.commit().map_err(|e|store_error(e.into()))?;
-            Ok(json!({"event":after}))
+            Ok(json!({"event":after,"warning":if conflicts.is_empty(){Value::Null}else{Some(json!("schedule_overlap"))},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
         }
         "calendar.event.get" | "calendar.event.cancel" => {
             let args: EventIdArgs=parse_args(request.args).map_err(invalid)?;
@@ -783,6 +813,20 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut events=rows.collect::<Result<Vec<_>,_>>().map_err(|e|store_error(e.into()))?;
             if let Some(limit)=args.limit { events.truncate(limit); }
             Ok(json!({"events":events}))
+        }
+        "schedule.agenda" | "schedule.busy" => {
+            let args: ScheduleRangeArgs = parse_args(request.args).map_err(invalid)?;
+            let range = schedule_queries::parse_range(&args.start_at, &args.end_at).map_err(|e| invalid(e.to_string()))?;
+            let connection = store.connection().map_err(store_error)?;
+            let items = if request.operation == "schedule.agenda" { schedule_queries::agenda(&connection, &range) } else { schedule_queries::busy(&connection, &range) }.map_err(|e| invalid(e.to_string()))?;
+            Ok(json!({"items":items.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
+        }
+        "schedule.overlaps" => {
+            let args: ScheduleOverlapArgs = parse_args(request.args).map_err(invalid)?;
+            let proposed = schedule_queries::parse_proposed_interval(args.start_at.as_deref(), args.end_at.as_deref(), args.start_date.as_deref(), args.end_date.as_deref(), &args.timezone_id).map_err(|e| invalid(e.to_string()))?;
+            let connection = store.connection().map_err(store_error)?;
+            let conflicts = schedule_queries::overlaps(&connection, &proposed, &Exclusion { task_id: args.task_id, event_id: args.event_id, occurrence_id: args.occurrence_id }).map_err(|e| invalid(e.to_string()))?;
+            Ok(json!({"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
         }
         "task.create" => {
             let args: CreateArgs =
