@@ -104,7 +104,9 @@ impl std::fmt::Display for HolidayError {
                 formatter.write_str("Configure a project country before refreshing holidays")
             }
             Self::InvalidYear => formatter.write_str("Holiday year must be between 1 and 9999"),
-            Self::InvalidRange => formatter.write_str("Holiday range start must not be after its end"),
+            Self::InvalidRange => {
+                formatter.write_str("Holiday range start must not be after its end")
+            }
             Self::SourceUnavailable(message)
             | Self::InvalidDataset(message)
             | Self::CacheCorrupt(message)
@@ -272,7 +274,9 @@ pub fn read_project_calendar_range(
     let region = crate::region::read_project_region(root)
         .map_err(HolidayError::InvalidDataset)?
         .ok_or(HolidayError::RegionRequired)?;
-    let country = region.project_country_code.ok_or(HolidayError::RegionRequired)?;
+    let country = region
+        .project_country_code
+        .ok_or(HolidayError::RegionRequired)?;
     let subdivision = region.project_subdivision_code;
     let first_year = range_start.year();
     let last_year = range_end.year();
@@ -293,7 +297,8 @@ pub fn read_project_calendar_range(
         subdivision_code: subdivision,
         dataset_version: hex::encode(Sha256::digest(version_material.as_bytes())),
         covered_from: NaiveDate::from_ymd_opt(first_year, 1, 1).ok_or(HolidayError::InvalidYear)?,
-        covered_through: NaiveDate::from_ymd_opt(last_year, 12, 31).ok_or(HolidayError::InvalidYear)?,
+        covered_through: NaiveDate::from_ymd_opt(last_year, 12, 31)
+            .ok_or(HolidayError::InvalidYear)?,
         dates,
     })
 }
