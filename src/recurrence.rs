@@ -88,6 +88,16 @@ pub struct ExpandedDates {
     pub holiday_dataset_version: Option<String>,
 }
 
+pub struct ExpansionOptions<'a> {
+    pub range_start: NaiveDate,
+    pub range_end: NaiveDate,
+    pub exdates: &'a HashSet<NaiveDate>,
+    pub monthly_missing_day_policy: MonthlyMissingDayPolicy,
+    pub leap_day_policy: LeapDayPolicy,
+    pub holidays: Option<&'a HolidayCalendar>,
+    pub max_results: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonthlyMissingDayPolicy { Ask, LastDay, Skip }
 
@@ -273,14 +283,17 @@ fn parse_ordinal_weekday(value: &str) -> Result<(i8, Weekday), RecurrenceError> 
 pub fn expand_dates(
     rule: &RecurrenceRule,
     dtstart: NaiveDate,
-    range_start: NaiveDate,
-    range_end: NaiveDate,
-    exdates: &HashSet<NaiveDate>,
-    monthly_missing_day_policy: MonthlyMissingDayPolicy,
-    leap_day_policy: LeapDayPolicy,
-    holidays: Option<&HolidayCalendar>,
-    max_results: usize,
+    options: ExpansionOptions<'_>,
 ) -> Result<ExpandedDates, RecurrenceError> {
+    let ExpansionOptions {
+        range_start,
+        range_end,
+        exdates,
+        monthly_missing_day_policy,
+        leap_day_policy,
+        holidays,
+        max_results,
+    } = options;
     if range_start > range_end || max_results == 0 { return Err(RecurrenceError::InvalidWindow); }
     if matches!(&rule.until, Some(UntilBoundary::Instant(_))) {
         return Err(RecurrenceError::InvalidBoundary("date-only expansion requires a date UNTIL boundary".into()));
@@ -398,7 +411,19 @@ mod tests {
     fn expand(rule: &str, start: &str, end: &str, exdates: &[&str], monthly: MonthlyMissingDayPolicy, leap: LeapDayPolicy, holidays: Option<HolidayCalendar>) -> Result<ExpandedDates, RecurrenceError> {
         let parsed = RecurrenceRule::parse(rule)?;
         let exclusions = exdates.iter().map(|value| date(value)).collect();
-        expand_dates(&parsed, date(start), date(start), date(end), &exclusions, monthly, leap, holidays.as_ref(), 100)
+        expand_dates(
+            &parsed,
+            date(start),
+            ExpansionOptions {
+                range_start: date(start),
+                range_end: date(end),
+                exdates: &exclusions,
+                monthly_missing_day_policy: monthly,
+                leap_day_policy: leap,
+                holidays: holidays.as_ref(),
+                max_results: 100,
+            },
+        )
     }
 
     #[test]
@@ -449,13 +474,15 @@ mod tests {
         let error = expand_dates(
             &rule,
             date("2026-12-01"),
-            date("2026-12-01"),
-            date("2026-12-05"),
-            &HashSet::new(),
-            MonthlyMissingDayPolicy::Ask,
-            LeapDayPolicy::Ask,
-            None,
-            10,
+            ExpansionOptions {
+                range_start: date("2026-12-01"),
+                range_end: date("2026-12-05"),
+                exdates: &HashSet::new(),
+                monthly_missing_day_policy: MonthlyMissingDayPolicy::Ask,
+                leap_day_policy: LeapDayPolicy::Ask,
+                holidays: None,
+                max_results: 10,
+            },
         )
         .unwrap_err();
         assert_eq!(error.code(), "recurrence.invalid_boundary");
