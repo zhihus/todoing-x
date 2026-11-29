@@ -103,13 +103,20 @@ A yearly rule for 29 February MUST ask the user what to do in non-leap years. Th
 
 ### Requirement: Apply series edits prospectively
 
-The system MUST support editing one occurrence, the selected occurrence and subsequent occurrences, or the whole series. A series edit MUST update the recurrence rule and future occurrences without rewriting completed occurrence history.
+The system MUST support editing one occurrence, the selected occurrence and subsequent occurrences, or the whole series. A series edit MUST update the recurrence rule for occurrences that have not yet been materialized. Already materialized, incomplete future occurrences MUST remain unchanged. Completed occurrence history MUST remain immutable.
 
 #### Scenario: Edit the whole series
 
 - **WHEN** a user edits the whole recurring series
-- **THEN** the recurrence rule and future occurrences are recalculated
+- **THEN** the new recurrence rule is used for occurrences that have not yet been materialized
+- **AND** already materialized, incomplete future occurrences remain unchanged
 - **AND** completed occurrences and their history remain unchanged
+
+#### Scenario: Preserve materialized occurrences after a series edit
+
+- **WHEN** a weekly task has materialized pending occurrences on December 7, 14 and 21, and the user changes its rule from Monday to Wednesday
+- **THEN** the pending occurrences on December 7, 14 and 21 remain scheduled on those Mondays
+- **AND** subsequent not-yet-materialized occurrences are generated on Wednesdays after the preserved occurrences
 
 ### Requirement: Expand recurrence in bounded windows
 
