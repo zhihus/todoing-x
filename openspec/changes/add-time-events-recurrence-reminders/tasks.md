@@ -32,7 +32,8 @@
 - [ ] Add a dedicated OpenSpec capability for complete agent/API-client access to task, event, recurrence, alarm, recipient, schedule-query and delivery operations.
 - [ ] Define JSON schemas and contract tests for every machine operation, including delivery history and manual retry.
 - [ ] Define structured needs_input responses for decisions that cannot be safely defaulted; verify unresolved mutations have no side effects.
-- [ ] Define trusted actor context, client identity, audit fields and structured before/after change records.
+- [x] Define actor attribution, client/request identity, audit fields and structured before/after change records.
+- [ ] Implement and test explicit local OS permission enforcement; actor_id remains untrusted attribution.
 - [ ] Define request-level idempotency keys, payload mismatch behavior, retention and replay semantics; distinguish them from outbound delivery keys.
 - [ ] Define trusted actor authentication and project-scoped permission matrix; prevent arbitrary command execution and secret disclosure through ordinary API calls.
 - [x] Product behavior: tasks are archived, never physically deleted. Series changes follow explicit domain rules; if rules do not determine one unique outcome, return `needs_input` and do not mutate.
@@ -84,15 +85,17 @@
 
 ## Remaining technical contracts (not product re-approval)
 
-- [ ] Define DTSTART, COUNT/UNTIL inclusivity, EXDATE/override precedence and monthly ordinal-weekday grammar.
-- [ ] Define handling of materialized but incomplete future occurrences after series edits.
-- [ ] Define whether weekdays/weekends are locale-independent weekday sets or use a configurable work calendar/holidays.
-- [ ] Define retry intervals, transient/permanent classification, dead-letter behavior and manual retry semantics.
-- [ ] Define partial success and retry identity for recovery summaries across recipients.
-- [ ] Define sink schema/versioning, executable allowlist, URL allowlist, SSRF defenses and secret injection.
-- [ ] Define exact legacy reminders.txt grammar and deterministic import deduplication key.
-- [ ] Inspect actual DB migration head; finalize DDL, indexes, API schemas and error codes.
-- [ ] Define platform acceptance matrix and migration rollback/recovery tests for Windows/Linux.
+- [x] Define DTSTART, COUNT/UNTIL inclusivity, EXDATE/override precedence and monthly ordinal-weekday grammar.
+- [x] Define handling of materialized but incomplete future occurrences after series edits.
+- [x] Define WEEKDAYS/WEEKEND behavior and local versioned public-holiday calendar.
+- [x] Define retry intervals, transient/permanent classification, dead-letter behavior and manual retry semantics.
+- [x] Define partial success and retry identity for recovery summaries across recipients.
+- [x] Define sink schema/versioning, executable allowlist, URL allowlist, SSRF defenses and secret injection.
+- [ ] Verify exact legacy reminders.txt grammar against the actual source file; deterministic deduplication contract is defined.
+- [x] Inspect actual DB migration head (v3) and existing DDL/checksum mechanism.
+- [ ] Design additive DDL, indexes, API schemas and error codes for time/event entities; add pre-upgrade backup gate.
+- [x] Define Windows/Linux CI acceptance matrix.
+- [ ] Add and run migration rollback/recovery and filesystem-permission tests on Windows/Linux.
 - [x] Product-boundary change approved 2026-11-29: Todoing is a local source of tasks, calendar events and schedules; it is not an agent orchestrator.
 
 ## Agent access boundary
@@ -105,7 +108,8 @@
 - [ ] Define structured needs_input responses for unresolved user decisions; verify no mutation occurs until input is supplied.
 - [ ] Define trusted actor context, client identity, audit fields and structured before/after change records.
 - [ ] Define request-level idempotency keys, payload mismatch behavior, retention and replay semantics; distinguish them from outbound delivery keys.
-- [ ] Define local authentication, trusted actor identity and project-scoped permission matrix. Product confirmation behavior is settled in decision №31.
+- [x] Define local trust boundary: OS account access, actor_id attribution only, no network API exposure.
+- [ ] Implement explicit filesystem ACL/permissions and define whether same-OS-user process isolation is required.
 - [ ] Verify agents can complete all supported workflows without interactive terminal input.
 - [ ] Add contract tests for delivery history and manual retry.
 
@@ -131,3 +135,13 @@
 - [x] Define additive transactional migration/API rules and index requirements; actual migration-head audit remains a pre-implementation blocker.
 - [x] Define local OS trust boundary, actor attribution, permission separation and audit requirements.
 - [x] Define Windows/Linux migration acceptance and snapshot-based recovery.
+
+
+## Verified source baseline and remaining blockers (2026-11-29)
+
+- [x] Current SQLite schema head confirmed: version 3, migrations 0001–0003, SHA-256 checksums verified on open.
+- [x] Current CI matrix confirmed: Ubuntu + Windows; fmt, clippy, tests, build and binary smoke test.
+- [ ] Implement a verified pre-upgrade snapshot/backup gate before adding schema v4; current open() auto-migrates without a backup.
+- [ ] Add migration failure/restart/checksum-mismatch/data-preservation tests and explicit Windows/Linux file-permission tests.
+- [ ] Inspect the actual legacy reminders.txt supplied by the owner; it is not present in the accessible repository/library.
+- [ ] Verify Nager.Date coverage for the configured target countries/regions before implementation.
