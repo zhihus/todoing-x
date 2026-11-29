@@ -136,7 +136,8 @@ struct ScheduleOverlapArgs {
     end_at: Option<String>,
     start_date: Option<String>,
     end_date: Option<String>,
-    timezone_id: String,
+    #[serde(default)]
+    timezone_id: Option<String>,
     #[serde(default)]
     task_id: Option<i64>,
     #[serde(default)]
@@ -830,7 +831,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         }
         "schedule.overlaps" => {
             let args: ScheduleOverlapArgs = parse_args(request.args).map_err(invalid)?;
-            let proposed = schedule_queries::parse_proposed_interval(args.start_at.as_deref(), args.end_at.as_deref(), args.start_date.as_deref(), args.end_date.as_deref(), &args.timezone_id).map_err(|e| invalid(e.to_string()))?;
+            let proposed = schedule_queries::parse_proposed_interval(args.start_at.as_deref(), args.end_at.as_deref(), args.start_date.as_deref(), args.end_date.as_deref(), args.timezone_id.as_deref().unwrap_or("")).map_err(|e| invalid(e.to_string()))?;
             let connection = store.connection().map_err(store_error)?;
             let conflicts = schedule_queries::overlaps(&connection, &proposed, &Exclusion { task_id: args.task_id, event_id: args.event_id, occurrence_id: args.occurrence_id }).map_err(|e| invalid(e.to_string()))?;
             Ok(json!({"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
