@@ -40,6 +40,12 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Implement the pure constrained recurrence parser and bounded date-only expansion core. Timed expansion, stable occurrence persistence, overrides and series editing remain separate open tasks.
 - [ ] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts.
 - [ ] Implement holiday dataset download, local versioning and explicit refresh. During implementation, verify Nager.Date coverage for each configured project country/region and supported year. Enable holiday-based WEEKDAYS only where coverage is confirmed; otherwise fail closed with `holiday.coverage_missing`.
+- [x] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
+- [x] Add immutable SHA-256 source-payload versions, atomic current pointer, cache integrity checks and failed-refresh preservation tests.
+- [x] Add explicit `holidays refresh/status` CLI, local-only calendar loading and `store.info` coverage/version metadata.
+- [x] Add explicit post-init `region set/status` commands so users can confirm/change subdivision without altering timezone or system-detection baseline.
+- [ ] Validate configured subdivision codes against the official ISO 3166-2 registry and verify Nager.Date regional coverage before marking a region/year dataset complete.
+- [ ] Wire multi-year local holiday calendar loading into the eventual scheduler/tick execution path; missing any year must remain fail-closed.
 - [ ] Implement alarms, recipient snapshots and durable per-recipient delivery records.
 - [ ] Implement `todoing tick`: atomic planning/claims, dispatch, recovery summaries, deduplication and retry.
 - [ ] Implement the `todoing.sink.v1` command/webhook adapters and their execution, network and secret-handling protections.

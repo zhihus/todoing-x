@@ -85,7 +85,14 @@
                 "review_version_not_found",
                 "store_already_initialized",
                 "migration_required",
-                "snapshot_checksum_mismatch"
+                "snapshot_checksum_mismatch",
+                "holiday.cache_corrupt",
+                "holiday.coverage_missing",
+                "holiday.dataset_invalid",
+                "holiday.invalid_range",
+                "holiday.invalid_year",
+                "holiday.region_required",
+                "holiday.source_unavailable"
               ]
             },
             "message": {

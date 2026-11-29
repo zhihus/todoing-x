@@ -88,6 +88,10 @@ enum Commands {
     Config,
     #[command(about = "Initialize a new project-local SQLite task store.")]
     Init(InitArgs),
+    #[command(about = "Set or inspect the project country and subdivision.")]
+    Region(RegionArgs),
+    #[command(about = "Refresh or inspect the local public-holiday dataset.")]
+    Holidays(HolidaysArgs),
     #[command(about = "Migrate legacy Markdown tasks to SQLite.")]
     Migrate(MigrateArgs),
     #[command(about = "Verify the SQLite task store.")]
@@ -324,6 +328,42 @@ struct InitArgs {
         help = "Explicit first-level subdivision, e.g. ES-MD"
     )]
     subdivision_code: Option<String>,
+}
+
+#[derive(Args)]
+struct HolidaysArgs {
+    #[command(subcommand)]
+    command: HolidayCommands,
+}
+
+#[derive(Subcommand)]
+enum HolidayCommands {
+    #[command(about = "Explicitly download and install one year's public holidays.")]
+    Refresh {
+        #[arg(long)]
+        year: i32,
+    },
+    #[command(about = "List installed local holiday datasets.")]
+    Status,
+}
+
+#[derive(Args)]
+struct RegionArgs {
+    #[command(subcommand)]
+    command: RegionCommands,
+}
+
+#[derive(Subcommand)]
+enum RegionCommands {
+    #[command(about = "Explicitly set the project country and optional first-level subdivision.")]
+    Set {
+        #[arg(long)]
+        country_code: String,
+        #[arg(long)]
+        subdivision_code: Option<String>,
+    },
+    #[command(about = "Show the configured project region and current system-region status.")]
+    Status,
 }
 
 #[derive(Args)]
@@ -914,6 +954,12 @@ fn run_legacy(cli: Cli) {
         Some(Commands::Api) => todoing::api::run(),
         Some(Commands::Init(_)) => {
             fail("The init command requires the SQLite initialization path.")
+        }
+        Some(Commands::Holidays(_)) => {
+            fail("Holiday datasets require the initialized SQLite project store.")
+        }
+        Some(Commands::Region(_)) => {
+            fail("Project region settings require the initialized SQLite project store.")
         }
         Some(Commands::Archive(_)) | Some(Commands::Restore(_)) => {
             cli_failure(
@@ -1993,6 +2039,127 @@ fn run_sqlite(cli: Cli) {
                 ),
             );
         }
+        Some(Commands::Region(args)) => match args.command {
+            RegionCommands::Set {
+                country_code,
+                subdivision_code,
+            } => {
+                let config = todoing::region::set_project_region(
+                    &root,
+                    &country_code,
+                    subdivision_code.as_deref(),
+                )
+                .unwrap_or_else(|error| {
+                    cli_failure(json_output, "config_invalid", 2, error, false)
+                });
+                cli_success(
+                    json_output,
+                    serde_json::json!({
+                        "project_country_code": config.project_country_code.clone(),
+                        "project_subdivision_code": config.project_subdivision_code.clone()
+                    }),
+                    format!(
+                        "Project region set to {}{}.",
+                        config.project_country_code.as_deref().unwrap_or("unknown"),
+                        config
+                            .project_subdivision_code
+                            .as_deref()
+                            .map(|code| format!(" ({code})"))
+                            .unwrap_or_default()
+                    ),
+                );
+            }
+            RegionCommands::Status => {
+                let status = todoing::region::project_region_status(&root)
+                    .unwrap_or_else(|error| {
+                        cli_failure(json_output, "config_invalid", 2, error, false)
+                    })
+                    .unwrap_or_else(|| {
+                        cli_failure(
+                            json_output,
+                            "holiday.region_required",
+                            2,
+                            "Project region is not configured.",
+                            false,
+                        )
+                    });
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&status).unwrap(),
+                    format!(
+                        "Project region: {}{}; system region changed: {}.",
+                        status.project_country_code.as_deref().unwrap_or("unknown"),
+                        status
+                            .project_subdivision_code
+                            .as_deref()
+                            .map(|code| format!(" ({code})"))
+                            .unwrap_or_default(),
+                        status.system_region_changed
+                    ),
+                );
+            }
+        },
+        Some(Commands::Holidays(args)) => match args.command {
+            HolidayCommands::Refresh { year } => {
+                let report = todoing::holiday::refresh_project_calendar(&root, year)
+                    .unwrap_or_else(|error| {
+                        let exit = if matches!(
+                            error.code(),
+                            "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt"
+                        ) {
+                            5
+                        } else {
+                            2
+                        };
+                        let retryable = error.code() == "holiday.source_unavailable";
+                        cli_failure(
+                            json_output,
+                            error.code(),
+                            exit,
+                            error.to_string(),
+                            retryable,
+                        )
+                    });
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&report).unwrap(),
+                    format!(
+                        "Installed {} public holidays for {} in {} (dataset {}).",
+                        report.holiday_count,
+                        report.country_code,
+                        report.year,
+                        report.dataset_version
+                    ),
+                );
+            }
+            HolidayCommands::Status => {
+                let report =
+                    todoing::holiday::list_project_calendars(&root).unwrap_or_else(|error| {
+                        let exit = if matches!(
+                            error.code(),
+                            "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt"
+                        ) {
+                            5
+                        } else {
+                            2
+                        };
+                        let retryable = error.code() == "holiday.source_unavailable";
+                        cli_failure(
+                            json_output,
+                            error.code(),
+                            exit,
+                            error.to_string(),
+                            retryable,
+                        )
+                    });
+                let count = report.len();
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&report).unwrap(),
+                    format!("{count} local holiday datasets installed."),
+                );
+            }
+        },
         Some(Commands::SnapshotRestore(args)) => {
             let report = context
                 .store
@@ -2044,6 +2211,8 @@ fn run() {
             | Some(Commands::SnapshotRestore(_))
             | Some(Commands::Version(_))
             | Some(Commands::Ui(_))
+            | Some(Commands::Holidays(_))
+            | Some(Commands::Region(_))
     );
     let legacy_only = matches!(
         &cli.command,
@@ -2105,6 +2274,47 @@ mod sqlite_cli_tests {
         assert_eq!(edited.status_id.as_str(), "in_progress");
         assert_eq!(edited.body, "revised body");
         assert_eq!(edited.outcome, None);
+    }
+
+    #[test]
+    fn region_cli_supports_explicit_country_and_subdivision_updates() {
+        let parsed = Cli::try_parse_from([
+            "todoing",
+            "region",
+            "set",
+            "--country-code",
+            "ES",
+            "--subdivision-code",
+            "ES-MD",
+        ])
+        .unwrap();
+        match parsed.command {
+            Some(Commands::Region(RegionArgs {
+                command:
+                    RegionCommands::Set {
+                        country_code,
+                        subdivision_code,
+                    },
+            })) => {
+                assert_eq!(country_code, "ES");
+                assert_eq!(subdivision_code.as_deref(), Some("ES-MD"));
+            }
+            _ => panic!("expected region set command"),
+        }
+        assert!(Cli::try_parse_from(["todoing", "region", "status"]).is_ok());
+    }
+
+    #[test]
+    fn holiday_refresh_cli_requires_an_explicit_year() {
+        let parsed =
+            Cli::try_parse_from(["todoing", "holidays", "refresh", "--year", "2027"]).unwrap();
+        match parsed.command {
+            Some(Commands::Holidays(HolidaysArgs {
+                command: HolidayCommands::Refresh { year },
+            })) => assert_eq!(year, 2027),
+            _ => panic!("expected holidays refresh command"),
+        }
+        assert!(Cli::try_parse_from(["todoing", "holidays", "refresh"]).is_err());
     }
 
     #[test]

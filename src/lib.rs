@@ -2,6 +2,7 @@ pub mod api;
 pub mod config;
 pub mod domain;
 mod git_safety;
+pub mod holiday;
 pub mod initialization;
 pub mod migration;
 #[rustfmt::skip]

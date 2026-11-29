@@ -113,6 +113,45 @@ All-day task and event values MUST be represented as local calendar dates with a
 - **THEN** the system derives its UTC interval from its local dates and timezone
 - **AND** preserves the original local dates in API output
 
+### Requirement: Allow explicit project-region updates
+
+The user MUST be able to set or change the project country and optional first-level subdivision after initialization through an explicit command. This operation MUST validate ISO code structure, preserve the original system-region detection baseline, and MUST NOT change the project timezone. Changing the project region MUST NOT relabel or delete existing holiday datasets; the new region has no holiday coverage until its own dataset is explicitly refreshed.
+
+#### Scenario: Set subdivision after initialization
+
+- **WHEN** the user runs `todoing region set --country-code ES --subdivision-code ES-MD`
+- **THEN** Todoing atomically updates the project region
+- **AND** preserves the original system-region baseline and project timezone
+- **AND** does not reuse a holiday dataset belonging to a different region
+
+### Requirement: Maintain versioned local public-holiday datasets
+
+The system MUST retrieve public-holiday data only through an explicit refresh operation. It MUST use the Nager.Date Community API v4, validate the response country, year, dates and applicability, and retain only the Public holiday type. National holidays apply to every project subdivision; regional holidays apply only when their ISO 3166-2 code matches the configured project subdivision. If the source contains regional Public holidays and the project subdivision is unset, refresh MUST return `holiday.region_required` rather than silently treating those dates as working days. A country-only dataset is valid only when the source has no regional Public holidays (an empty Public-holiday set is valid when the source confirms full-year coverage).
+
+The system MUST store each dataset as an immutable version identified by the SHA-256 of the source payload, with fetch time and full-year coverage metadata. Updating the current version pointer MUST be atomic and MUST NOT delete previous versions. Failed or invalid refreshes MUST leave the previous current version unchanged. The local cache MUST retain the source payload so its version can be verified.
+
+Runtime recurrence expansion and `tick` MUST use the local cache only and MUST NOT access the network. Missing or insufficient country/subdivision/year coverage MUST return `holiday.coverage_missing`; the system MUST NOT assume an uncovered date is a working day. A recurrence window spanning multiple years MUST load and combine one verified local dataset for every covered year; its combined dataset version MUST identify all component versions. `store.info` MUST expose installed dataset coverage and version metadata.
+
+#### Scenario: Explicitly refresh a public-holiday dataset
+
+- **WHEN** the user runs `todoing holidays refresh --year 2027` for a configured project region
+- **THEN** Todoing fetches the fixed Nager.Date v4 country/year endpoint
+- **AND** validates and stores the source payload and normalized Public holidays as a new immutable version
+- **AND** atomically updates the current version pointer while retaining older versions
+
+#### Scenario: Do not access the network during runtime expansion
+
+- **WHEN** a recurrence or `tick` needs holiday data for a project year
+- **THEN** Todoing reads only a locally installed dataset
+- **AND** missing or incomplete coverage returns `holiday.coverage_missing`
+- **AND** no network request is attempted
+
+#### Scenario: Keep the previous dataset after a failed refresh
+
+- **WHEN** the holiday source is unavailable or returns invalid data
+- **THEN** the refresh fails with a stable holiday error
+- **AND** the current dataset pointer and all previously installed versions remain unchanged
+
 ### Requirement: Apply regional daylight-saving rules deterministically
 
 The system MUST use the selected IANA TZID's database rules for daylight-saving and other regional UTC-offset transitions, including rules that differ between regions of one country. For a nonexistent local wall time in a forward transition, the system MUST shift the requested wall time forward by the size of the gap (for example, 02:30 becomes 03:30 for a one-hour gap). For an ambiguous local wall time in a backward transition, the system MUST select the first occurrence. These rules MUST be applied using the selected IANA TZID and covered by tests.

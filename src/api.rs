@@ -630,8 +630,14 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
                 .map_err(|error| store_error(StoreError::from(error)))?;
             let schema_version = store.verify().map_err(store_error)?.schema_version;
+            let holiday_datasets = crate::holiday::list_project_calendars(root).map_err(|error| ApiError {
+                code: error.code(),
+                message: error.to_string(),
+                retryable: false,
+                details: json!({}),
+            })?;
             Ok(
-                json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count, "timezone": timezone_status, "region": region_status}),
+                json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count, "timezone": timezone_status, "region": region_status, "holiday_datasets": holiday_datasets}),
             )
         }
         "store.verify" => {
@@ -1785,6 +1791,7 @@ mod contract_tests {
         )
         .unwrap();
         assert_eq!(info["task_count"], 0);
+        assert_eq!(info["holiday_datasets"].as_array().unwrap().len(), 0);
         let verified = execute(
             request("api-test-project", "store.verify", json!({})),
             root.path(),

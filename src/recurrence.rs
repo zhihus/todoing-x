@@ -56,13 +56,11 @@ pub struct HolidayCalendar {
 
 impl HolidayCalendar {
     fn validate(&self) -> Result<(), RecurrenceError> {
-        if self.country_code.len() != 2
-            || !self.country_code.bytes().all(|byte| byte.is_ascii_uppercase())
+        if !crate::region::is_iso_country_code(&self.country_code)
             || self.dataset_version.trim().is_empty()
             || self.covered_from > self.covered_through
             || self.subdivision_code.as_ref().is_some_and(|code| {
-                !code.starts_with(&format!("{}-", self.country_code))
-                    || code.len() <= self.country_code.len() + 1
+                !crate::region::is_iso_subdivision_code(&self.country_code, code)
             })
             || self.dates.iter().any(|date| {
                 *date < self.covered_from || *date > self.covered_through

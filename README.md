@@ -28,6 +28,9 @@ For a new project without legacy task files, initialize the local SQLite store:
 ```bash
 todoing init
 todoing init --project-id my-project
+todoing init --country-code ES --subdivision-code ES-MD
+todoing region set --country-code ES --subdivision-code ES-MD
+todoing region status
 ```
 
 The project ID is generated when omitted. Initialization creates the default .todoing/config.toml only when absent, validates and preserves an existing configuration, and refuses to overwrite an existing database. If legacy Markdown task files or index.json exist, use the migration workflow instead.
@@ -81,9 +84,11 @@ todoing history 4
 todoing version 4
 todoing verify
 todoing snapshot .todoing/snapshots/manual.db
+todoing holidays refresh --year 2027
+todoing holidays status
 ```
 
-Statuses remain `todo`, `in_progress`, `done`, and `cancelled`. Custom status definitions are stored in `.todoing/config.toml`.
+Statuses remain `todo`, `in_progress`, `done`, and `cancelled`. Custom status definitions are stored in `.todoing/config.toml`. Holiday data is downloaded only by the explicit `todoing holidays refresh --year YYYY` command. Recurrence runtime and `tick` read the local versioned cache and never fetch from the network; missing coverage fails closed.
 
 Physical deletion is disabled. The legacy `delete` command remains recognized but always rejects deletion; use `cancel` to record a terminal outcome while retaining task history.
 
@@ -152,6 +157,7 @@ The optional bundled `on-create`, `before-done-git`, and `before-done-openspec` 
   tasks/                 # retained legacy source after migration
   index.json             # retained legacy source after migration
   hooks/                 # legacy hook launchers
+  holidays/              # immutable local holiday datasets and current pointers
 ```
 
 **Private project data — never commit it.** The entire `.todoing/` directory is local-only and is excluded from Git by Todoing during `init` and `migrate`. It contains the SQLite database, project-specific `config.toml`, legacy task files, migration reports, and snapshots. Do not force-add these files. Keep backups outside the source repository. Todoing refuses initialization or migration if any `.todoing/` path is already tracked.
