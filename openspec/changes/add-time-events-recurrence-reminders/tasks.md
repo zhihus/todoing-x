@@ -10,6 +10,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Add DST gap/overlap resolver tests, including Europe/Berlin transitions and the non-hour Australia/Lord_Howe transition.
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
 - [ ] Add recurrence parser and expansion tests for the supported grammar, DTSTART, COUNT/UNTIL, EXDATE, overrides, ordinal weekdays and missing calendar dates.
+- [ ] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies.
 - [ ] Add recurring task series identity, independent occurrence lifecycle/history, and one/this-and-following/whole-series edit tests.
 - [ ] Add tests proving completed history and materialized future occurrences/overrides are preserved during series edits; ambiguous edits return `needs_input` without mutation.
 - [ ] Add busy interval, agenda, overlap-warning and continuous-defer tests.
@@ -36,6 +37,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Implement IANA TZDB local-time resolution: DST gaps shift by the gap size and overlaps choose the first occurrence.
 - [ ] Implement OS country/region discovery and remaining all-day date semantics.
 - [ ] Implement recurrence parsing/expansion, stable occurrence identity, exceptions, overrides and series-edit preview/behavior.
+- [ ] Implement the pure constrained recurrence parser and bounded date-only expansion core; integrate timed expansion, stable occurrence persistence, overrides and series editing separately.
 - [ ] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts.
 - [ ] Implement holiday dataset download, local versioning and explicit refresh. During implementation, verify Nager.Date coverage for each configured project country/region and supported year. Enable holiday-based WEEKDAYS only where coverage is confirmed; otherwise fail closed with `holiday.coverage_missing`.
 - [ ] Implement alarms, recipient snapshots and durable per-recipient delivery records.
