@@ -3067,6 +3067,7 @@ mod contract_tests {
 
 
     #[test]
+    #[rustfmt::skip]
     fn all_day_task_and_event_dates_round_trip_without_utc_conversion() {
         let root = setup_project();
         let created = execute(
@@ -3096,7 +3097,7 @@ mod contract_tests {
         assert_eq!(fetched["temporal"]["start_date"], "2026-12-24");
         assert_eq!(fetched["temporal"]["due_date"], "2026-12-26");
         assert_eq!(fetched["temporal"]["timezone_id"], "Europe/Madrid");
-        assert_eq!(fetched["temporal"]["all_day"], true);
+        assert!(fetched["temporal"]["all_day"].as_bool().unwrap());
         assert!(fetched["temporal"]["start_at"].is_null());
         assert!(fetched["temporal"]["due_at"].is_null());
         assert!(fetched["temporal"]["duration_seconds"].is_null());
@@ -3146,6 +3147,7 @@ mod contract_tests {
     }
 
     #[test]
+    #[rustfmt::skip]
     fn all_day_ranges_reject_invalid_or_non_increasing_dates() {
         let root = setup_project();
         let created = execute(
