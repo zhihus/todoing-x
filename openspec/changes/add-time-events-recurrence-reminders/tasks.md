@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-Schema v4 implementation is committed; CI validation is in progress. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+Schema v4 implementation and verification are complete; Windows/Linux CI Run #752 passed. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
 
 ### 1. Tests first
 
@@ -16,7 +16,7 @@ Schema v4 implementation is committed; CI validation is in progress. Architectur
 - [ ] Add concurrent tick, atomic claim, lease expiry and stale-claim fencing tests.
 - [ ] Add crash/restart, retry schedule/classification, sink timeout, fallback and delivery-audit tests.
 - [x] Add pre-upgrade SQLite backup-gate tests for schema transitions v1→v2 and v2→v3, including backup manifests and integrity metadata. Verified in CI on Windows and Linux.
-- [ ] Add SQLite v3-to-v4 migration test with backup-gate and existing-data preservation; await full Windows/Linux CI.
+- [x] Add SQLite v3-to-v4 migration test with backup-gate and existing-data preservation. Windows/Linux CI Run #752 passed.
 - [ ] Add migration failure/restart and checksum-mismatch recovery tests.
 - [ ] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry.
 - [ ] Add authorization, OS actor identity, ACL and secret-redaction tests.
