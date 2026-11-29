@@ -11,7 +11,8 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
 - [ ] Add recurrence parser and expansion tests for the supported grammar, DTSTART, COUNT/UNTIL, EXDATE, overrides, ordinal weekdays and missing calendar dates.
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
-- [ ] Add recurring task series identity, independent occurrence lifecycle/history, and one/this-and-following/whole-series edit tests.
+- [x] Add recurring task series identity, independent occurrence lifecycle/history, EXDATE/override behavior and idempotent bounded timed-expansion tests.
+- [ ] Add one/this-and-following/whole-series edit preview and commit tests.
 - [ ] Add tests proving completed history and materialized future occurrences/overrides are preserved during series edits; ambiguous edits return `needs_input` without mutation.
 - [x] Add focused agenda, busy interval, half-open overlap and non-blocking mutation-warning API tests. Continuous-defer behavior remains pending.
 - [ ] Add alarm planning, recipient snapshots, per-recipient partial-success and stable delivery-idempotency tests.
@@ -36,9 +37,10 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Implement system IANA timezone detection and project timezone persistence at init (.todoing/timezone.toml), including --timezone-id override and warnings when the system timezone changes; never change the project timezone automatically.
 - [x] Implement IANA TZDB local-time resolution: DST gaps shift by the gap size and overlaps choose the first occurrence.
 - [ ] Implement OS country/region discovery and remaining all-day date semantics.
-- [ ] Implement recurrence parsing/expansion, stable occurrence identity, exceptions, overrides and series-edit preview/behavior.
-- [x] Implement the pure constrained recurrence parser and bounded date-only expansion core. Timed expansion, stable occurrence persistence, overrides and series editing remain separate open tasks.
-- [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration remains limited to already materialized occurrences.
+- [x] Implement constrained recurrence parsing, timed expansion, stable occurrence identity, EXDATE/override operations, occurrence lifecycle/history and idempotent bounded timed-series expansion.
+- [ ] Implement all-day recurrence materialization and one/this-and-following/whole-series edit preview/commit behavior.
+- [x] Implement the pure constrained recurrence parser and bounded date-only expansion core, plus timezone-aware timed expansion, durable timed occurrences, EXDATE/overrides, lifecycle history and idempotent bounded expansion. Windows/Linux CI verified.
+- [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration includes materialized occurrences; bounded series expansion is an explicit operation, not yet scheduler-driven.
 - [ ] Implement holiday dataset download, local versioning and explicit refresh. During implementation, verify Nager.Date coverage for each configured project country/region and supported year. Enable holiday-based WEEKDAYS only where coverage is confirmed; otherwise fail closed with `holiday.coverage_missing`.
 - [x] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
 - [x] Add immutable SHA-256 source-payload versions, atomic current pointer, cache integrity checks and failed-refresh preservation tests.
