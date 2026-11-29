@@ -50,10 +50,12 @@ The system MUST represent a recurring task as a series definition with stable oc
 - **THEN** only that occurrence is completed
 - **AND** the next occurrence remains independently scheduled
 
-#### Scenario: Miss an occurrence
+#### Scenario: Automatically mark a missed occurrence as skipped
 
-- **WHEN** an occurrence passes without being completed
-- **THEN** the next occurrence remains on its original scheduled date
+- **WHEN** an occurrence's scheduled deadline passes without completion
+- **THEN** the occurrence is automatically marked skipped
+- **AND** the skipped outcome is retained in occurrence history
+- **AND** the next occurrence remains on its original scheduled date
 - **AND** the series is not shifted or backfilled
 
 #### Scenario: Edit one occurrence
