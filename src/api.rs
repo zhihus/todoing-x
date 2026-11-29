@@ -3550,6 +3550,59 @@ mod contract_tests {
     }
 
     #[test]
+    #[rustfmt::skip]
+    fn occurrence_exclusion_and_override_preserve_identity_and_override_wins() {
+        let root = setup_project();
+        let task = execute(request("api-test-project", "task.create", json!({"title":"Exception task"})), root.path()).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        execute(request("api-test-project", "recurrence.series.create", json!({
+            "series_id":"series-exceptions",
+            "task_id":task_id,
+            "recurrence_rule":"DAILY;COUNT=3",
+            "timezone_id":"Etc/UTC",
+            "dtstart":"2027-03-27T09:00:00",
+            "duration_seconds":3600,
+            "range_start":"2027-03-26T00:00:00Z",
+            "range_end":"2027-03-31T00:00:00Z"
+        })), root.path()).unwrap();
+        let occurrence_id = crate::recurrence::stable_occurrence_id("series-exceptions","2027-03-28T09:00:00").unwrap();
+        let excluded = execute(request("api-test-project","recurrence.occurrence.exclude",json!({
+            "occurrence_id":occurrence_id
+        })),root.path()).unwrap();
+        assert_eq!(excluded["excluded"],true);
+        let excluded_again = execute(request("api-test-project","recurrence.occurrence.override",json!({
+            "occurrence_id":occurrence_id,
+            "start_at":"2027-04-01T09:00:00Z",
+            "end_at":"2027-04-01T10:00:00Z"
+        })),root.path()).unwrap();
+        assert_eq!(excluded_again["excluded"],true);
+        assert_eq!(excluded_again["start_at"],"2027-04-01T09:00:00Z");
+
+        let original_window = execute(request("api-test-project","schedule.agenda",json!({
+            "start_at":"2027-03-28T00:00:00Z","end_at":"2027-03-29T00:00:00Z"
+        })),root.path()).unwrap();
+        assert!(!original_window["items"].as_array().unwrap().iter().any(|item| item["id"] == occurrence_id || item["occurrence_id"] == occurrence_id));
+
+        let moved_window = execute(request("api-test-project","schedule.agenda",json!({
+            "start_at":"2027-04-01T00:00:00Z","end_at":"2027-04-02T00:00:00Z"
+        })),root.path()).unwrap();
+        assert!(moved_window["items"].as_array().unwrap().iter().any(|item| item["occurrence_id"] == occurrence_id && item["start_at"] == "2027-04-01T09:00:00Z"));
+
+        let store = Store::open(root.path(),None).unwrap();
+        let connection = store.connection().unwrap();
+        let audit: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1 AND operation IN ('excluded','overridden')",
+            [&occurrence_id], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(audit,2);
+        let exdate_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM recurrence_exdates WHERE series_id='series-exceptions' AND recurrence_id='2027-03-28T09:00:00'",
+            [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(exdate_count,1);
+    }
+
+    #[test]
     fn legacy_api_v1_contract_fixture_remains_compatible() {
         let root = setup_project();
         let cases: Vec<Value> = serde_json::from_str(include_str!(
