@@ -176,3 +176,23 @@ Every mutating API request MUST carry a UUIDv4 or UUIDv7 request_id scoped to pr
 ### Requirement: Create audit records atomically
 
 Every mutation MUST write its audit record in the same database transaction as the state change. The record MUST contain OS actor key, client type, request ID, operation, target, timestamp, outcome, entity version and structured before/after diff. Denied privileged operations MUST also be logged without secret values.
+
+### Requirement: Return a stable machine-readable response and error envelope
+
+Every JSON API v1 response MUST contain api_version, request_id and status. Success returns data; unresolved decisions return needs_input; failures return a stable error object with code, safe message, structured details and retryable flag. The API MUST publish the stable error codes defined in `docs/architecture/time-events-technical-contracts.md`. Responses MUST NOT expose secret values or privileged filesystem paths.
+
+A needs_input response MUST include a stable decision code, explanatory message, relevant context, explicit option IDs/labels and `mutation_applied: false`. The client MUST submit the chosen resolution in a new mutation request with a new request_id. The original mutation MUST NOT be partially applied or implicitly resumed.
+
+Capability discovery MUST report supported operations and schema versions, recurrence grammar/version, project timezone, holiday dataset coverage/version, sink contract version, platform security status and configured limits without exposing secrets.
+
+#### Scenario: Resolve an ambiguous operation
+
+- **WHEN** a client receives needs_input and submits an explicit selected option in a new request
+- **THEN** Todoing applies only that resolved operation
+- **AND** the original request remains immutable in audit history
+
+#### Scenario: Discover capabilities
+
+- **WHEN** a client requests API capabilities
+- **THEN** the response reports supported operations, versions, limits and relevant feature flags
+- **AND** omits secret values and privileged configuration details
