@@ -165,6 +165,29 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
 }
 
 #[test]
+fn task_time_blocking_defaults_false_and_rejects_non_boolean_values() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    connection
+        .execute(
+            "INSERT INTO tasks(title, status_id, created_at, updated_at)
+             VALUES ('non-blocking by default', 'todo', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let value: i64 = connection
+        .query_row("SELECT time_blocking FROM tasks WHERE task_id = 1", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(value, 0);
+    assert!(
+        connection
+            .execute("UPDATE tasks SET time_blocking = 2 WHERE task_id = 1", [])
+            .is_err()
+    );
+}
+
+#[test]
 fn database_constraints_prohibit_physical_task_deletion() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
