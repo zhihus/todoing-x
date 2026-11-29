@@ -56,3 +56,6 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [ ] Verify repeated and concurrent `todoing tick` runs do not create duplicate deliveries or recovery summaries.
 - [ ] Verify project schedule data, databases, routing keys and delivery logs are never tracked by Git.
 - [ ] Archive the change only after implementation evidence exists and completed delta requirements are synchronized into main specs.
+
+
+Verification note: representative schema-v3 migration and legacy API v1 compatibility tests were added in commit `e36fe8d`; cross-platform CI validation is pending.
