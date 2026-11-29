@@ -1,5 +1,9 @@
 # Temporal model
 
+## Purpose
+
+This capability defines unambiguous date/time representation, project timezone initialization and regional timezone transition behavior.
+
 ## ADDED Requirements
 
 ### Requirement: Discover timezone from operating system settings
