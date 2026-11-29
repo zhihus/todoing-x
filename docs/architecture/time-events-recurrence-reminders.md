@@ -311,7 +311,7 @@ Example:
     "title": "Приём",
     "start_at": "2026-11-29T18:15:00+04:00",
     "end_at": "2026-11-29T21:00:00+04:00",
-    "timezone_id": "Europe/Ulyanovsk",
+    "timezone_id": "<project_iana_tzid>",
     "participants": [{"id": "owner", "label": "Владелец"}],
     "notes": ""
   }
@@ -334,7 +334,7 @@ Example agenda response data:
   "api_version": "1",
   "ok": true,
   "data": {
-    "timezone_id": "Europe/Ulyanovsk",
+    "timezone_id": "<project_iana_tzid>",
     "items": [{
       "kind": "event",
       "id": "evt_123",
@@ -343,7 +343,7 @@ Example agenda response data:
       "end_at": "2026-11-29T17:00:00Z",
       "local_start": "2026-11-29T18:15:00+04:00",
       "local_end": "2026-11-29T21:00:00+04:00",
-      "timezone_id": "Europe/Ulyanovsk"
+      "timezone_id": "<project_iana_tzid>"
     }]
   }
 }
@@ -366,12 +366,12 @@ Proposed stable errors include:
 
 The architecture must support these end-to-end tests without LLM execution:
 
-1. **Weekday medicine reminders:** a local recurring rule produces the three expected daily reminders at 08:50, 13:30 and 18:30 in `Europe/Ulyanovsk`; no LLM is invoked.
+1. **Weekday medicine reminders:** a local recurring rule produces the three expected daily reminders at 08:50, 13:30 and 18:30 in `<project_iana_tzid>`; no LLM is invoked.
 2. **Busy interval:** event 18:15–21:00 conflicts with an 18:30 alarm; `skip`, `defer_until_free` and `deliver_anyway` produce their documented states.
 3. **Monthly task:** “Показания счётчиков” recurs on day 24 at 09:00 and routes to two recipients.
 4. **Downtime:** after a 40-minute outage, due alarms are delivered once with `late=true`; no duplicate delivery row is created.
 5. **Single-occurrence move:** moving one recurring occurrence to 13:00 leaves the series rule unchanged.
-6. **Timezone:** all agent-facing local values default to `Europe/Ulyanovsk`, while UTC instants remain present for unambiguous interchange.
+6. **Timezone:** all agent-facing local values default to `<project_iana_tzid>`, while UTC instants remain present for unambiguous interchange.
 7. **Restart:** pending delivery and retry state survive process termination and database reopen.
 8. **Concurrent ticks:** two tick processes cannot dispatch the same delivery concurrently; stale claims cannot overwrite newer claims.
 9. **Sink crash window:** repeated sink calls carry the same idempotency key.
@@ -412,7 +412,7 @@ The following are approval gates, not implementation details:
 
 1. Supersede the current “tasks only” responsibility boundary and authorize events/reminders as core Todoing domains.
 2. Confirm separate `tasks` and `events` tables.
-3. Confirm `Europe/Ulyanovsk` as the project default timezone, with per-entity IANA TZID.
+3. Confirm `<project_iana_tzid>` as the project default timezone, with per-entity IANA TZID.
 4. Confirm DST gap/overlap behavior.
 5. Confirm whether scheduled tasks block time by default or only with explicit `blocks_time=true`.
 6. Confirm default conflict policy (`allow` with conflict report vs `reject`).
@@ -421,7 +421,7 @@ The following are approval gates, not implementation details:
 9. Confirm the recipient/routing-key storage and secret-handling policy.
 10. Confirm whether task temporal fields belong in task version snapshots (recommended: yes).
 
-Until these decisions are approved, this document is a proposal only. The next artifact should be an OpenSpec change derived from the accepted decisions; implementation tasks must not be created from unresolved alternatives.
+This document remains a proposal until the product-boundary change is explicitly approved. The accepted behavioral decisions are recorded in `docs/architecture/time-events-decisions.md`; unresolved technical contracts remain listed there and in the OpenSpec tasks.
 
 
 ## 12. Уточнения, согласованные владельцем продукта (2026-11-29)
