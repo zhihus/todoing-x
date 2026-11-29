@@ -1,7 +1,7 @@
 # Технические контракты расписания и напоминаний
 
 **Дата:** 2026-11-29  
-**Статус:** архитектурные решения приняты; IANA timezone detection/persistence, DST resolver и системное предупреждение реализованы; остальные runtime-части и полная проверка ещё выполняются.  
+**Статус:** архитектурные решения приняты; IANA timezone detection/persistence, DST resolver, all-day recurrence и интеграция agenda/busy реализованы. Последний CI Run #46296096602 выявил устаревшие ожидания schema version в тестах и некорректную подготовку busy-теста (у задачи по умолчанию `time_blocking=false`); исправления внесены, повторная CI-проверка ожидается.  
 **Изменение OpenSpec:** `add-time-events-recurrence-reminders`
 
 > **Разрешение владельца.** 2026-11-29 владелец проекта прямо разрешил архитектору самостоятельно закрыть оставшиеся технические вопросы, принять необходимые технические решения, зафиксировать их в этом документе и привести OpenSpec в соответствие. Продуктовые решения владельца не переопределяются. Это разрешение относится к архитектурным решениям и спецификациям, а не является заявлением о готовности runtime-кода.
@@ -49,7 +49,7 @@
 - Date-only recurrence engine exposes `expand_all_day`: DTSTART and recurrence IDs use local ISO dates; each occurrence contains `start_date` and exclusive `end_date`.
 - The query window is half-open `[range_start, range_end)`; duration is a positive number of calendar days. Expansion applies the same COUNT, UNTIL-date, EXDATE, monthly/leap-day and holiday-coverage policies as date-only recurrence.
 - No UTC conversion is performed by this engine. DST and timezone offsets therefore do not change all-day date identity or duration.
-- Implemented: additive schema v9 columns/indexes/triggers; `recurrence.series.create` with `all_day=true`; bounded date-only `recurrence.series.expand`; `recurrence.series.get` date fields; durable occurrence history and idempotent materialization. All-day create/expand bounds use `YYYY-MM-DD`; create requires positive `duration_days` and rejects `duration_seconds`. For all-day rows, `start_at/end_at/due_at` remain NULL.\n- Implemented after schema v9: all-day date-only override, exclude and status operations; materialized all-day occurrences participate in agenda and busy interval queries after local-date-to-instant resolution in the series timezone. Series edit preview/commit remains pending. Do not encode all-day occurrences as UTC-midnight timestamps.
+- Implemented: schema v8 adds local date columns/indexes and schema v9 enforces strict all-day override validation; `recurrence.series.create` with `all_day=true`; bounded date-only `recurrence.series.expand`; `recurrence.series.get` date fields; durable occurrence history and idempotent materialization. All-day create/expand bounds use `YYYY-MM-DD`; create requires positive `duration_days` and rejects `duration_seconds`. For all-day rows, `start_at/end_at/due_at` remain NULL.\n- Implemented: all-day date-only override, exclude and status operations; materialized all-day occurrences participate in agenda and busy interval queries after local-date-to-instant resolution in the series timezone. Busy inclusion requires the parent task's `time_blocking=true`; this flag defaults to false. Series edit preview/commit remains pending. Do not encode all-day occurrences as UTC-midnight timestamps.
 
 ### 1.3 DST и календарные крайние случаи
 
