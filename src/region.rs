@@ -261,6 +261,32 @@ impl ProjectRegionConfig {
                 "invalid ISO 3166-1 alpha-2 country code: {country}"
             ));
         }
+        if let Some(country) = &self.system_region_at_init.country_code
+            && !is_iso_country_code(country)
+        {
+            return Err(format!(
+                "invalid detected ISO 3166-1 alpha-2 country code: {country}"
+            ));
+        }
+        if let Some(source) = &self.system_region_at_init.source
+            && source.trim().is_empty()
+        {
+            return Err("system region detection source must not be empty".into());
+        }
+        if self.system_region_at_init.country_code.is_none()
+            && self.system_region_at_init.subdivision_code.is_some()
+        {
+            return Err("detected subdivision requires a detected country code".into());
+        }
+        if let (Some(country), Some(subdivision)) = (
+            self.system_region_at_init.country_code.as_deref(),
+            self.system_region_at_init.subdivision_code.as_deref(),
+        ) && !is_iso_subdivision_code(country, subdivision)
+        {
+            return Err(format!(
+                "invalid detected ISO 3166-2 subdivision code: {subdivision}"
+            ));
+        }
         if let Some(subdivision) = &self.project_subdivision_code {
             let Some(country) = self.project_country_code.as_deref() else {
                 return Err("subdivision requires an explicit project country code".into());
@@ -456,6 +482,35 @@ mod persistence_tests {
         let initial = set_project_region(root.path(), "ES", Some("ES-MD")).unwrap();
         assert!(set_project_region(root.path(), "ES", Some("ES-@@")).is_err());
         assert_eq!(read_project_region(root.path()).unwrap().unwrap(), initial);
+    }
+
+    #[test]
+    fn rejects_invalid_system_region_baseline_without_persisting_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        config.system_region_at_init.country_code = Some("ZZ".into());
+        let error = config.validate().unwrap_err();
+        assert!(error.contains("detected ISO 3166-1"));
+    }
+
+    #[test]
+    fn rejects_system_subdivision_without_country_or_with_wrong_prefix() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        config.system_region_at_init.subdivision_code = Some("ES-MD".into());
+        assert!(config.validate().unwrap_err().contains("requires a detected country"));
+
+        config.system_region_at_init.country_code = Some("ES".into());
+        config.system_region_at_init.subdivision_code = Some("BE-BRU".into());
+        assert!(config.validate().unwrap_err().contains("detected ISO 3166-2"));
+    }
+
+    #[test]
+    fn rejects_blank_system_region_source() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        config.system_region_at_init.source = Some("  ".into());
+        assert!(config.validate().unwrap_err().contains("source must not be empty"));
     }
 
     #[test]
