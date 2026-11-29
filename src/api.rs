@@ -12,6 +12,7 @@ use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
 use rusqlite::{OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::{
     fs,
@@ -233,6 +234,8 @@ struct RecurrenceSeriesEditArgs {
     range_end: String,
     #[serde(default = "default_series_edit_max_results")]
     max_results: usize,
+    #[serde(default)]
+    preview_id: Option<String>,
 }
 
 fn default_series_edit_max_results() -> usize { 500 }
@@ -2069,6 +2072,499 @@ fn task_value(repository: &TaskRepository, task: &Task) -> Result<Value, ApiErro
         metadata["external_references"].clone(),
     );
     Ok(value)
+}
+
+
+fn series_edit_needs_input(code: &str, message: impl Into<String>) -> Value {
+    json!({
+        "status": "needs_input",
+        "code": code,
+        "message": message.into(),
+        "mutation_applied": false
+    })
+}
+
+fn recurrence_series_edit_preview(
+    connection: &rusqlite::Connection,
+    args: &RecurrenceSeriesEditArgs,
+) -> Result<Value, ApiError> {
+    if args.series_id.trim().is_empty()
+        || args.series_id.len() > 128
+        || !matches!(args.scope.as_str(), "series" | "this_and_following")
+        || args.max_results == 0
+        || args.max_results > 5000
+    {
+        return Err(invalid("series_id, a supported scope and max_results 1..5000 are required".into()));
+    }
+    if args.scope == "this_and_following" && args.boundary_recurrence_id.is_none() {
+        return Err(invalid("boundary_recurrence_id is required for this_and_following".into()));
+    }
+    if args.scope == "series" && args.boundary_recurrence_id.is_some() {
+        return Err(invalid("boundary_recurrence_id is only valid for this_and_following".into()));
+    }
+
+    type SeriesRow = (
+        String, String, String, i64, Option<i64>, Option<i64>, Option<i64>,
+        Option<String>, String, String, Option<String>
+    );
+    let series: Option<SeriesRow> = connection.query_row(
+        "SELECT recurrence_rule, timezone_id, dtstart, all_day, duration_seconds, duration_days,
+                task_id, event_id, monthly_missing_day_policy, leap_day_policy, parent_series_id
+         FROM recurrence_series WHERE series_id=?1",
+        [&args.series_id],
+        |row| Ok((
+            row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?,
+            row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?
+        ))
+    ).optional().map_err(|error| invalid(format!("cannot load recurrence series: {error}")))?;
+    let Some(series) = series else {
+        return Err(invalid(format!("recurrence series {} was not found", args.series_id)));
+    };
+    let all_day = series.3 == 1;
+    let timezone_id = args.timezone_id.as_deref().unwrap_or(&series.1);
+    let timezone = crate::timezone::parse_timezone(timezone_id)
+        .map_err(|error| invalid(format!("invalid recurrence timezone: {error}")))?;
+    let old_rule = RecurrenceRule::parse(&series.0)
+        .map_err(|error| invalid(format!("stored recurrence rule is invalid: {error}")))?;
+    let new_rule = RecurrenceRule::parse(&args.recurrence_rule)
+        .map_err(|error| invalid(format!("proposed recurrence rule is invalid: {error}")))?;
+
+    let monthly_policy_name = args.monthly_missing_day_policy.as_deref()
+        .unwrap_or(&series.8);
+    let monthly_policy = match monthly_policy_name {
+        "ask" => MonthlyMissingDayPolicy::Ask,
+        "last_day" => MonthlyMissingDayPolicy::LastDay,
+        "skip" => MonthlyMissingDayPolicy::Skip,
+        _ => return Err(invalid("monthly_missing_day_policy must be ask, last_day or skip".into())),
+    };
+    let leap_policy_name = args.leap_day_policy.as_deref().unwrap_or(&series.9);
+    let leap_policy = match leap_policy_name {
+        "ask" => LeapDayPolicy::Ask,
+        "skip" => LeapDayPolicy::Skip,
+        "february_28" => LeapDayPolicy::February28,
+        "march_1" => LeapDayPolicy::March1,
+        _ => return Err(invalid("leap_day_policy must be ask, skip, february_28 or march_1".into())),
+    };
+
+    let duration_seconds = args.duration_seconds.or(series.4);
+    let duration_days = args.duration_days.or(series.5);
+    if (all_day && (duration_days.is_none_or(|value| value == 0) || duration_seconds.is_some()))
+        || (!all_day && (duration_seconds.is_none_or(|value| value <= 0) || duration_days.is_some()))
+    {
+        return Err(invalid("proposed duration does not match the series date/time shape".into()));
+    }
+
+    let (original_start_date, original_time) = if all_day {
+        let date = chrono::NaiveDate::parse_from_str(&series.2, "%Y-%m-%d")
+            .map_err(|error| invalid(format!("stored all-day DTSTART is invalid: {error}")))?;
+        (date, None)
+    } else {
+        let local = chrono::NaiveDateTime::parse_from_str(&series.2, "%Y-%m-%dT%H:%M:%S")
+            .map_err(|error| invalid(format!("stored timed DTSTART is invalid: {error}")))?;
+        (local.date(), Some(local.time()))
+    };
+
+    let (range_start_date, range_end_date) = if all_day {
+        let start = chrono::NaiveDate::parse_from_str(&args.range_start, "%Y-%m-%d")
+            .map_err(|error| invalid(format!("all-day range_start must be YYYY-MM-DD: {error}")))?;
+        let end_exclusive = chrono::NaiveDate::parse_from_str(&args.range_end, "%Y-%m-%d")
+            .map_err(|error| invalid(format!("all-day range_end must be YYYY-MM-DD: {error}")))?;
+        if start >= end_exclusive {
+            return Err(invalid("range_start must be earlier than range_end".into()));
+        }
+        let end = end_exclusive.pred_opt().ok_or_else(|| invalid("range_end is out of range".into()))?;
+        (start, end)
+    } else {
+        let start = DateTime::parse_from_rfc3339(&args.range_start)
+            .map_err(|error| invalid(format!("timed range_start must be RFC3339: {error}")))?
+            .with_timezone(&timezone);
+        let end = DateTime::parse_from_rfc3339(&args.range_end)
+            .map_err(|error| invalid(format!("timed range_end must be RFC3339: {error}")))?
+            .with_timezone(&timezone);
+        if start >= end {
+            return Err(invalid("range_start must be earlier than range_end".into()));
+        }
+        let mut end_date = end.date_naive();
+        if end.time() == chrono::NaiveTime::MIN {
+            end_date = end_date.pred_opt().ok_or_else(|| invalid("range_end is out of range".into()))?;
+        }
+        (start.date_naive(), end_date)
+    };
+    if range_start_date > range_end_date {
+        return Err(invalid("evaluation window contains no local dates".into()));
+    }
+
+    let mut effective_start_date = original_start_date;
+    let mut boundary_date = None;
+    let mut old_count_through_boundary = None;
+    if args.scope == "this_and_following" {
+        let boundary = args.boundary_recurrence_id.as_deref().unwrap_or_default();
+        let parsed_boundary_date = if all_day {
+            chrono::NaiveDate::parse_from_str(boundary, "%Y-%m-%d")
+                .map_err(|error| invalid(format!("all-day boundary_recurrence_id must be YYYY-MM-DD: {error}")))?
+        } else {
+            let local = chrono::NaiveDateTime::parse_from_str(boundary, "%Y-%m-%dT%H:%M:%S")
+                .map_err(|error| invalid(format!("timed boundary_recurrence_id must be local YYYY-MM-DDTHH:MM:SS: {error}")))?;
+            if Some(local.time()) != original_time {
+                return Ok(series_edit_needs_input(
+                    "recurrence.boundary_mismatch",
+                    "The boundary must retain the original series wall-clock time."
+                ));
+            }
+            local.date()
+        };
+        if parsed_boundary_date < original_start_date {
+            return Ok(series_edit_needs_input(
+                "recurrence.boundary_invalid",
+                "The selected boundary precedes the original series DTSTART."
+            ));
+        }
+        let boundary_end = parsed_boundary_date.succ_opt()
+            .ok_or_else(|| invalid("boundary date is out of range".into()))?;
+        let empty_exdates = HashSet::new();
+        let old_candidates = recurrence::expand_dates(
+            &old_rule,
+            original_start_date,
+            recurrence::ExpansionOptions {
+                range_start: original_start_date,
+                range_end: parsed_boundary_date,
+                exdates: &empty_exdates,
+                monthly_missing_day_policy: monthly_policy,
+                leap_day_policy: leap_policy,
+                holidays: None,
+                max_results: 5000,
+            },
+        );
+        let old_candidates = match old_candidates {
+            Ok(value) => value.dates,
+            Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string())),
+        };
+        if old_candidates.last().copied() != Some(parsed_boundary_date) {
+            return Ok(series_edit_needs_input(
+                "recurrence.boundary_not_candidate",
+                "The selected boundary is not a candidate under the original recurrence rule."
+            ));
+        }
+        old_count_through_boundary = Some(old_candidates.len() as u32);
+        boundary_date = Some(parsed_boundary_date);
+        effective_start_date = boundary_end;
+    }
+
+    let proposed_local_start = if let Some(value) = args.dtstart.as_deref() {
+        if all_day {
+            chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                .map_err(|error| invalid(format!("all-day dtstart must be YYYY-MM-DD: {error}")))?
+                .and_then(|_| Ok(()))
+                .map(|_| None)
+        } else {
+            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+                .map(Some)
+                .map_err(|error| invalid(format!("timed dtstart must be local YYYY-MM-DDTHH:MM:SS: {error}")))
+        }
+    } else if all_day {
+        Ok(None)
+    } else {
+        Ok(None)
+    }?;
+    let time_of_day = proposed_local_start.map(|value| value.time()).or(original_time);
+
+    let expansion_start = if args.scope == "series" {
+        original_start_date
+    } else {
+        effective_start_date
+    };
+    let candidate_range_start = if args.scope == "series" {
+        range_start_date
+    } else {
+        expansion_start
+    };
+    let empty_exdates = HashSet::new();
+    let expanded = recurrence::expand_dates(
+        &new_rule,
+        expansion_start,
+        recurrence::ExpansionOptions {
+            range_start: candidate_range_start,
+            range_end: range_end_date,
+            exdates: &empty_exdates,
+            monthly_missing_day_policy: monthly_policy,
+            leap_day_policy: leap_policy,
+            holidays: None,
+            max_results: args.max_results,
+        },
+    );
+    let expanded = match expanded {
+        Ok(value) => value.dates,
+        Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string())),
+    };
+    if args.scope == "this_and_following" && expanded.is_empty() {
+        return Ok(series_edit_needs_input(
+            "recurrence.no_future_candidate",
+            "The proposed rule has no valid candidate after the selected boundary inside the evaluation window."
+        ));
+    }
+    if args.scope == "this_and_following" {
+        effective_start_date = expanded[0];
+    } else if let Some(proposed) = proposed_local_start {
+        effective_start_date = proposed.date();
+    }
+
+    let effective_dtstart = if all_day {
+        effective_start_date.format("%Y-%m-%d").to_string()
+    } else {
+        let time = time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
+        chrono::NaiveDateTime::new(effective_start_date, time)
+            .format("%Y-%m-%dT%H:%M:%S").to_string()
+    };
+
+    let child_count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM recurrence_series WHERE parent_series_id=?1",
+        [&args.series_id],
+        |row| row.get(0)
+    ).map_err(|error| invalid(format!("cannot inspect recurrence segments: {error}")))?;
+    if args.scope == "series" && (series.10.is_some() || child_count > 0) {
+        return Ok(series_edit_needs_input(
+            "recurrence.segmented_series",
+            "Whole-series edits on an already segmented series require an explicit segment policy."
+        ));
+    }
+    if args.scope == "this_and_following" && child_count > 0 {
+        return Ok(series_edit_needs_input(
+            "recurrence.segment_has_children",
+            "Edit the latest segment first; the selected segment already has a following segment."
+        ));
+    }
+
+    let state_json: String = connection.query_row(
+        "SELECT json_object(
+            'series', (SELECT json_object(
+                'series_id', series_id, 'recurrence_rule', recurrence_rule, 'timezone_id', timezone_id,
+                'dtstart', dtstart, 'all_day', all_day, 'duration_seconds', duration_seconds,
+                'duration_days', duration_days, 'monthly_missing_day_policy', monthly_missing_day_policy,
+                'leap_day_policy', leap_day_policy, 'parent_series_id', parent_series_id,
+                'segment_start_recurrence_id', segment_start_recurrence_id,
+                'segment_boundary_recurrence_id', segment_boundary_recurrence_id
+             ) FROM recurrence_series WHERE series_id=?1),
+            'occurrences', (SELECT COALESCE(json_group_array(json_object(
+                'occurrence_id', o.occurrence_id, 'recurrence_id', o.recurrence_id,
+                'start_at', o.start_at, 'end_at', o.end_at, 'start_date', o.start_date,
+                'end_date', o.end_date, 'status', o.status,
+                'override', json_object('start_at', v.start_at, 'end_at', v.end_at,
+                    'start_date', v.start_date, 'end_date', v.end_date, 'due_at', v.due_at,
+                    'title', v.title, 'description', v.description),
+                'excluded', EXISTS(SELECT 1 FROM recurrence_exdates x
+                    WHERE x.series_id=o.series_id AND x.recurrence_id=o.recurrence_id)
+            )), json('[]')) FROM occurrences o
+               LEFT JOIN occurrence_overrides v ON v.occurrence_id=o.occurrence_id
+               WHERE o.series_id=?1),
+            'exdates', (SELECT COALESCE(json_group_array(recurrence_id), json('[]'))
+                FROM recurrence_exdates WHERE series_id=?1)
+        )",
+        [&args.series_id],
+        |row| row.get(0)
+    ).map_err(|error| invalid(format!("cannot fingerprint recurrence series: {error}")))?;
+
+    let pinned_count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM occurrences WHERE series_id=?1",
+        [&args.series_id],
+        |row| row.get(0)
+    ).map_err(|error| invalid(format!("cannot count pinned occurrences: {error}")))?;
+    if pinned_count as usize > args.max_results {
+        return Ok(series_edit_needs_input(
+            "recurrence.result_limit_exceeded",
+            "The pinned occurrence set exceeds max_results; widen the bounded evaluation strategy."
+        ));
+    }
+    let pinned_json: String = connection.query_row(
+        "SELECT COALESCE(json_group_array(json_object(
+            'occurrence_id', o.occurrence_id, 'recurrence_id', o.recurrence_id,
+            'start_at', o.start_at, 'end_at', o.end_at, 'start_date', o.start_date,
+            'end_date', o.end_date, 'status', o.status
+        )), json('[]')) FROM occurrences o WHERE o.series_id=?1",
+        [&args.series_id],
+        |row| row.get(0)
+    ).map_err(|error| invalid(format!("cannot load pinned occurrences: {error}")))?;
+    let pinned: Value = serde_json::from_str(&pinned_json)
+        .map_err(|error| invalid(format!("pinned occurrence JSON is invalid: {error}")))?;
+    let existing_ids: HashSet<String> = connection.prepare(
+        "SELECT recurrence_id FROM occurrences WHERE series_id=?1"
+    ).and_then(|mut statement| {
+        let rows = statement.query_map([&args.series_id], |row| row.get(0))?;
+        rows.collect::<Result<HashSet<String>, _>>()
+    }).map_err(|error| invalid(format!("cannot load existing recurrence identities: {error}")))?;
+
+    let mut new_candidates = Vec::new();
+    for date in expanded {
+        if date < range_start_date || date > range_end_date {
+            continue;
+        }
+        let recurrence_id = if all_day {
+            date.format("%Y-%m-%d").to_string()
+        } else {
+            let time = time_of_day.ok_or_else(|| invalid("timed DTSTART has no local time".into()))?;
+            chrono::NaiveDateTime::new(date, time).format("%Y-%m-%dT%H:%M:%S").to_string()
+        };
+        if !existing_ids.contains(&recurrence_id) {
+            new_candidates.push(json!({"recurrence_id": recurrence_id}));
+        }
+    }
+
+    let mut canonical = serde_json::to_value(args)
+        .map_err(|error| invalid(format!("cannot canonicalize recurrence edit proposal: {error}")))?;
+    if let Some(object) = canonical.as_object_mut() {
+        object.remove("preview_id");
+    }
+    let canonical_json = serde_json::to_string(&canonical)
+        .map_err(|error| invalid(format!("cannot serialize recurrence edit proposal: {error}")))?;
+    let fingerprint = hex::encode(Sha256::digest(state_json.as_bytes()));
+    let preview_id = hex::encode(Sha256::digest(
+        format!("{}\0{}\0{}", args.series_id, fingerprint, canonical_json).as_bytes()
+    ));
+    Ok(json!({
+        "status": "preview",
+        "preview_id": preview_id,
+        "fingerprint": fingerprint,
+        "series_id": args.series_id,
+        "scope": args.scope,
+        "boundary_recurrence_id": args.boundary_recurrence_id,
+        "effective_boundary_recurrence_id": boundary_date.map(|date| {
+            if all_day { date.format("%Y-%m-%d").to_string() }
+            else { chrono::NaiveDateTime::new(date, time_of_day.unwrap()).format("%Y-%m-%dT%H:%M:%S").to_string() }
+        }),
+        "effective_dtstart": effective_dtstart,
+        "canonical_proposal": canonical,
+        "pinned_occurrences": pinned,
+        "new_candidates": new_candidates,
+        "old_count_through_boundary": old_count_through_boundary,
+        "mutation_applied": false
+    }))
+}
+
+fn truncate_recurrence_rule(
+    source: &str,
+    boundary_date: chrono::NaiveDate,
+    count_through_boundary: Option<u32>,
+) -> String {
+    let base = source.split(';')
+        .filter(|part| {
+            let key = part.split_once('=').map(|pair| pair.0.trim().to_ascii_uppercase());
+            !matches!(key.as_deref(), Some("COUNT" | "UNTIL"))
+        })
+        .collect::<Vec<_>>()
+        .join(";");
+    if let Some(count) = count_through_boundary {
+        format!("{base};COUNT={count}")
+    } else {
+        format!("{base};UNTIL={}", boundary_date.format("%Y-%m-%d"))
+    }
+}
+
+fn recurrence_rule_metadata(rule: &RecurrenceRule) -> (Option<i64>, Option<String>) {
+    let count = rule.count.map(i64::from);
+    let until = match &rule.until {
+        Some(UntilBoundary::Date(date)) => Some(date.to_string()),
+        Some(UntilBoundary::Instant(value)) => Some(value.to_rfc3339()),
+        None => None,
+    };
+    (count, until)
+}
+
+fn apply_recurrence_series_edit(
+    transaction: &rusqlite::Transaction<'_>,
+    args: &RecurrenceSeriesEditArgs,
+    preview: &Value,
+    actor_id: &str,
+) -> Result<Value, ApiError> {
+    let preview_id = preview["preview_id"].as_str().unwrap_or_default();
+    let effective_dtstart = preview["effective_dtstart"].as_str()
+        .ok_or_else(|| invalid("preview is missing effective_dtstart".into()))?;
+    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+    type SeriesRow = (
+        String, String, String, i64, Option<i64>, Option<i64>, Option<i64>,
+        Option<String>, String, String, Option<String>
+    );
+    let series: SeriesRow = transaction.query_row(
+        "SELECT recurrence_rule, timezone_id, dtstart, all_day, duration_seconds, duration_days,
+                task_id, event_id, monthly_missing_day_policy, leap_day_policy, parent_series_id
+         FROM recurrence_series WHERE series_id=?1",
+        [&args.series_id],
+        |row| Ok((
+            row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?,
+            row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?
+        ))
+    ).map_err(|error| invalid(format!("cannot reload recurrence series: {error}")))?;
+    let proposed_rule = RecurrenceRule::parse(&args.recurrence_rule)
+        .map_err(|error| invalid(format!("proposed recurrence rule is invalid: {error}")))?;
+    let (new_count, new_until) = recurrence_rule_metadata(&proposed_rule);
+    let timezone_id = args.timezone_id.as_deref().unwrap_or(&series.1);
+    let duration_seconds = args.duration_seconds.or(series.4);
+    let duration_days = args.duration_days.or(series.5);
+    let monthly_policy = args.monthly_missing_day_policy.as_deref().unwrap_or(&series.8);
+    let leap_policy = args.leap_day_policy.as_deref().unwrap_or(&series.9);
+
+    let response = if args.scope == "series" {
+        transaction.execute(
+            "UPDATE recurrence_series SET recurrence_rule=?2, timezone_id=?3, dtstart=?4,
+                occurrence_count=?5, until_at=?6, duration_seconds=?7, duration_days=?8,
+                monthly_missing_day_policy=?9, leap_day_policy=?10, updated_at=?11
+             WHERE series_id=?1",
+            rusqlite::params![
+                args.series_id, args.recurrence_rule, timezone_id, effective_dtstart,
+                new_count, new_until, duration_seconds, duration_days, monthly_policy, leap_policy, now
+            ],
+        ).map_err(|error| invalid(format!("cannot update recurrence series: {error}")))?;
+        json!({
+            "status": "committed", "scope": "series", "series_id": args.series_id,
+            "preview_id": preview_id, "mutation_applied": true
+        })
+    } else {
+        let boundary = args.boundary_recurrence_id.as_deref().unwrap_or_default();
+        let boundary_date = if series.3 == 1 {
+            chrono::NaiveDate::parse_from_str(boundary, "%Y-%m-%d")
+        } else {
+            chrono::NaiveDateTime::parse_from_str(boundary, "%Y-%m-%dT%H:%M:%S").map(|value| value.date())
+        }.map_err(|error| invalid(format!("boundary recurrence ID is invalid: {error}")))?;
+        let old_count = preview["old_count_through_boundary"].as_u64().map(|value| value as u32);
+        let old_rule = truncate_recurrence_rule(&series.0, boundary_date, old_count);
+        let root_id = series.10.clone().unwrap_or_else(|| args.series_id.clone());
+        transaction.execute(
+            "UPDATE recurrence_series SET recurrence_rule=?2, occurrence_count=?3, until_at=?4, updated_at=?5
+             WHERE series_id=?1",
+            rusqlite::params![args.series_id, old_rule,
+                old_count.map(i64::from),
+                if old_count.is_some() { None::<String> } else { Some(boundary_date.to_string()) },
+                now],
+        ).map_err(|error| invalid(format!("cannot close old recurrence segment: {error}")))?;
+        let new_series_id = format!("segment_{preview_id}");
+        transaction.execute(
+            "INSERT INTO recurrence_series(
+                series_id, task_id, event_id, recurrence_rule, timezone_id, dtstart,
+                occurrence_count, until_at, created_at, updated_at, all_day,
+                duration_seconds, duration_days, monthly_missing_day_policy, leap_day_policy,
+                parent_series_id, segment_start_recurrence_id, segment_boundary_recurrence_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            rusqlite::params![
+                new_series_id, series.6, series.7, args.recurrence_rule, timezone_id, effective_dtstart,
+                new_count, new_until, now, series.3, duration_seconds, duration_days,
+                monthly_policy, leap_policy, root_id, effective_dtstart,
+                boundary
+            ],
+        ).map_err(|error| invalid(format!("cannot create recurrence segment: {error}")))?;
+        json!({
+            "status": "committed", "scope": "this_and_following", "series_id": args.series_id,
+            "new_series_id": new_series_id, "preview_id": preview_id,
+            "boundary_recurrence_id": boundary, "effective_dtstart": effective_dtstart,
+            "mutation_applied": true
+        })
+    };
+    let requested = serde_json::to_string(args)
+        .map_err(|error| invalid(format!("cannot serialize recurrence edit request: {error}")))?;
+    let details = json!({"preview_id": preview_id, "response": response}).to_string();
+    transaction.execute(
+        "INSERT INTO operation_history(task_id, event_id, actor_id, occurred_at, operation, requested_json, outcome, details_json)
+         VALUES (?1, ?2, ?3, ?4, 'recurrence.series.edit.commit', ?5, 'succeeded', ?6)",
+        rusqlite::params![series.6, series.7, actor_id, now, requested, details],
+    ).map_err(|error| invalid(format!("cannot audit recurrence series edit: {error}")))?;
+    Ok(response)
 }
 
 fn invalid(message: String) -> ApiError {
