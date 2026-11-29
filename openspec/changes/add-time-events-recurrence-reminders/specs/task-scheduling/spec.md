@@ -74,7 +74,7 @@ The system MUST represent a recurring task as a series definition with stable oc
 
 ### Requirement: Support recurring series edit scopes and pause lifecycle
 
-The system MUST let a client edit one occurrence, the selected occurrence and all subsequent occurrences, or the whole series. Editing the series MUST update future occurrences while preserving completed occurrence history. A series MUST support pause, resume and finish actions. While paused, no new occurrences or alarms are generated. Resume MUST continue from the original calendar rule without backfilling missed occurrences. Finishing a series MUST stop future generation while retaining history. Before finishing, the client MUST ask the user whether already materialized future occurrences should be deleted or retained while generation stops; it MUST NOT choose silently.
+The system MUST let a client edit one occurrence, the selected occurrence and all subsequent occurrences, or the whole series. Editing the series MUST update future occurrences while preserving completed occurrence history and all already materialized future occurrences, overrides and planned deliveries. A series MUST support pause, resume and finish actions. While paused, no new occurrences or alarms are generated. Resume MUST continue from the original calendar rule without backfilling missed occurrences. Finishing a series MUST stop future generation and retain all already materialized occurrences, overrides, deliveries and history. Physical deletion is not an available operation; finishing MUST NOT delete stored records.
 
 #### Scenario: Pause and resume a series
 
@@ -85,10 +85,9 @@ The system MUST let a client edit one occurrence, the selected occurrence and al
 #### Scenario: Finish a series
 
 - **WHEN** a user chooses to finish a recurring series
-- **THEN** the client asks whether already materialized future occurrences should be deleted or retained
-- **AND** applies the user's selected option
-- **AND** stops generating new occurrences
-- **AND** retains completed and skipped history
+- **THEN** the series is marked finished
+- **AND** no new occurrences or alarms are generated
+- **AND** all already materialized occurrences, overrides, planned deliveries and completed/skipped history are retained
 
 #### Scenario: Edit the whole series
 
