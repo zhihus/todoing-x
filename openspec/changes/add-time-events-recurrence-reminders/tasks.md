@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The timezone lifecycle implementation is verified on Windows and Linux by CI Run #46268532559 (`b1d962c`); OpenSpec validation passed. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+SQLite schema v4–v7, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 7`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed expansion, durable occurrences, EXDATE/overrides, agenda/busy queries and local Nager.Date cache/refresh are also implemented; see checked tasks below. The timezone lifecycle implementation is verified on Windows and Linux by CI Run #46268532559 (`b1d962c`); OpenSpec validation passed. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
 
 ### 1. Tests first
 
@@ -9,7 +9,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Add temporal validation and serialization tests, including all-day local dates and timezone output. Covered timed RFC3339 values, local-date round trips, exclusive end dates, invalid dates and all-day duration rejection.
 - [x] Add DST gap/overlap resolver tests, including Europe/Berlin transitions and the non-hour Australia/Lord_Howe transition.
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
-- [ ] Add recurrence parser and expansion tests for the supported grammar, DTSTART, COUNT/UNTIL, EXDATE, overrides, ordinal weekdays and missing calendar dates.
+- [ ] Add remaining all-day recurrence/materialization and series-edit preview/commit tests; core parser and timed expansion tests are covered below.
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
 - [x] Add recurring task series identity, independent occurrence lifecycle/history, EXDATE/override behavior and idempotent bounded timed-expansion tests.
 - [ ] Add one/this-and-following/whole-series edit preview and commit tests.
@@ -39,9 +39,8 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [ ] Implement OS country/region discovery and remaining all-day date semantics.
 - [x] Implement constrained recurrence parsing, timed expansion, stable occurrence identity, EXDATE/override operations, occurrence lifecycle/history and idempotent bounded timed-series expansion.
 - [ ] Implement all-day recurrence materialization and one/this-and-following/whole-series edit preview/commit behavior.
-- [x] Implement the pure constrained recurrence parser and bounded date-only expansion core, plus timezone-aware timed expansion, durable timed occurrences, EXDATE/overrides, lifecycle history and idempotent bounded expansion. Windows/Linux CI verified.
 - [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration includes materialized occurrences; bounded series expansion is an explicit operation, not yet scheduler-driven.
-- [ ] Implement holiday dataset download, local versioning and explicit refresh. During implementation, verify Nager.Date coverage for each configured project country/region and supported year. Enable holiday-based WEEKDAYS only where coverage is confirmed; otherwise fail closed with `holiday.coverage_missing`.
+- [x] Implement holiday dataset download, local versioning and explicit refresh. Nager.Date coverage for each configured project country/region and supported year remains a separate verification task; enable holiday-based WEEKDAYS only where coverage is confirmed, otherwise fail closed with `holiday.coverage_missing`.
 - [x] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
 - [x] Add immutable SHA-256 source-payload versions, atomic current pointer, cache integrity checks and failed-refresh preservation tests.
 - [x] Add explicit `holidays refresh/status` CLI, local-only calendar loading and `store.info` coverage/version metadata.
@@ -58,7 +57,7 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 
 ### 3. Verification and completion
 
-- [x] Run OpenSpec validation after specification changes (CI Run #46268532559).
+- [ ] Re-run OpenSpec validation after the current specification corrections; the earlier CI run passed.
 - [x] Run formatting, Clippy and the full Rust test suite on Windows and Linux (CI Run #46268532559).
 - [x] Run relevant Windows and Linux CI integration, release-build, install and smoke-test jobs (CI Run #46268532559).
 - [x] Verify API v1 compatibility with a checked-in legacy request/response contract fixture (added because no API fixture existed previously).
@@ -67,5 +66,3 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [ ] Verify project schedule data, databases, routing keys and delivery logs are never tracked by Git.
 - [ ] Archive the change only after implementation evidence exists and completed delta requirements are synchronized into main specs.
 
-
-Verification note: representative schema-v3 migration and legacy API v1 compatibility tests were added in commit `e36fe8d`; cross-platform CI validation is pending after test-scope and formatting corrections to both test modules.
