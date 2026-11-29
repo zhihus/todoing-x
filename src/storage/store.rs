@@ -19,6 +19,8 @@ const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sq
 const EXTENSIONS_SCHEMA: &str = include_str!("../../migrations/0003_task_references_reviews.sql");
 const CALENDAR_SCHEMA: &str =
     include_str!("../../migrations/0004_calendar_recurrence_delivery.sql");
+const EVENT_PARTICIPANTS_SCHEMA: &str =
+    include_str!("../../migrations/0005_calendar_event_participants.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -32,7 +34,9 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "task_locks"),
     ("table", "task_external_references"),
     ("table", "task_reviews"),
-    ("table", "calendar_events"),\n    ("table", "calendar_event_participants"),\n    ("table", "calendar_event_history"),
+    ("table", "calendar_events"),
+    ("table", "calendar_event_participants"),
+    ("table", "calendar_event_history"),
     ("table", "recurrence_series"),
     ("table", "occurrences"),
     ("table", "occurrence_overrides"),
@@ -61,7 +65,9 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("index", "idx_external_ref_project_active"),
     ("index", "idx_external_ref_task_history"),
     ("index", "idx_task_reviews_task_record"),
-    ("index", "idx_event_participants_event_order"),\n    ("index", "idx_calendar_event_history_event"),\n    ("index", "idx_recurrence_series_task"),
+    ("index", "idx_event_participants_event_order"),
+    ("index", "idx_calendar_event_history_event"),
+    ("index", "idx_recurrence_series_task"),
     ("index", "idx_recurrence_series_event"),
     ("index", "idx_occurrences_task_due"),
     ("index", "idx_occurrences_event_start"),
@@ -86,7 +92,9 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("trigger", "tasks_archive_metadata_update"),
     ("trigger", "task_reviews_no_update"),
     ("trigger", "task_reviews_no_delete"),
-    ("trigger", "calendar_event_history_no_update"),\n    ("trigger", "calendar_event_history_no_delete"),\n    ("trigger", "delivery_attempts_no_update"),
+    ("trigger", "calendar_event_history_no_update"),
+    ("trigger", "calendar_event_history_no_delete"),
+    ("trigger", "delivery_attempts_no_update"),
     ("trigger", "delivery_attempts_no_delete"),
 ];
 
@@ -938,6 +946,9 @@ fn verify_pre_upgrade_snapshot(
     if expected_version >= 3 {
         verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
     }
+    if expected_version >= 4 {
+        verify_migration_checksum(connection, 4, calendar_schema_checksum())?;
+    }
     Ok(())
 }
 
@@ -1048,6 +1059,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 2, archive_schema_checksum())?;
     verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
     verify_migration_checksum(connection, 4, calendar_schema_checksum())?;
+    verify_migration_checksum(connection, 5, event_participants_schema_checksum())?;
     Ok(())
 }
 
@@ -1065,4 +1077,8 @@ fn extensions_schema_checksum() -> String {
 
 fn calendar_schema_checksum() -> String {
     hex::encode(Sha256::digest(CALENDAR_SCHEMA.as_bytes()))
+}
+
+fn event_participants_schema_checksum() -> String {
+    hex::encode(Sha256::digest(EVENT_PARTICIPANTS_SCHEMA.as_bytes()))
 }
