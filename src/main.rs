@@ -1294,11 +1294,12 @@ fn run_sqlite(cli: Cli) {
                 "project_id": report.project_id.clone(),
                 "schema_version": report.schema_version,
                 "api_version": 1,
-                "timezone_id": report.timezone_id.clone()
+                "timezone_id": report.timezone_id.clone(),
+                "region_detection": report.region_detection
             }),
             format!(
-                "Initialized Todoing project {} (schema {}, timezone {})",
-                report.project_id, report.schema_version, report.timezone_id
+                "Initialized Todoing project {} (schema {}, timezone {}; region status: {:?})",
+                report.project_id, report.schema_version, report.timezone_id, report.region_detection.status
             ),
         );
         return;
