@@ -122,7 +122,7 @@
 
 - [x] Define constrained recurrence grammar and DTSTART/COUNT/UNTIL/EXDATE/override semantics; no full RFC 5545 claim.
 - [x] Preserve materialized future occurrences and overrides during series edits; preview exact impact and return needs_input on ambiguity.
-- [x] Define local versioned holiday-calendar behavior; source/license and missing coverage remain implementation blockers.
+- [x] Define local versioned holiday-calendar behavior using Nager.Date Community API v4; verify API/license and target-region coverage before implementation.
 - [x] Define retry classification, exact backoff, dead-letter retention and manual retry identity.
 - [x] Define per-recipient recovery-summary identity and partial-success behavior.
 - [x] Define one-hop fallback activation and loop prevention.
