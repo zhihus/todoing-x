@@ -972,11 +972,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 8 {
-            verify_migration_checksum(
-                &transaction,
-                8,
-                all_day_occurrence_dates_schema_checksum(),
-            )?;
+            verify_migration_checksum(&transaction, 8, all_day_occurrence_dates_schema_checksum())?;
             transaction.execute_batch(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '9' WHERE key = 'schema_version'",
@@ -1272,5 +1268,7 @@ fn all_day_occurrence_dates_schema_checksum() -> String {
 }
 
 fn all_day_override_validation_schema_checksum() -> String {
-    hex::encode(Sha256::digest(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA.as_bytes()))
+    hex::encode(Sha256::digest(
+        ALL_DAY_OVERRIDE_VALIDATION_SCHEMA.as_bytes(),
+    ))
 }
