@@ -5392,6 +5392,164 @@ mod contract_tests {
             .unwrap();
         assert_eq!(root_count, 5);
         assert_eq!(child_count, 1);
+
+        let root_after_first_split = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":"series-edit-following"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(root_after_first_split["segments"].as_array().unwrap().len(), 1);
+        assert_eq!(root_after_first_split["segments"][0]["segment_active"], 1);
+
+        let second_preview_args = json!({
+            "series_id":new_series_id,
+            "scope":"this_and_following",
+            "boundary_recurrence_id":"2027-04-12",
+            "recurrence_rule":"DAILY;COUNT=10",
+            "range_start":"2027-03-29",
+            "range_end":"2027-04-25",
+            "max_results":100
+        });
+        let second_preview = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                second_preview_args.clone(),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(second_preview["status"], "preview");
+        assert_eq!(second_preview["effective_dtstart"], "2027-04-13");
+        let mut second_commit_args = second_preview_args;
+        second_commit_args["preview_id"] = second_preview["preview_id"].clone();
+        let second_committed = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.commit",
+                second_commit_args,
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let second_series_id = second_committed["new_series_id"].as_str().unwrap();
+        assert_eq!(second_committed["effective_dtstart"], "2027-04-13");
+
+        let root_after_second_split = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":"series-edit-following"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(root_after_second_split["segments"].as_array().unwrap().len(), 2);
+        assert_eq!(root_after_second_split["segments"][1]["series_id"], second_series_id);
+        assert_eq!(root_after_second_split["segments"][1]["segment_active"], 1);
+
+        let whole_preview_args = json!({
+            "series_id":"series-edit-following",
+            "scope":"series",
+            "recurrence_rule":"DAILY;COUNT=30",
+            "range_start":"2027-03-27",
+            "range_end":"2027-04-30",
+            "max_results":100
+        });
+        let whole_preview = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                whole_preview_args.clone(),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(whole_preview["status"], "preview");
+        assert_eq!(whole_preview["pinned_occurrences"].as_array().unwrap().len(), 6);
+        let mut whole_commit_args = whole_preview_args;
+        whole_commit_args["preview_id"] = whole_preview["preview_id"].clone();
+        let whole_committed = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.commit",
+                whole_commit_args,
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(whole_committed["superseded_segments"], 2);
+
+        let after_whole_edit = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":"series-edit-following"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(after_whole_edit["series"]["recurrence_rule"], "DAILY;COUNT=30");
+        assert_eq!(after_whole_edit["segments"].as_array().unwrap().len(), 2);
+        assert!(after_whole_edit["segments"].as_array().unwrap().iter()
+            .all(|segment| segment["segment_active"] == 0));
+
+        let inactive_expand = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.expand",
+                json!({
+                    "series_id":new_series_id,
+                    "range_start":"2027-03-29",
+                    "range_end":"2027-04-25"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(inactive_expand["status"], "needs_input");
+        assert_eq!(inactive_expand["mutation_applied"], false);
+
+        let root_expand = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.expand",
+                json!({
+                    "series_id":"series-edit-following",
+                    "range_start":"2027-03-27",
+                    "range_end":"2027-04-30"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(root_expand["materialized_count"], 23);
+        assert_eq!(root_expand["preserved_count"], 6);
+
+        let final_root = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":"series-edit-following"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(final_root["occurrences"].as_array().unwrap().len(), 28);
+        let second_segment = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.get",
+                json!({"series_id":second_series_id}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(second_segment["series"]["segment_active"], 0);
     }
 
     #[test]
