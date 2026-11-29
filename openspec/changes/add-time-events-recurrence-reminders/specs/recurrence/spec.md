@@ -198,3 +198,6 @@ WEEKDAYS recurrence MUST exclude public holidays using a versioned local calenda
 ### Requirement: Support annual recurrence by date
 
 The system MUST support yearly recurrence by calendar date. A 29 February rule MUST ask how to behave in non-leap years, preselect 28 February, and offer 1 March or skip as alternatives.
+
+
+The initial holiday-data source is Nager.Date Community API v4, downloaded into a local versioned cache. Only Public holidays are excluded. Data is scoped to country and first-level ISO 3166-2 subdivisions. Tick never makes a network request. Missing coverage returns needs_input.
