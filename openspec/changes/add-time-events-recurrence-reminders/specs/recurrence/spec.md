@@ -22,6 +22,12 @@ The system MUST support DAILY, WEEKLY with BYDAY, and MONTHLY with BYMONTHDAY ru
 - **THEN** an occurrence exactly on the UNTIL boundary is included
 - **AND** occurrences after that boundary are excluded
 
+#### Scenario: Start on the next matching date
+
+- **WHEN** a user creates a recurring task with a weekly rule on a Wednesday and selects Monday
+- **THEN** the first occurrence is scheduled for the upcoming Monday
+- **AND** the task creation date is not added as an occurrence
+
 #### Scenario: Expand a weekly rule
 
 - **WHEN** a weekly rule specifies selected weekdays
