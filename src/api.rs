@@ -210,7 +210,7 @@ struct EventIdArgs {
     event_id: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RecurrenceSeriesEditArgs {
     series_id: String,
