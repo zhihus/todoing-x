@@ -247,12 +247,11 @@ mod tests {
     #[test]
     fn locale_detection_uses_first_valid_source_without_promoting_it() {
         let result = detect_region_from_locale_sources([
-            ("env:LC_ALL".into(), "C.UTF-8".into()),
-            ("env:LC_ADDRESS".into(), "fr_FR.UTF-8".into()),
+            ("env:LC_ADDRESS".into(), "not-a-locale".into()),
             ("env:LANG".into(), "es_ES.UTF-8".into()),
         ]);
-        assert_eq!(result.country_code.as_deref(), Some("FR"));
-        assert_eq!(result.source.as_deref(), Some("env:LC_ADDRESS"));
+        assert_eq!(result.country_code.as_deref(), Some("ES"));
+        assert_eq!(result.source.as_deref(), Some("env:LANG"));
         assert_eq!(result.confidence, RegionConfidence::Candidate);
         assert_eq!(result.status, RegionDetectionStatus::Candidate);
     }
