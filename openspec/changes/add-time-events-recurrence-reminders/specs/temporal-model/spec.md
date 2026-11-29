@@ -115,7 +115,7 @@ All-day task and event values MUST be represented as local calendar dates with a
 
 ### Requirement: Maintain versioned local public-holiday datasets
 
-The system MUST retrieve public-holiday data only through an explicit refresh operation. It MUST use the Nager.Date Community API v4, validate the response country, year, dates and applicability, and retain only the Public holiday type. National holidays apply to every project subdivision; regional holidays apply only when their ISO 3166-2 code matches the configured project subdivision. Without a subdivision, only national holidays are included.
+The system MUST retrieve public-holiday data only through an explicit refresh operation. It MUST use the Nager.Date Community API v4, validate the response country, year, dates and applicability, and retain only the Public holiday type. National holidays apply to every project subdivision; regional holidays apply only when their ISO 3166-2 code matches the configured project subdivision. If the source contains regional Public holidays and the project subdivision is unset, refresh MUST return `holiday.region_required` rather than silently treating those dates as working days. A country-only dataset is valid only when the source has no regional Public holidays (an empty Public-holiday set is valid when the source confirms full-year coverage).
 
 The system MUST store each dataset as an immutable version identified by the SHA-256 of the source payload, with fetch time and full-year coverage metadata. Updating the current version pointer MUST be atomic and MUST NOT delete previous versions. Failed or invalid refreshes MUST leave the previous current version unchanged. The local cache MUST retain the source payload so its version can be verified.
 
