@@ -348,6 +348,54 @@ pub fn expand_dates(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// One all-day occurrence represented exclusively by local calendar dates.
+/// The end date is exclusive, matching calendar event storage semantics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpandedAllDayOccurrence {
+    pub recurrence_id: String,
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+}
+
+/// Expand all-day recurrence without converting dates to UTC instants.
+/// duration_days is positive; range_end is exclusive.
+pub fn expand_all_day(
+    rule: &RecurrenceRule,
+    dtstart: NaiveDate,
+    duration_days: u32,
+    options: ExpansionOptions<'_>,
+) -> Result<(Vec<ExpandedAllDayOccurrence>, Option<String>), RecurrenceError> {
+    if duration_days == 0 || options.range_start >= options.range_end {
+        return Err(RecurrenceError::InvalidWindow);
+    }
+    let inclusive_end = options.range_end.pred_opt().ok_or(RecurrenceError::InvalidWindow)?;
+    let expanded = expand_dates(
+        rule,
+        dtstart,
+        ExpansionOptions {
+            range_start: options.range_start,
+            range_end: inclusive_end,
+            exdates: options.exdates,
+            monthly_missing_day_policy: options.monthly_missing_day_policy,
+            leap_day_policy: options.leap_day_policy,
+            holidays: options.holidays,
+            max_results: options.max_results,
+        },
+    )?;
+    let mut occurrences = Vec::with_capacity(expanded.dates.len());
+    for date in expanded.dates {
+        let end_date = date
+            .checked_add_days(chrono::Days::new(u64::from(duration_days)))
+            .ok_or(RecurrenceError::InvalidWindow)?;
+        occurrences.push(ExpandedAllDayOccurrence {
+            recurrence_id: date.format("%Y-%m-%d").to_string(),
+            start_date: date,
+            end_date,
+        });
+    }
+    Ok((occurrences, expanded.holiday_dataset_version))
+}
+
 pub struct ExpandedTimedOccurrence {
     /// Original local recurrence identity; it never changes when an occurrence is moved.
     pub recurrence_id: String,
@@ -612,6 +660,48 @@ mod tests {
             holidays: None,
             max_results: 100,
         }
+    }
+
+    #[test]
+    fn all_day_expansion_uses_local_dates_and_exclusive_end() {
+        let rule = RecurrenceRule::parse("DAILY;COUNT=3").unwrap();
+        let result = expand_all_day(&rule, date("2027-03-27"), 2, ExpansionOptions {
+            range_start: date("2027-03-27"), range_end: date("2027-03-30"),
+            exdates: &HashSet::new(),
+            monthly_missing_day_policy: MonthlyMissingDayPolicy::Skip,
+            leap_day_policy: LeapDayPolicy::February28, holidays: None, max_results: 10,
+        }).unwrap();
+        assert_eq!(result.0.iter().map(|item| item.recurrence_id.as_str()).collect::<Vec<_>>(),
+            vec!["2027-03-27", "2027-03-28", "2027-03-29"]);
+        assert_eq!(result.0[0].end_date, date("2027-03-29"));
+        assert_eq!(result.0[2].end_date, date("2027-03-31"));
+    }
+
+    #[test]
+    fn all_day_expansion_applies_exdates_count_and_exclusive_window() {
+        let rule = RecurrenceRule::parse("DAILY;COUNT=3").unwrap();
+        let excluded = HashSet::from([date("2027-01-02")]);
+        let result = expand_all_day(&rule, date("2027-01-01"), 1, ExpansionOptions {
+            range_start: date("2027-01-01"), range_end: date("2027-01-04"),
+            exdates: &excluded,
+            monthly_missing_day_policy: MonthlyMissingDayPolicy::Skip,
+            leap_day_policy: LeapDayPolicy::February28, holidays: None, max_results: 10,
+        }).unwrap();
+        assert_eq!(result.0.iter().map(|item| item.recurrence_id.as_str()).collect::<Vec<_>>(),
+            vec!["2027-01-01", "2027-01-03"]);
+        assert_eq!(result.0[1].end_date, date("2027-01-04"));
+    }
+
+    #[test]
+    fn all_day_expansion_rejects_zero_duration_and_empty_window() {
+        let rule = RecurrenceRule::parse("DAILY").unwrap();
+        let options = |start, end| ExpansionOptions {
+            range_start: date(start), range_end: date(end), exdates: &HashSet::new(),
+            monthly_missing_day_policy: MonthlyMissingDayPolicy::Skip,
+            leap_day_policy: LeapDayPolicy::February28, holidays: None, max_results: 10,
+        };
+        assert_eq!(expand_all_day(&rule, date("2027-01-01"), 0, options("2027-01-01","2027-01-03")).unwrap_err().code(), "validation.invalid_interval");
+        assert!(expand_all_day(&rule, date("2027-01-01"), 1, options("2027-01-03","2027-01-03")).is_err());
     }
 
     #[test]
