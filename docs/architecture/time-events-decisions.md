@@ -98,3 +98,14 @@
 - API Request содержит `actor_id` в JSON и преобразует его напрямую в ActorContext. Это атрибуция, а не аутентификация; локальный CLI/stdin — текущая точка входа. Защита от другого процесса под тем же OS-пользователем не обеспечивается.
 - Текущий код не доказывает принудительную установку owner-only ACL/permissions на `.todoing` и БД. Нужно реализовать и протестировать отдельно для Windows ACL и Linux mode bits.
 - CI уже запускает fmt, clippy, tests, build и smoke-test на Ubuntu/Windows. Это не заменяет специальные тесты миграций с повреждённой БД, checksum mismatch, аварийным завершением и восстановлением.
+
+
+## Закрытие технических вопросов по разрешению владельца (2026-11-29)
+
+**Комментарий о разрешении:** владелец проекта 2026-11-29 прямо разрешил архитектору самостоятельно принять технические решения по всем оставшимся вопросам, записать их и изменить OpenSpec. Решения ниже не изменяют продуктовые ответы владельца.
+
+Авторитетный полный контракт: [time-events-technical-contracts.md](time-events-technical-contracts.md).
+
+Статус прежнего раздела «Вопросы, к которым нужно вернуться»: он исторический и более не является актуальным списком открытых архитектурных вопросов. Технические решения зафиксированы по темам: recurrence grammar/DTSTART/COUNT/UNTIL/EXDATE/override; materialized occurrence preservation; Nager.Date local dataset; retry/dead-letter/manual retry; recovery window and per-recipient partial success; one-hop fallback; sink v1 request/response/security; additive SQLite schema and backup gate; OS ACL/trust boundary; actor permission matrix; API request idempotency; import safety.
+
+Остаются не архитектурные вопросы, а проверяемые предпосылки: отсутствующий исходный reminders.txt, неизвестное фактическое покрытие выбранного проекта country/region/year, а также ещё не реализованные и не запущенные Windows/Linux тесты и OpenSpec/CI validation. Они не блокируют фиксацию контракта, но блокируют заявление о готовности реализации.
