@@ -20,7 +20,9 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Add pre-upgrade SQLite backup-gate tests for schema transitions v1→v2 and v2→v3, including backup manifests and integrity metadata. Verified in CI on Windows and Linux.
 - [x] Add SQLite v3-to-v4 migration test with backup-gate and existing-data preservation. Windows/Linux CI Run #752 passed.
 - [ ] Add migration failure/restart and checksum-mismatch recovery tests.
+- [x] Add a representative schema-v3 database migration test with tasks, labels, commit refs, versions, external references, reviews and operation history; verify v3→v4→v5 backups and an unchanged independent source copy.
 - [ ] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry.
+- [x] Add a legacy API v1 compatibility fixture covering the pre-existing store/task request envelope and response fields; the repository had no prior API contract fixture (the only existing fixture was unrelated Python index data).
 - [ ] Add authorization, OS actor identity, ACL and secret-redaction tests.
 - [ ] Add Windows and Linux integration tests for filesystem permissions, process locking and scheduler behavior.
 
@@ -49,8 +51,8 @@ Schema v4/v5, task temporal/calendar event API, IANA timezone initialization and
 - [x] Run OpenSpec validation after specification changes (CI Run #46268532559).
 - [x] Run formatting, Clippy and the full Rust test suite on Windows and Linux (CI Run #46268532559).
 - [x] Run relevant Windows and Linux CI integration, release-build, install and smoke-test jobs (CI Run #46268532559).
-- [ ] Verify API v1 compatibility with existing contract fixtures.
-- [ ] Verify migration using a copy of a representative pre-change v3 database; preserve the source snapshot.
+- [x] Verify API v1 compatibility with a checked-in legacy request/response contract fixture (added because no API fixture existed previously).
+- [x] Verify migration using a copy of a representative pre-change v3 database; preserve and hash-check the source snapshot.
 - [ ] Verify repeated and concurrent `todoing tick` runs do not create duplicate deliveries or recovery summaries.
 - [ ] Verify project schedule data, databases, routing keys and delivery logs are never tracked by Git.
 - [ ] Archive the change only after implementation evidence exists and completed delta requirements are synchronized into main specs.

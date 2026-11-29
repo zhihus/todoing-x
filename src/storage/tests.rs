@@ -1091,4 +1091,144 @@ fn failed_archive_schema_migration_rolls_back_all_ddl_and_version_changes() {
         |row| row.get(0),
     ).unwrap();
     assert_eq!(preserved_index, 1);
+
+#[test]
+fn opening_a_representative_v3_store_preserves_source_and_data_through_v5() {
+    let root = tempdir().unwrap();
+    let todoing_dir = root.path().join(".todoing");
+    std::fs::create_dir_all(&todoing_dir).unwrap();
+    let database_path = todoing_dir.join("todoing.db");
+    let connection = Connection::open(&database_path).unwrap();
+    connection
+        .execute_batch("PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")
+        .unwrap();
+
+    let created_at = "2026-11-20T12:00:00Z";
+    let project = "task-repository-tests";
+    let migrations = [
+        include_str!("../../migrations/0001_initial.sql"),
+        include_str!("../../migrations/0002_task_archive.sql"),
+        include_str!("../../migrations/0003_task_references_reviews.sql"),
+    ];
+    connection.execute_batch(migrations[0]).unwrap();
+    connection.execute(
+        "INSERT INTO store_metadata(key, value) VALUES ('schema_version', '1')", [],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO store_metadata(key, value) VALUES ('project_id', ?1)", [project],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO store_metadata(key, value) VALUES ('created_at', ?1)", [created_at],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (1, ?1, ?2)",
+        rusqlite::params![hex::encode(sha2::Sha256::digest(migrations[0].as_bytes())), created_at],
+    ).unwrap();
+
+    connection.execute_batch(migrations[1]).unwrap();
+    connection.execute("UPDATE store_metadata SET value='2' WHERE key='schema_version'", []).unwrap();
+    connection.execute(
+        "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (2, ?1, ?2)",
+        rusqlite::params![hex::encode(sha2::Sha256::digest(migrations[1].as_bytes())), created_at],
+    ).unwrap();
+
+    connection.execute_batch(migrations[2]).unwrap();
+    connection.execute("UPDATE store_metadata SET value='3' WHERE key='schema_version'", []).unwrap();
+    connection.execute(
+        "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (3, ?1, ?2)",
+        rusqlite::params![hex::encode(sha2::Sha256::digest(migrations[2].as_bytes())), created_at],
+    ).unwrap();
+
+    connection.execute(
+        "INSERT INTO tasks(task_id,title,status_id,outcome,body,created_at,updated_at,archived_at,archived_by,revision_count,final_commit_sha)
+         VALUES (42,'Representative v3 task','todo',NULL,'body from v3',?1,?1,NULL,NULL,2,?2)",
+        rusqlite::params![created_at, "0123456789abcdef0123456789abcdef01234567"],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO task_labels(task_id,position,label,label_key) VALUES (42,0,'Legacy','legacy')",
+        [],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO task_commit_refs(task_id,position,sha) VALUES (42,0,?1)",
+        ["0123456789abcdef0123456789abcdef01234567"],
+    ).unwrap();
+    let snapshot = serde_json::json!({
+        "task_id":42,"title":"Representative v3 task","status_id":"todo",
+        "outcome":null,"body":"body from v3","created_at":created_at,
+        "updated_at":created_at,"archived_at":null,"archived_by":null,
+        "revision_count":2,"final_commit_sha":"0123456789abcdef0123456789abcdef01234567",
+        "labels":["Legacy"],"commit_refs":["0123456789abcdef0123456789abcdef01234567"],
+        "dependencies":[]
+    }).to_string();
+    connection.execute(
+        "INSERT INTO task_versions(task_id,version_no,snapshot_json,created_at,actor_id) VALUES (42,1,?1,?2,'user:v3')",
+        rusqlite::params![snapshot, created_at],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO task_external_references(reference_id,task_id,namespace,value,relation,scope,created_at)
+         VALUES ('ref-v3',42,'openspec.change','legacy-change','implements','task',?1)",
+        [created_at],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO task_reviews(task_id,review_id,version_no,reviewer,outcome,comments_json,actor_id,created_at)
+         VALUES (42,'review-v3',1,'reviewer','approved','[]','user:reviewer',?1)",
+        [created_at],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO operation_history(task_id,actor_id,occurred_at,operation,outcome)
+         VALUES (42,'user:v3',?1,'task.create','succeeded')",
+        [created_at],
+    ).unwrap();
+    drop(connection);
+
+    // Keep an independent byte-for-byte copy of the pre-upgrade database.
+    let source_copy = root.path().join("representative-v3-source.db");
+    std::fs::copy(&database_path, &source_copy).unwrap();
+    let source_hash = hex::encode(sha2::Sha256::digest(std::fs::read(&source_copy).unwrap()));
+
+    let store = Store::open(root.path(), Some(&ProjectId::new(project).unwrap())).unwrap();
+    assert_eq!(store.verify().unwrap().schema_version, 5);
+
+    let source_after = std::fs::read(&source_copy).unwrap();
+    assert_eq!(hex::encode(sha2::Sha256::digest(&source_after)), source_hash);
+    let source_connection = Connection::open(&source_copy).unwrap();
+    let source_version: String = source_connection.query_row(
+        "SELECT value FROM store_metadata WHERE key='schema_version'", [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(source_version, "3");
+    let source_title: String = source_connection.query_row(
+        "SELECT title FROM tasks WHERE task_id=42", [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(source_title, "Representative v3 task");
+
+    let migrated = store.connection().unwrap();
+    let task: (String,String,i64,Option<String>) = migrated.query_row(
+        "SELECT title,body,revision_count,final_commit_sha FROM tasks WHERE task_id=42",
+        [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+    ).unwrap();
+    assert_eq!(task, (
+        "Representative v3 task".into(),
+        "body from v3".into(),
+        2,
+        Some("0123456789abcdef0123456789abcdef01234567".into()),
+    ));
+    let preserved: (i64,i64,i64) = migrated.query_row(
+        "SELECT
+           (SELECT COUNT(*) FROM task_external_references WHERE reference_id='ref-v3'),
+           (SELECT COUNT(*) FROM task_reviews WHERE review_id='review-v3'),
+           (SELECT COUNT(*) FROM operation_history WHERE task_id=42)",
+        [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+    ).unwrap();
+    assert_eq!(preserved, (1,1,1));
+
+    let backup_dir = todoing_dir.join("backups");
+    let manifests = std::fs::read_dir(&backup_dir).unwrap()
+        .filter_map(Result::ok).map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .map(|path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert!(manifests.iter().any(|m| m["from_schema_version"] == 3 && m["to_schema_version"] == 4));
+    assert!(manifests.iter().any(|m| m["from_schema_version"] == 4 && m["to_schema_version"] == 5));
+}
+
 }

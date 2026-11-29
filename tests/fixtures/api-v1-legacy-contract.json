@@ -1,0 +1,69 @@
+[
+  {
+    "request": {
+      "api_version": 1,
+      "request_id": "legacy-info-1",
+      "project_id": "api-test-project",
+      "actor_id": "legacy-client",
+      "operation": "store.info",
+      "args": {}
+    },
+    "legacy_data_keys": [
+      "project_id",
+      "schema_version",
+      "api_version",
+      "task_count"
+    ]
+  },
+  {
+    "request": {
+      "api_version": 1,
+      "request_id": "legacy-create-1",
+      "project_id": "api-test-project",
+      "actor_id": "legacy-client",
+      "operation": "task.create",
+      "args": {
+        "title": "Created by v1 client",
+        "body": "legacy payload",
+        "labels": [
+          "legacy"
+        ]
+      }
+    },
+    "legacy_data_keys": [
+      "task",
+      "version_no",
+      "event_id"
+    ]
+  },
+  {
+    "request": {
+      "api_version": 1,
+      "request_id": "legacy-get-1",
+      "project_id": "api-test-project",
+      "actor_id": "legacy-client",
+      "operation": "task.get",
+      "args": {
+        "task_id": 1
+      }
+    },
+    "legacy_data_keys": [
+      "task",
+      "version_no",
+      "baseline_version_no"
+    ]
+  },
+  {
+    "request": {
+      "api_version": 1,
+      "request_id": "legacy-list-1",
+      "project_id": "api-test-project",
+      "actor_id": "legacy-client",
+      "operation": "task.list",
+      "args": {}
+    },
+    "legacy_data_keys": [
+      "tasks"
+    ]
+  }
+]

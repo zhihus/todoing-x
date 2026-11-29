@@ -3045,4 +3045,36 @@ mod contract_tests {
         ).unwrap_err();
         assert_eq!(invalid_event.code,"invalid_request");
     }
+
+    #[test]
+    fn legacy_api_v1_contract_fixture_remains_compatible() {
+        let root = setup_project();
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../tests/fixtures/api-v1-legacy-contract.json"
+        )).expect("legacy API v1 contract fixture");
+
+        for case in cases {
+            let request: Request = serde_json::from_value(case["request"].clone())
+                .expect("legacy request remains deserializable");
+            let request_id = request.request_id.clone();
+            let data = execute(request, root.path()).expect("legacy operation succeeds");
+            for key in case["legacy_data_keys"].as_array().unwrap() {
+                let key = key.as_str().unwrap();
+                assert!(data.get(key).is_some(), "legacy response lost field {key}");
+            }
+
+            // Preserve the v1 envelope and request_id while allowing additive data fields.
+            let response = serde_json::to_value(Success {
+                api_version: 1,
+                request_id: request_id.clone(),
+                ok: true,
+                data,
+            }).unwrap();
+            assert_eq!(response["api_version"], 1);
+            assert_eq!(response["ok"], true);
+            assert_eq!(response["request_id"], request_id.unwrap());
+            assert!(response.get("data").is_some());
+        }
+    }
+
 }
