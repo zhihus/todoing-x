@@ -89,6 +89,7 @@
                 "holiday.cache_corrupt",
                 "holiday.coverage_missing",
                 "holiday.dataset_invalid",
+                "holiday.invalid_year",
                 "holiday.region_required",
                 "holiday.source_unavailable"
               ]
