@@ -44,6 +44,13 @@
 - HTTP: только фиксированный HTTPS host без redirects, timeout 20 секунд, response cap 1 MiB. Любые country/year/date/subdivision mismatches и некорректная применимость — invalid dataset. Успешный пустой Public-набор допустим как полное покрытие года; cache miss или неподтверждённое покрытие — `holiday.coverage_missing`.
 - `store.info` возвращает `holiday_datasets` с country/subdivision/year, dataset version, fetched_at, coverage и количеством дат. Runtime получает локальный `HolidayCalendar`; сеть не используется. Для окна, пересекающего несколько календарных лет, runtime объединяет локальные datasets каждого года; отсутствие хотя бы одного года возвращает `holiday.coverage_missing`, composite version — SHA-256 упорядоченного списка годовых версий.
 
+### 1.2.2 All-day recurrence
+
+- Date-only recurrence engine exposes `expand_all_day`: DTSTART and recurrence IDs use local ISO dates; each occurrence contains `start_date` and exclusive `end_date`.
+- The query window is half-open `[range_start, range_end)`; duration is a positive number of calendar days. Expansion applies the same COUNT, UNTIL-date, EXDATE, monthly/leap-day and holiday-coverage policies as date-only recurrence.
+- No UTC conversion is performed by this engine. DST and timezone offsets therefore do not change all-day date identity or duration.
+- Current implementation scope: pure expansion engine and unit tests are implemented. Durable all-day occurrence materialization is NOT implemented yet. It requires additive occurrence `start_date/end_date` storage, API create/expand branches and agenda/busy integration; do not encode all-day occurrences as UTC-midnight timestamps.
+
 ### 1.3 DST и календарные крайние случаи
 
 Используется закреплённая версия IANA TZDB. Несуществующее локальное время сдвигается на размер DST-разрыва; повторяющееся локальное время разрешается в первое вхождение. Смена системного TZ не меняет TZ проекта автоматически.
