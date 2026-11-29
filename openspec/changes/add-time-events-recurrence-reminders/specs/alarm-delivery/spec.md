@@ -54,7 +54,7 @@ The system MUST provide a tick operation that plans due occurrences, evaluates p
 
 ### Requirement: Send a missed-reminder recovery summary
 
-After scheduler recovery from downtime, the system MUST send one separate summary message per recipient for the recovery batch. The summary MUST state the number of missed reminders and their reasons. Individual missed reminder records MUST remain available in the audit log. The recovery summary MUST itself be durably tracked and idempotent so repeated recovery ticks do not create duplicate summaries.
+After scheduler recovery from downtime, the system MUST send one separate summary message per affected recipient for missed reminders between the last successful tick and the current tick. The summary MUST state the number of missed reminders and their reasons. Individual missed reminder records MUST remain available in the audit log. The recovery summary MUST itself be durably tracked and idempotent; retries after an ambiguous or failed summary delivery MUST reuse the same logical summary identity.
 
 #### Scenario: Summarize missed reminders
 
@@ -62,9 +62,51 @@ After scheduler recovery from downtime, the system MUST send one separate summar
 - **THEN** it sends one separate summary to each affected recipient
 - **AND** the summary includes the missed count and categorized reasons
 
+### Requirement: Apply bounded retry policy
+
+A delivery MUST use automatic retries with increasing delays for transient failures. Permanent failures MUST transition to `failed` without further automatic retries. The system MUST stop automatic retries after 10 attempts and MUST expose a manual retry operation for failed deliveries. The exact backoff schedule and error classification MUST be specified in the sink contract before implementation.
+
+#### Scenario: Retry a transient failure
+
+- **WHEN** a sink reports a transient delivery failure
+- **THEN** the delivery is scheduled for a later attempt with an increased delay
+- **AND** the same idempotency key is reused
+
+#### Scenario: Stop after permanent failure or retry limit
+
+- **WHEN** a sink reports a permanent failure or the tenth attempt fails
+- **THEN** the delivery becomes `failed`
+- **AND** automatic retries stop
+- **AND** a manual retry remains available
+
+### Requirement: Snapshot recipients for each delivery
+
+Each delivery MUST persist an immutable snapshot of its recipient. Changing an alarm's recipient list MUST affect only deliveries created after the change. Delivery status MUST be tracked independently for each recipient.
+
+#### Scenario: Change recipients after delivery planning
+
+- **WHEN** an alarm's recipient list changes after a delivery has been created
+- **THEN** the existing delivery retains its original recipient
+- **AND** future deliveries use the updated recipient list
+
+### Requirement: Recalculate alarms after schedule changes
+
+The system MUST support absolute-time alarms, alarms relative to occurrence start, and alarms relative to occurrence end. Rescheduling a source task/event/occurrence MUST recalculate pending unsent deliveries. Cancelling the source MUST cancel all unsent deliveries; already delivered messages MUST NOT be recalled.
+
+#### Scenario: Reschedule a source occurrence
+
+- **WHEN** a task or event occurrence is moved before its alarm is delivered
+- **THEN** its pending alarm delivery is recalculated from the new schedule
+
+#### Scenario: Cancel a source occurrence
+
+- **WHEN** a task, event or occurrence is cancelled before delivery
+- **THEN** its unsent deliveries become cancelled
+- **AND** previously delivered records remain in history
+
 ### Requirement: Apply busy policies
 
-Each delivery MUST apply one of three policies: deliver anyway, skip, or defer until free. Defer MUST target the end of the entire continuous merged busy interval and MUST be re-evaluated before dispatch.
+Each delivery MUST apply one of three policies: deliver anyway, skip, or defer until free. Deliver anyway MUST be the default policy. Defer MUST target the end of the entire continuous merged busy interval and MUST be re-evaluated before dispatch.
 
 #### Scenario: Defer across adjacent busy intervals
 
