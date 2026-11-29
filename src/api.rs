@@ -2880,4 +2880,109 @@ mod contract_tests {
         .unwrap_err();
         assert_eq!(missing_reference.code, "external_ref_not_found");
     }
+
+    #[test]
+    fn temporal_task_and_calendar_event_operations_round_trip() {
+        let root = setup_project();
+        let created = execute(
+            request("api-test-project", "task.create", json!({"title":"Timed task"})),
+            root.path(),
+        ).unwrap();
+        let task_id = created["task"]["id"].as_i64().unwrap();
+        let temporal = execute(
+            request("api-test-project", "task.temporal.set", json!({
+                "task_id":task_id,
+                "start_at":"2026-12-01T09:00:00+02:00",
+                "due_at":"2026-12-01T10:00:00+02:00",
+                "timezone_id":"Europe/Tallinn",
+                "all_day":false,
+                "duration_seconds":3600
+            })),
+            root.path(),
+        ).unwrap();
+        assert_eq!(temporal["temporal"]["timezone_id"], "Europe/Tallinn");
+        let fetched = execute(
+            request("api-test-project", "task.get", json!({"task_id":task_id})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(fetched["temporal"]["start_at"], "2026-12-01T09:00:00+02:00");
+        assert_eq!(fetched["temporal"]["duration_seconds"], 3600);
+
+        let event = json!({
+            "event_id":"event-1",
+            "title":"Planning",
+            "description":"Quarterly planning",
+            "timezone_id":"Europe/Tallinn",
+            "start_at":"2026-12-02T10:00:00+02:00",
+            "end_at":"2026-12-02T11:00:00+02:00",
+            "participants":[
+                {"participant_id":"person-1","display_label":"Analyst","routing_key":"local:analyst"},
+                {"participant_id":"person-2","display_label":"Reviewer"}
+            ]
+        });
+        execute(
+            request("api-test-project", "calendar.event.create", event.clone()),
+            root.path(),
+        ).unwrap();
+        let fetched_event=execute(
+            request("api-test-project","calendar.event.get",json!({"event_id":"event-1"})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(fetched_event["participants"].as_array().unwrap().len(),2);
+        assert_eq!(fetched_event["participants"][1]["position"],1);
+        let mut updated=event;
+        updated["title"]=json!("Planning updated");
+        updated["participants"]=json!([{"participant_id":"person-3","display_label":"Owner"}]);
+        execute(
+            request("api-test-project","calendar.event.update",updated),
+            root.path(),
+        ).unwrap();
+        let fetched_updated=execute(
+            request("api-test-project","calendar.event.get",json!({"event_id":"event-1"})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(fetched_updated["event"]["title"],"Planning updated");
+        assert_eq!(fetched_updated["participants"].as_array().unwrap().len(),1);
+        execute(
+            request("api-test-project","calendar.event.cancel",json!({"event_id":"event-1"})),
+            root.path(),
+        ).unwrap();
+        let active=execute(
+            request("api-test-project","calendar.event.list",json!({})),
+            root.path(),
+        ).unwrap();
+        assert!(active["events"].as_array().unwrap().is_empty());
+        let all=execute(
+            request("api-test-project","calendar.event.list",json!({"include_cancelled":true})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(all["events"][0]["status"],"cancelled");
+    }
+
+    #[test]
+    fn temporal_and_event_operations_reject_invalid_ranges() {
+        let root=setup_project();
+        let created=execute(
+            request("api-test-project","task.create",json!({"title":"Invalid temporal"})),
+            root.path(),
+        ).unwrap();
+        let task_id=created["task"]["id"].as_i64().unwrap();
+        let invalid_temporal=execute(
+            request("api-test-project","task.temporal.set",json!({
+                "task_id":task_id,"start_at":"2026-12-01T10:00:00Z",
+                "due_at":"2026-12-01T09:00:00Z","timezone_id":"Etc/UTC"
+            })),
+            root.path(),
+        ).unwrap_err();
+        assert_eq!(invalid_temporal.code,"invalid_request");
+        let invalid_event=execute(
+            request("api-test-project","calendar.event.create",json!({
+                "event_id":"bad-event","title":"Bad","timezone_id":"Etc/UTC",
+                "start_at":"2026-12-01T10:00:00Z","end_at":"2026-12-01T09:00:00Z"
+            })),
+            root.path(),
+        ).unwrap_err();
+        assert_eq!(invalid_event.code,"invalid_request");
+    }
+
 }
