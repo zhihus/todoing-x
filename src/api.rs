@@ -2245,31 +2245,40 @@ fn recurrence_series_edit_preview(
                 "The selected boundary is not a candidate under the original recurrence rule."
             ));
         }
-        old_count_through_boundary = Some(old_candidates.len() as u32);
+        old_count_through_boundary = old_rule.count.map(|_| old_candidates.len() as u32);
         boundary_date = Some(parsed_boundary_date);
         effective_start_date = boundary_end;
     }
 
-    let proposed_local_start = if let Some(value) = args.dtstart.as_deref() {
-        if all_day {
-            chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
-                .map_err(|error| invalid(format!("all-day dtstart must be YYYY-MM-DD: {error}")))?
-                .and_then(|_| Ok(()))
-                .map(|_| None)
+    let proposed_start_date = if all_day {
+        if let Some(value) = args.dtstart.as_deref() {
+            Some(chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                .map_err(|error| invalid(format!("all-day dtstart must be YYYY-MM-DD: {error}")))?)
         } else {
-            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
-                .map(Some)
-                .map_err(|error| invalid(format!("timed dtstart must be local YYYY-MM-DDTHH:MM:SS: {error}")))
+            None
         }
-    } else if all_day {
-        Ok(None)
     } else {
-        Ok(None)
-    }?;
+        None
+    };
+    let proposed_local_start = if !all_day {
+        args.dtstart.as_deref().map(|value| {
+            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+                .map_err(|error| invalid(format!("timed dtstart must be local YYYY-MM-DDTHH:MM:SS: {error}")))
+        }).transpose()?
+    } else {
+        None
+    };
+    if args.scope == "this_and_following" && all_day && args.dtstart.is_some() {
+        return Ok(series_edit_needs_input(
+            "recurrence.dtstart_derived",
+            "For all-day this_and_following edits, DTSTART is derived from the first valid candidate after the boundary."
+        ));
+    }
     let time_of_day = proposed_local_start.map(|value| value.time()).or(original_time);
+    let series_start_date = proposed_start_date.unwrap_or(original_start_date);
 
     let expansion_start = if args.scope == "series" {
-        original_start_date
+        series_start_date
     } else {
         effective_start_date
     };
@@ -2304,8 +2313,8 @@ fn recurrence_series_edit_preview(
     }
     if args.scope == "this_and_following" {
         effective_start_date = expanded[0];
-    } else if let Some(proposed) = proposed_local_start {
-        effective_start_date = proposed.date();
+    } else {
+        effective_start_date = series_start_date;
     }
 
     let effective_dtstart = if all_day {
@@ -2327,7 +2336,7 @@ fn recurrence_series_edit_preview(
             "Whole-series edits on an already segmented series require an explicit segment policy."
         ));
     }
-    if args.scope == "this_and_following" && child_count > 0 {
+    if args.scope == "this_and_following" && (child_count > 0 || series.10.is_some()) {
         return Ok(series_edit_needs_input(
             "recurrence.segment_has_children",
             "Edit the latest segment first; the selected segment already has a following segment."
