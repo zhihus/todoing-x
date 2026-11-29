@@ -2055,8 +2055,8 @@ fn run_sqlite(cli: Cli) {
                 cli_success(
                     json_output,
                     serde_json::json!({
-                        "project_country_code": config.project_country_code,
-                        "project_subdivision_code": config.project_subdivision_code
+                        "project_country_code": config.project_country_code.clone(),
+                        "project_subdivision_code": config.project_subdivision_code.clone()
                     }),
                     format!(
                         "Project region set to {}{}.",
@@ -2272,6 +2272,33 @@ mod sqlite_cli_tests {
         assert_eq!(edited.status_id.as_str(), "in_progress");
         assert_eq!(edited.body, "revised body");
         assert_eq!(edited.outcome, None);
+    }
+
+    #[test]
+    fn region_cli_supports_explicit_country_and_subdivision_updates() {
+        let parsed = Cli::try_parse_from([
+            "todoing",
+            "region",
+            "set",
+            "--country-code",
+            "ES",
+            "--subdivision-code",
+            "ES-MD",
+        ])
+        .unwrap();
+        match parsed.command {
+            Some(Commands::Region(RegionArgs {
+                command: RegionCommands::Set {
+                    country_code,
+                    subdivision_code,
+                },
+            })) => {
+                assert_eq!(country_code, "ES");
+                assert_eq!(subdivision_code.as_deref(), Some("ES-MD"));
+            }
+            _ => panic!("expected region set command"),
+        }
+        assert!(Cli::try_parse_from(["todoing", "region", "status"]).is_ok());
     }
 
     #[test]
