@@ -60,3 +60,23 @@ This proposal expands Todoing from a task-only store into a project-local task a
 - No existing user data may be deleted or silently rewritten.
 - Delivery to the external sink is at-least-once. Stable sink-side deduplication provides effectively-once user-visible delivery where supported.
 - Project schedule data remains local and private under `.todoing/`; it must never be committed to Git.
+
+
+## Additional accepted product decisions (2026-11-29)
+
+The following decisions supplement and, where contradictory, supersede the earlier provisional wording in this proposal. The complete numbered register is `docs/architecture/time-events-decisions.md`.
+
+- The project timezone is detected from OS timezone and country/region settings at initialization and mapped to IANA TZID. An OS timezone change later only raises a warning; the project timezone changes only by explicit user action.
+- DST gaps shift local wall time forward by the gap; DST overlaps choose the first occurrence. Apply regional IANA TZDB rules.
+- For monthly days 29–31, ask whether a missing date means the month's last day; day 28 always means literal day 28. For annual 29 February, ask what to do in non-leap years; default choice is 28 February, with 1 March and skip also available.
+- A recurring series remains one UI item with independent internal occurrences. Series edits affect future occurrences; completed history is immutable.
+- Conflicts are allowed and warned about, not rejected by default.
+- Recovery summaries cover missed alarms since the last successful tick; retrying an undelivered summary reuses its stable logical identity.
+- Delivery retry policy: transient failures use increasing delays; permanent failures become `failed`; maximum 10 attempts; manual retry is supported. Exact delay schedule and classification remain technical contracts.
+- Each created delivery snapshots its recipients; recipient changes affect future deliveries only. Delivery state is per recipient.
+- Alarm triggers support absolute time, time before start, and time before end. Rescheduling recalculates pending alarms; cancellation cancels unsent deliveries.
+- Busy policy defaults to deliver anyway; skip and defer-until-free are selectable per alarm.
+- Import supports `reminders.txt` preview, non-destructive error reporting and duplicate protection. History is retained indefinitely by default; configurable cleanup requires explicit user action.
+- External command/webhook execution must avoid shell interpolation, defend against SSRF, enforce time/response limits and keep secrets out of logs.
+
+These decisions do not approve implementation by themselves and do not expand Todoing into an agent orchestrator. See `docs/architecture/agent-autonomy-gap-analysis.md`.
