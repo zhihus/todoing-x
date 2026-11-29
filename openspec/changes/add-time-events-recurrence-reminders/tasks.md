@@ -74,6 +74,6 @@ SQLite schema v4–v11, task temporal/calendar event API, IANA timezone initiali
 - [x] Verify API v1 compatibility with a checked-in legacy request/response contract fixture (added because no API fixture existed previously).
 - [x] Verify migration using a copy of a representative pre-change v3 database; preserve and hash-check the source snapshot.
 - [ ] Verify repeated and concurrent `todoing tick` runs do not create duplicate deliveries or recovery summaries.
-- [ ] Verify project schedule data, databases, routing keys and delivery logs are never tracked by Git.
+- [x] Verify project schedule data, databases, routing keys and delivery logs are never tracked by Git. All project runtime state is stored under `.todoing/`; the root ignore rule excludes it, and init/migrate fail closed if `.todoing/` is tracked or not ignored. `src/git_safety.rs` tests cover ignore creation, tracked-data rejection and non-Git directories; the shared Windows/Linux CI runs these tests.
 - [ ] Archive the change only after implementation evidence exists and completed delta requirements are synchronized into main specs.
 
