@@ -2177,7 +2177,8 @@ fn recurrence_series_edit_preview(
     };
 
     let duration_seconds = args.duration_seconds.or(series.4);
-    let duration_days = args.duration_days.or(series.5);
+    let stored_duration_days = series.5.map(|value| u32::try_from(value).map_err(|_| invalid("stored all-day duration is invalid".into()))).transpose()?;
+    let duration_days = args.duration_days.or(stored_duration_days);
     if (all_day && (duration_days.is_none_or(|value| value == 0) || duration_seconds.is_some()))
         || (!all_day && (duration_seconds.is_none_or(|value| value <= 0) || duration_days.is_some()))
     {
@@ -2585,7 +2586,8 @@ fn apply_recurrence_series_edit(
     let (new_count, new_until) = recurrence_rule_metadata(&proposed_rule);
     let timezone_id = args.timezone_id.as_deref().unwrap_or(&series.1);
     let duration_seconds = args.duration_seconds.or(series.4);
-    let duration_days = args.duration_days.or(series.5);
+    let stored_duration_days = series.5.map(|value| u32::try_from(value).map_err(|_| invalid("stored all-day duration is invalid".into()))).transpose()?;
+    let duration_days = args.duration_days.or(stored_duration_days);
     let monthly_policy = args.monthly_missing_day_policy.as_deref().unwrap_or(&series.8);
     let leap_policy = args.leap_day_policy.as_deref().unwrap_or(&series.9);
 
