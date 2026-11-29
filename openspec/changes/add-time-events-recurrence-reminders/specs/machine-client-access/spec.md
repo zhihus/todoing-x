@@ -122,3 +122,8 @@ Todoing MUST NOT register, dispatch, supervise or schedule agent processes as pa
 - **WHEN** an operator or agent invokes tick
 - **THEN** Todoing plans and processes due reminder deliveries
 - **AND** does not launch or select an agent
+
+
+### Requirement: Use the local operating system as the initial trust boundary
+
+The supplied actor_id MUST be treated as attribution, not proof of identity. Access to the project store and Todoing process MUST be restricted by operating-system account permissions; the private store and credentials MUST use owner-only ACL/permissions. The API MUST NOT be exposed as a network service in this change. Ordinary task/schedule operations MUST be separated from privileged sink/security configuration operations. All mutations MUST retain actor, client, request identity and structured change details. Any future credential-based multi-client trust model requires a separate explicit design.
