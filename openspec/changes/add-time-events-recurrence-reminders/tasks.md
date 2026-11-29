@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-SQLite schema v4–v7, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 7`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed expansion, durable occurrences, EXDATE/overrides, agenda/busy queries and local Nager.Date cache/refresh are also implemented; see checked tasks below. The timezone lifecycle implementation is verified on Windows and Linux by CI Run #46268532559 (`b1d962c`); OpenSpec validation passed. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
+SQLite schema v4–v7, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 7`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed expansion, date-native all-day expansion core, durable timed occurrences, EXDATE/overrides, agenda/busy queries and local Nager.Date cache/refresh are implemented; see checked tasks below. The timezone lifecycle implementation is verified on Windows and Linux by CI Run #46268532559 (`b1d962c`); OpenSpec validation passed. Architecture and product decisions are closed in `docs/architecture/time-events-decisions.md` and `docs/architecture/time-events-technical-contracts.md`. The delta specs define the approved behavior. The remaining work is implementation and verification; no further product approval is required for the decisions already recorded.
 
 ### 1. Tests first
 
@@ -9,7 +9,8 @@ SQLite schema v4–v7, task temporal/calendar event API, IANA timezone initializ
 - [x] Add temporal validation and serialization tests, including all-day local dates and timezone output. Covered timed RFC3339 values, local-date round trips, exclusive end dates, invalid dates and all-day duration rejection.
 - [x] Add DST gap/overlap resolver tests, including Europe/Berlin transitions and the non-hour Australia/Lord_Howe transition.
 - [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
-- [ ] Add remaining all-day recurrence/materialization and series-edit preview/commit tests; core parser and timed expansion tests are covered below.
+- [x] Add unit tests for date-native all-day recurrence expansion: exclusive query end, exclusive occurrence end, duration, COUNT and EXDATE.
+- [ ] Add API/storage tests for durable all-day occurrence materialization and series-edit preview/commit; the date-only engine exists, but persistence is not implemented.
 - [x] Add focused unit tests for the pure recurrence parser/date-only expansion core: constrained grammar, COUNT/UNTIL, EXDATE, weekdays holiday coverage, ordinal weekdays, monthly missing-day and leap-day policies. Windows/Linux CI passed.
 - [x] Add recurring task series identity, independent occurrence lifecycle/history, EXDATE/override behavior and idempotent bounded timed-expansion tests.
 - [ ] Add one/this-and-following/whole-series edit preview and commit tests.
@@ -38,7 +39,7 @@ SQLite schema v4–v7, task temporal/calendar event API, IANA timezone initializ
 - [x] Implement IANA TZDB local-time resolution: DST gaps shift by the gap size and overlaps choose the first occurrence.
 - [ ] Implement OS country/region discovery and remaining all-day date semantics.
 - [x] Implement constrained recurrence parsing, timed expansion, stable occurrence identity, EXDATE/override operations, occurrence lifecycle/history and idempotent bounded timed-series expansion.
-- [ ] Implement all-day recurrence materialization and one/this-and-following/whole-series edit preview/commit behavior.
+- [ ] Implement all-day recurrence persistence/materialization using local start_date/end_date columns (not UTC timestamps), then implement one/this-and-following/whole-series edit preview/commit behavior.
 - [x] Implement agenda, busy-interval and overlap queries; allow overlaps and report conflicts. Recurrence query integration includes materialized occurrences; bounded series expansion is an explicit operation, not yet scheduler-driven.
 - [x] Implement holiday dataset download, local versioning and explicit refresh. Nager.Date coverage for each configured project country/region and supported year remains a separate verification task; enable holiday-based WEEKDAYS only where coverage is confirmed, otherwise fail closed with `holiday.coverage_missing`.
 - [x] Add Nager.Date v4 payload validation and tests for Public-only filtering, national/subdivision applicability and year/country mismatch rejection.
