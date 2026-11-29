@@ -971,7 +971,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let temporal = {
                 let connection = store.connection().map_err(store_error)?;
                 connection.query_row(
-                    "SELECT start_at,due_at,timezone_id,all_day,start_date,due_date,duration_seconds FROM tasks WHERE task_id=?1",
+                    "SELECT start_at,due_at,timezone_id,all_day,start_date,due_date,duration_seconds,time_blocking FROM tasks WHERE task_id=?1",
                     [args.task_id],
                     |row| Ok(json!({
                         "start_at":row.get::<_,Option<String>>(0)?,
@@ -980,7 +980,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                         "all_day":row.get::<_,i64>(3)? != 0,
                         "start_date":row.get::<_,Option<String>>(4)?,
                         "due_date":row.get::<_,Option<String>>(5)?,
-                        "duration_seconds":row.get::<_,Option<i64>>(6)?
+                        "duration_seconds":row.get::<_,Option<i64>>(6)?,
+                        "time_blocking":row.get::<_,i64>(7)? != 0
                     }))
                 ).map_err(|e|store_error(e.into()))?
             };
@@ -3224,6 +3225,71 @@ mod contract_tests {
             .unwrap_err();
             assert_eq!(error.code, "invalid_request");
         }
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn agenda_busy_and_overlap_queries_include_events_and_opt_in_tasks_without_rejecting_mutations() {
+        let root = setup_project();
+        let task = execute(
+            request("api-test-project", "task.create", json!({"title":"Blocking task"})),
+            root.path(),
+        ).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        let task_set = execute(
+            request("api-test-project", "task.temporal.set", json!({
+                "task_id": task_id,
+                "start_at": "2026-12-01T09:00:00Z",
+                "due_at": "2026-12-01T10:00:00Z",
+                "timezone_id": "Etc/UTC",
+                "time_blocking": true
+            })),
+            root.path(),
+        ).unwrap();
+        assert_eq!(task_set["temporal"]["time_blocking"], true);
+        assert!(task_set["conflicts"].as_array().unwrap().is_empty());
+
+        let event = execute(
+            request("api-test-project", "calendar.event.create", json!({
+                "event_id": "overlapping-event",
+                "title": "Overlapping event",
+                "timezone_id": "Etc/UTC",
+                "start_at": "2026-12-01T09:30:00Z",
+                "end_at": "2026-12-01T10:30:00Z"
+            })),
+            root.path(),
+        ).unwrap();
+        assert_eq!(event["warning"], "schedule_overlap");
+        assert_eq!(event["conflicts"].as_array().unwrap().len(), 1);
+        assert_eq!(event["conflicts"][0]["task_id"], task_id);
+
+        let busy = execute(
+            request("api-test-project", "schedule.busy", json!({
+                "start_at": "2026-12-01T09:00:00Z",
+                "end_at": "2026-12-01T11:00:00Z"
+            })),
+            root.path(),
+        ).unwrap();
+        assert_eq!(busy["items"].as_array().unwrap().len(), 2);
+
+        let agenda = execute(
+            request("api-test-project", "schedule.agenda", json!({
+                "start_at": "2026-12-01T09:00:00Z",
+                "end_at": "2026-12-01T11:00:00Z"
+            })),
+            root.path(),
+        ).unwrap();
+        assert_eq!(agenda["items"].as_array().unwrap().len(), 2);
+
+        let adjacent = execute(
+            request("api-test-project", "schedule.overlaps", json!({
+                "start_at": "2026-12-01T10:30:00Z",
+                "end_at": "2026-12-01T11:00:00Z",
+                "timezone_id": "Etc/UTC"
+            })),
+            root.path(),
+        ).unwrap();
+        assert!(adjacent["conflicts"].as_array().unwrap().is_empty());
     }
 
     #[test]
