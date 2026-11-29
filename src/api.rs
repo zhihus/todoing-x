@@ -566,6 +566,15 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         details: json!({}),
     })?;
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
+    let timezone_status = crate::timezone::project_timezone_status(root).map_err(|error| ApiError {
+        code: "config_invalid",
+        message: error.to_string(),
+        retryable: false,
+        details: json!({}),
+    })?;
+    if let Some(warning) = timezone_status.as_ref().and_then(|status| status.warning.as_deref()) {
+        eprintln!("warning: {warning}");
+    }
     let mut repository = TaskRepository::new(store.clone(), config.clone()).map_err(store_error)?;
     let lock_service = repository.lock_service().map_err(store_error)?;
     if let Some(token) = request.lock_token.as_deref() {
@@ -592,7 +601,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 .map_err(|error| store_error(StoreError::from(error)))?;
             let schema_version = store.verify().map_err(store_error)?.schema_version;
             Ok(
-                json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count}),
+                json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count, "timezone": timezone_status}),
             )
         }
         "store.verify" => {
