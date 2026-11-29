@@ -188,6 +188,18 @@ pub fn initialize_project_timezone(
         .map_err(|error| TimezoneError::Io(error.to_string()))?;
     let path = directory.join("timezone.toml");
 
+    if path.exists() {
+        let existing = read_project_timezone(root)?
+            .ok_or_else(|| TimezoneError::InvalidTimezoneConfig("file disappeared".into()))?;
+        if requested_timezone_id.is_some_and(|requested| requested != existing.project_timezone_id) {
+            return Err(TimezoneError::InvalidTimezoneConfig(format!(
+                "existing project timezone is {}; refusing to replace it",
+                existing.project_timezone_id
+            )));
+        }
+        return Ok(existing);
+    }
+
     let detected_system_timezone = detect_system_timezone().ok();
     let project_timezone_id = match requested_timezone_id {
         Some(value) => {
@@ -200,18 +212,6 @@ pub fn initialize_project_timezone(
             )
         })?,
     };
-
-    if path.exists() {
-        let existing = read_project_timezone(root)?
-            .ok_or_else(|| TimezoneError::InvalidTimezoneConfig("file disappeared".into()))?;
-        if existing.project_timezone_id != project_timezone_id {
-            return Err(TimezoneError::InvalidTimezoneConfig(format!(
-                "existing project timezone is {}; refusing to replace it with {}",
-                existing.project_timezone_id, project_timezone_id
-            )));
-        }
-        return Ok(existing);
-    }
 
     let config = ProjectTimezoneConfig {
         format_version: 1,
