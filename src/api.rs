@@ -3,6 +3,7 @@ use crate::{
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
     storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
 };
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
