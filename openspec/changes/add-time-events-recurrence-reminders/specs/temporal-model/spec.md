@@ -98,7 +98,14 @@ Timed schedule values MUST preserve the UTC instant and the IANA timezone used f
 
 ### Requirement: Represent all-day values as local dates
 
-All-day task and event values MUST be represented as local calendar dates with an exclusive end date, not as UTC midnight instants.
+All-day task and event values MUST be represented as local calendar dates with an exclusive end date, not as UTC midnight instants. The interval MUST be half-open `[start_date, end_date)`. The timezone identifier provides the calendar context for calculations but MUST NOT convert the stored dates to UTC or replace them with instants. All-day values MUST NOT carry `duration_seconds`.
+
+#### Scenario: Preserve an all-day date interval
+
+- **WHEN** a client stores an all-day task or event from `2026-12-24` through exclusive end date `2026-12-26`
+- **THEN** the API stores and returns those exact local dates and the timezone context
+- **AND** it does not convert the dates to UTC instants
+- **AND** it rejects `duration_seconds` for the all-day value
 
 #### Scenario: Convert all-day interval for busy calculations
 
