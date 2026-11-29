@@ -109,7 +109,6 @@ struct UpdatePatch {
     body: Option<String>,
 }
 
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TaskTemporalArgs {
@@ -3024,5 +3023,4 @@ mod contract_tests {
         ).unwrap_err();
         assert_eq!(invalid_event.code,"invalid_request");
     }
-
 }
