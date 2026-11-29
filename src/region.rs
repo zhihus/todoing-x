@@ -102,7 +102,7 @@ fn locale_sources() -> Vec<(String, String)> {
 
     #[allow(unused_mut)]
     let mut values: Vec<(String, String)> = ["LC_ADDRESS", "LC_MESSAGES", "LANG", "LANGUAGE"]
-    .into_iter()
+        .into_iter()
     .filter_map(|name| {
         std::env::var(name)
             .ok()
