@@ -749,7 +749,10 @@ fn create_pre_upgrade_snapshot(
     drop(snapshot);
 
     let (size_bytes, sha256) = file_digest(&temporary_path)?;
-    File::open(&temporary_path)?.sync_all()?;
+    OpenOptions::new()
+        .write(true)
+        .open(&temporary_path)?
+        .sync_all()?;
 
     let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
     let stamp = Utc::now().format("%Y%m%dT%H%M%S%.6fZ");
