@@ -1319,7 +1319,8 @@ fn run_sqlite(cli: Cli) {
         );
         return;
     }
-    if let Ok(Some(status)) = todoing::region::project_region_status(&root)
+    if !matches!(&cli.command, Some(Commands::Api))
+        && let Ok(Some(status)) = todoing::region::project_region_status(&root)
         && let Some(warning) = status.warning.as_deref()
     {
         eprintln!("warning: {warning}");
