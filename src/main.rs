@@ -1971,12 +1971,12 @@ fn run_sqlite(cli: Cli) {
         Some(Commands::InternalHook(args)) => run_internal_hook(&args.name)
             .unwrap_or_else(|error| cli_failure(json_output, "invalid_request", 2, error, false)),
         Some(Commands::Api)
-            | Some(Commands::Init(_))
-            | Some(Commands::Migrate(_))
-            | Some(Commands::Ui(_))
-            | None => {
-                unreachable!()
-            }
+        | Some(Commands::Init(_))
+        | Some(Commands::Migrate(_))
+        | Some(Commands::Ui(_))
+        | None => {
+            unreachable!()
+        }
     }
 }
 
