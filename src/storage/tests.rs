@@ -583,6 +583,25 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         Some(&ProjectId::new("task-repository-tests").unwrap()),
     )
     .unwrap();
+
+    let backup_dir = todoing_dir.join("backups");
+    let backup_files: Vec<_> = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
+        .collect();
+    assert_eq!(backup_files.len(), 2);
+    for backup_path in &backup_files {
+        let manifest_path = backup_path.with_file_name(format!(
+            "{}.manifest.json",
+            backup_path.file_name().unwrap().to_string_lossy()
+        ));
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(manifest_path).unwrap()).unwrap();
+        assert_eq!(manifest["size_bytes"].as_u64().unwrap(), std::fs::metadata(backup_path).unwrap().len());
+        assert_eq!(manifest["sha256"].as_str().unwrap().len(), 64);
+    }
+
     let report = store.verify().unwrap();
     assert_eq!(report.schema_version, 3);
 
