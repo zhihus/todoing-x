@@ -329,6 +329,43 @@ pub fn initialize_project_region(
     }
 }
 
+pub fn set_project_region(
+    root: &std::path::Path,
+    country_code: &str,
+    subdivision_code: Option<&str>,
+) -> Result<ProjectRegionConfig, String> {
+    use std::io::Write;
+
+    let existing = read_project_region(root)?;
+    let config = ProjectRegionConfig {
+        format_version: 1,
+        project_country_code: Some(country_code.trim().to_ascii_uppercase()),
+        project_subdivision_code: subdivision_code.map(|value| value.trim().to_ascii_uppercase()),
+        system_region_at_init: existing
+            .map(|value| value.system_region_at_init)
+            .unwrap_or_else(detect_system_region),
+    };
+    config.validate()?;
+
+    let directory = root.join(".todoing");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let path = directory.join("region.toml");
+    let source = toml::to_string_pretty(&config).map_err(|error| error.to_string())?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(&directory).map_err(|error| error.to_string())?;
+    temporary
+        .write_all(source.as_bytes())
+        .map_err(|error| error.to_string())?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    temporary
+        .persist(&path)
+        .map_err(|error| error.error.to_string())?;
+    Ok(config)
+}
+
 pub fn read_project_region(root: &std::path::Path) -> Result<Option<ProjectRegionConfig>, String> {
     let path = root.join(".todoing").join("region.toml");
     let source = match std::fs::read_to_string(path) {
@@ -399,6 +436,25 @@ mod persistence_tests {
     fn invalid_country_code_is_rejected() {
         let root = tempfile::tempdir().unwrap();
         assert!(initialize_project_region(root.path(), Some("ZZ"), None).is_err());
+    }
+
+    #[test]
+    fn explicit_region_set_updates_project_region_and_preserves_system_baseline() {
+        let root = tempfile::tempdir().unwrap();
+        let initial = initialize_project_region(root.path(), Some("ES"), None).unwrap();
+        let updated = set_project_region(root.path(), "ES", Some("ES-MD")).unwrap();
+        assert_eq!(updated.project_country_code.as_deref(), Some("ES"));
+        assert_eq!(updated.project_subdivision_code.as_deref(), Some("ES-MD"));
+        assert_eq!(updated.system_region_at_init, initial.system_region_at_init);
+        assert_eq!(read_project_region(root.path()).unwrap().unwrap(), updated);
+    }
+
+    #[test]
+    fn explicit_region_set_rejects_invalid_codes_without_overwriting_current_region() {
+        let root = tempfile::tempdir().unwrap();
+        let initial = set_project_region(root.path(), "ES", Some("ES-MD")).unwrap();
+        assert!(set_project_region(root.path(), "ES", Some("ES-@@")).is_err());
+        assert_eq!(read_project_region(root.path()).unwrap().unwrap(), initial);
     }
 
     #[test]
