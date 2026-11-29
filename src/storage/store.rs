@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 
 const SCHEMA_VERSION: u32 = 3;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -758,15 +758,7 @@ fn create_pre_upgrade_snapshot(
         std::process::id()
     );
     let snapshot_path = backup_dir.join(&file_name);
-    temporary_path
-        .persist_noclobber(&snapshot_path)
-        .map_err(|error| {
-            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-                StoreError::AlreadyExists(snapshot_path.clone())
-            } else {
-                StoreError::Io(error.error)
-            }
-        })?;
+    persist_backup_file(temporary_path, &snapshot_path)?;
     sync_directory(&backup_dir)?;
 
     let manifest = serde_json::json!({
@@ -788,15 +780,7 @@ fn create_pre_upgrade_snapshot(
         manifest_file.sync_all()?;
     }
     let manifest_path = backup_dir.join(format!("{file_name}.manifest.json"));
-    manifest_temp_path
-        .persist_noclobber(&manifest_path)
-        .map_err(|error| {
-            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-                StoreError::AlreadyExists(manifest_path.clone())
-            } else {
-                StoreError::Io(error.error)
-            }
-        })?;
+    persist_backup_file(manifest_temp_path, &manifest_path)?;
     sync_directory(&backup_dir)?;
 
     // A snapshot without a durable manifest does not satisfy the backup gate.
@@ -850,8 +834,65 @@ fn verify_pre_upgrade_snapshot(
     Ok(())
 }
 
+
+fn persist_backup_file(temporary_path: TempPath, destination: &Path) -> Result<(), StoreError> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+
+        const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
+        #[link(name = "Kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(existing_file_name: *const u16, new_file_name: *const u16, flags: u32) -> i32;
+        }
+
+        let source: Vec<u16> = temporary_path
+            .as_ref()
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let target: Vec<u16> = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // Same-volume MoveFileEx is atomic; WRITE_THROUGH makes the move durable
+        // before returning. Omitting REPLACE_EXISTING preserves no-overwrite semantics.
+        let moved = unsafe {
+            MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH)
+        };
+        if moved == 0 {
+            return Err(StoreError::Io(std::io::Error::last_os_error()));
+        }
+        drop(temporary_path);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        temporary_path
+            .persist_noclobber(destination)
+            .map(|_| ())
+            .map_err(|error| {
+                if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                    StoreError::AlreadyExists(destination.to_path_buf())
+                } else {
+                    StoreError::Io(error.error)
+                }
+            })
+    }
+}
+
+#[cfg(unix)]
 fn sync_directory(path: &Path) -> Result<(), StoreError> {
     File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn sync_directory(_path: &Path) -> Result<(), StoreError> {
+    // Windows directory handles cannot be flushed through std::fs::File.
+    // The same-volume MoveFileExW calls above use MOVEFILE_WRITE_THROUGH.
     Ok(())
 }
 
