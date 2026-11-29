@@ -88,6 +88,8 @@ enum Commands {
     Config,
     #[command(about = "Initialize a new project-local SQLite task store.")]
     Init(InitArgs),
+    #[command(about = "Set or inspect the project country and subdivision.")]
+    Region(RegionArgs),
     #[command(about = "Refresh or inspect the local public-holiday dataset.")]
     Holidays(HolidaysArgs),
     #[command(about = "Migrate legacy Markdown tasks to SQLite.")]
@@ -342,6 +344,25 @@ enum HolidayCommands {
         year: i32,
     },
     #[command(about = "List installed local holiday datasets.")]
+    Status,
+}
+
+#[derive(Args)]
+struct RegionArgs {
+    #[command(subcommand)]
+    command: RegionCommands,
+}
+
+#[derive(Subcommand)]
+enum RegionCommands {
+    #[command(about = "Explicitly set the project country and optional first-level subdivision.")]
+    Set {
+        #[arg(long)]
+        country_code: String,
+        #[arg(long)]
+        subdivision_code: Option<String>,
+    },
+    #[command(about = "Show the configured project region and current system-region status.")]
     Status,
 }
 
@@ -936,6 +957,9 @@ fn run_legacy(cli: Cli) {
         }
         Some(Commands::Holidays(_)) => {
             fail("Holiday datasets require the initialized SQLite project store.")
+        }
+        Some(Commands::Region(_)) => {
+            fail("Project region settings require the initialized SQLite project store.")
         }
         Some(Commands::Archive(_)) | Some(Commands::Restore(_)) => {
             cli_failure(
@@ -2015,6 +2039,64 @@ fn run_sqlite(cli: Cli) {
                 ),
             );
         }
+        Some(Commands::Region(args)) => match args.command {
+            RegionCommands::Set {
+                country_code,
+                subdivision_code,
+            } => {
+                let config = todoing::region::set_project_region(
+                    &root,
+                    &country_code,
+                    subdivision_code.as_deref(),
+                )
+                .unwrap_or_else(|error| {
+                    cli_failure(json_output, "config_invalid", 2, error, false)
+                });
+                cli_success(
+                    json_output,
+                    serde_json::json!({
+                        "project_country_code": config.project_country_code,
+                        "project_subdivision_code": config.project_subdivision_code
+                    }),
+                    format!(
+                        "Project region set to {}{}.",
+                        config.project_country_code.as_deref().unwrap_or("unknown"),
+                        config.project_subdivision_code
+                            .as_deref()
+                            .map(|code| format!(" ({code})"))
+                            .unwrap_or_default()
+                    ),
+                );
+            }
+            RegionCommands::Status => {
+                let status = todoing::region::project_region_status(&root)
+                    .unwrap_or_else(|error| {
+                        cli_failure(json_output, "config_invalid", 2, error, false)
+                    })
+                    .unwrap_or_else(|| {
+                        cli_failure(
+                            json_output,
+                            "holiday.region_required",
+                            2,
+                            "Project region is not configured.".into(),
+                            false,
+                        )
+                    });
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&status).unwrap(),
+                    format!(
+                        "Project region: {}{}; system region changed: {}.",
+                        status.project_country_code.as_deref().unwrap_or("unknown"),
+                        status.project_subdivision_code
+                            .as_deref()
+                            .map(|code| format!(" ({code})"))
+                            .unwrap_or_default(),
+                        status.system_region_changed
+                    ),
+                );
+            }
+        },
         Some(Commands::Holidays(args)) => match args.command {
             HolidayCommands::Refresh { year } => {
                 let report = todoing::holiday::refresh_project_calendar(&root, year)
@@ -2128,6 +2210,7 @@ fn run() {
             | Some(Commands::Version(_))
             | Some(Commands::Ui(_))
             | Some(Commands::Holidays(_))
+            | Some(Commands::Region(_))
     );
     let legacy_only = matches!(
         &cli.command,
