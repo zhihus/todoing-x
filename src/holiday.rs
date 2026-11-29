@@ -178,6 +178,12 @@ pub fn refresh_calendar(
     validate_year(year)?;
 
     let url = format!("{API_BASE}/{country_code}/{year}");
+    let payload = fetch_payload(&url)?;
+    let dataset = parse_api_payload(&payload, country_code, subdivision_code, year)?;
+    install_dataset(root, dataset)
+}
+
+fn fetch_payload(url: &str) -> Result<Vec<u8>, HolidayError> {
     let client = Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .user_agent(format!("todoing/{}", crate::VERSION))
@@ -200,9 +206,7 @@ pub fn refresh_calendar(
     if payload.len() as u64 > MAX_RESPONSE_BYTES {
         return Err(HolidayError::InvalidDataset("holiday response exceeds the 1 MiB size limit".into()));
     }
-
-    let dataset = parse_api_payload(&payload, country_code, subdivision_code, year)?;
-    install_dataset(root, dataset)
+    Ok(payload)
 }
 
 pub fn read_project_calendar(
