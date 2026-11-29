@@ -1282,7 +1282,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             {
                 let mut statement = transaction.prepare(
                     "SELECT x.recurrence_id FROM recurrence_exdates x
-                     WHERE x.series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR parent_series_id=?2)
+                     WHERE x.series_id IN (SELECT series_id FROM recurrence_series WHERE series_id=?1 OR series_id=?2 OR parent_series_id=?2)
                        AND NOT EXISTS (SELECT 1 FROM occurrences o JOIN occurrence_overrides v ON v.occurrence_id=o.occurrence_id
                                        WHERE o.series_id=x.series_id AND o.recurrence_id=x.recurrence_id)"
                 ).map_err(|e| store_error(StoreError::from(e)))?;
