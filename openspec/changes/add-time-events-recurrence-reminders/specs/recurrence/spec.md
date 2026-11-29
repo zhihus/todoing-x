@@ -154,10 +154,11 @@ Skipping or missing one occurrence MUST NOT change the recurrence rule, shift la
 - **AND** the skipped outcome is retained in history
 - **AND** all other occurrences and the recurrence rule remain unchanged
 
-#### Scenario: Miss an occurrence
+#### Scenario: Automatically mark a missed occurrence as skipped
 
-- **WHEN** an occurrence passes without being completed
-- **THEN** it remains a missed/incomplete historical occurrence according to the task lifecycle
+- **WHEN** an occurrence's scheduled deadline passes without completion
+- **THEN** the occurrence is automatically marked skipped
+- **AND** the skipped outcome is retained in occurrence history
 - **AND** the next occurrence remains on its originally scheduled date
 - **AND** no automatic rescheduling or backfill occurs
 
