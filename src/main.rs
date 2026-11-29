@@ -305,7 +305,11 @@ enum LockCommands {
 struct InitArgs {
     #[arg(long)]
     project_id: Option<String>,
-    #[arg(long, value_name = "IANA_TZID", help = "Explicit project timezone (e.g. Europe/Berlin) when system detection is unavailable or a different project timezone is required")]
+    #[arg(
+        long,
+        value_name = "IANA_TZID",
+        help = "Explicit project timezone (e.g. Europe/Berlin) when system detection is unavailable or a different project timezone is required"
+    )]
     timezone_id: Option<String>,
 }
 
@@ -1272,12 +1276,9 @@ fn run_sqlite(cli: Cli) {
             .unwrap_or_else(|error| {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
-        let report = todoing::initialization::initialize(
-            &root,
-            project_id,
-            args.timezone_id.as_deref(),
-        )
-        .unwrap_or_else(|error| {
+        let report =
+            todoing::initialization::initialize(&root, project_id, args.timezone_id.as_deref())
+                .unwrap_or_else(|error| {
                 let (code, exit) = match &error {
                     StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
                     StoreError::InvalidConfig(_) => ("config_invalid", 2),
@@ -1285,8 +1286,8 @@ fn run_sqlite(cli: Cli) {
                     StoreError::Io(_) => ("io_error", 5),
                     _ => ("internal_error", 70),
                 };
-                cli_failure(json_output, code, exit, error.to_string(), false)
-            });
+                    cli_failure(json_output, code, exit, error.to_string(), false)
+                });
         cli_success(
             json_output,
             serde_json::json!({
