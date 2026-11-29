@@ -227,12 +227,15 @@ Todoing создаёт календарь, расписания и напоми�
 
 ## 9. Реальные границы готовности
 
-Архитектурные вопросы закрыты настоящим документом и синхронизированными OpenSpec requirements. Это НЕ означает, что код существует или тесты пройдены.
+Архитектурные вопросы закрыты настоящим документом и синхронизированными OpenSpec requirements. Реализация частично существует; фактический статус отражён в `openspec/changes/add-time-events-recurrence-reminders/tasks.md`.
 
-Остаются объективные verification prerequisites:
-- во время реализации проверить покрытие Nager.Date для настроенных country/region/year; включать holiday-based WEEKDAYS только при подтверждённом покрытии;
-- реализовать и прогнать backup/restore, ACL, миграционные и API contract tests на Windows и Linux;
-- OpenSpec validation и CI должны быть запущены после фиксации изменений.
+Остаются verification prerequisites:
+- подтвердить покрытие Nager.Date для целевых country/subdivision/year и валидировать subdivision по официальному ISO 3166-2 registry;
+- завершить и проверить OS ACL, actor authorization, API request idempotency и secret redaction;
+- завершить delivery/tick, recovery, retry, fallback и sink integration tests на Windows и Linux;
+- добавить migration failure/restart и checksum-mismatch recovery tests; backup-gate уже реализован;
+- проверить, что приватные данные расписаний и доставок не отслеживаются Git;
+- повторно запустить OpenSpec validation и Windows/Linux CI после текущей синхронизации документов.
 
 
 ## 10. JSON API envelope and stable error contract
@@ -269,7 +272,7 @@ Stable error codes for this change:
 - `storage.backup_failed`, `storage.integrity_check_failed`, `storage.migration_failed`, `storage.schema_checksum_mismatch`;
 - `sink.invalid_config`, `sink.contract_violation`, `sink.delivery_failed`;
 - `holiday.coverage_missing`;
-- `import.invalid_encoding`, `import.line_rejected`, `import.preview_required`.
+
 
 Error envelope: `{"api_version":1,"request_id":"uuid","status":"error","error":{"code":"stable.code","message":"safe diagnostic","details":{},"retryable":false}}`. Details MUST be structured and secret-free. `retryable` describes whether repeating the same operation can succeed without changing its input; it does not replace delivery retry classification.
 
