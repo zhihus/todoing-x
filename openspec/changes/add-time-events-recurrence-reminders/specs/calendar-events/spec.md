@@ -1,5 +1,9 @@
 # Calendar events
 
+## Purpose
+
+This capability provides calendar commitments as first-class records, separate from tasks, for agenda and busy-time calculations.
+
 ## ADDED Requirements
 
 ### Requirement: Manage first-class calendar events
