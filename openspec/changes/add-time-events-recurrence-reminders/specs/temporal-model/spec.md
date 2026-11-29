@@ -8,7 +8,7 @@ This capability defines unambiguous date/time representation, project timezone i
 
 ### Requirement: Discover timezone from operating system settings
 
-At project initialization, the system MUST detect the operating system's configured timezone and country/region settings. It MUST map the configured timezone to an IANA TZID and use that TZID as the authoritative basis for local time and regional transition rules. It MUST use the IANA timezone database rather than country-level assumptions or hard-coded DST rules. If the OS settings cannot be mapped reliably, the system MUST ask the user to select or confirm a timezone instead of guessing.
+At project initialization, the system MUST detect the operating system's configured timezone and country/region settings. It MUST map the configured timezone to an IANA TZID and use that TZID as the authoritative basis for local time and regional transition rules. It MUST use the IANA timezone database rather than country-level assumptions or hard-coded DST rules. If the OS timezone cannot be mapped reliably, initialization MUST return an actionable request for an explicit IANA TZID; it MUST NOT guess from IP address or country alone. CLI initialization accepts `--timezone-id`; JSON API `store.init` accepts `args.timezone_id`.
 
 #### Scenario: Initialize from OS timezone
 
@@ -19,7 +19,8 @@ At project initialization, the system MUST detect the operating system's configu
 #### Scenario: OS timezone cannot be mapped
 
 - **WHEN** the OS timezone setting is missing, invalid or ambiguous
-- **THEN** initialization asks the user to select or confirm an IANA timezone
+- **THEN** initialization returns an actionable error requiring an explicit IANA TZID
+- **AND** the user can retry with `--timezone-id` or `args.timezone_id`
 - **AND** does not silently infer it from IP address or country alone
 
 ### Requirement: Persist the project timezone and detect system timezone changes
