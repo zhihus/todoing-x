@@ -51,3 +51,38 @@
 - [ ] Verify repeated and concurrent `todoing tick` runs do not create duplicate deliveries or recovery summaries.
 - [ ] Verify no project schedule data, database, routing key or delivery log is tracked by Git.
 - [ ] Archive only after implementation evidence and main-spec synchronization.
+
+
+## Decisions recorded (2026-11-29)
+
+- [x] Project timezone detection at init; OS timezone changes warn but do not silently change project timezone.
+- [x] DST gap shifts by gap; overlap chooses first occurrence; regional IANA TZDB rules.
+- [x] Monthly missing day 29–31 prompts for last-day intent; day 28 remains literal; decline means skip that month.
+- [x] Annual 29 February prompts; default non-leap behavior is 28 February; alternatives are 1 March or skip.
+- [x] One UI series with independent internal occurrences; edit scope is one / this-and-following / whole series; completed history immutable.
+- [x] Overlaps allowed with warnings.
+- [x] Recovery summary period: last successful tick to current tick; same summary identity on retry.
+- [x] Retry: transient errors with increasing delays, permanent errors to failed, maximum 10 attempts, manual retry.
+- [x] Recipient snapshot per created delivery; changes apply to future deliveries; per-recipient state.
+- [x] Absolute, before-start and before-end triggers; reschedule pending deliveries and cancel unsent on source cancellation.
+- [x] Busy default deliver; optional skip/defer.
+- [x] reminders.txt preview import, error report, duplicate protection.
+- [x] Indefinite history by default; explicit cleanup only.
+- [x] External command/webhook security requirements.
+
+## Remaining technical contracts (not product re-approval)
+
+- [ ] Define DTSTART, COUNT/UNTIL inclusivity, EXDATE/override precedence and monthly ordinal-weekday grammar.
+- [ ] Define handling of materialized but incomplete future occurrences after series edits.
+- [ ] Define whether weekdays/weekends are locale-independent weekday sets or use a configurable work calendar/holidays.
+- [ ] Define retry intervals, transient/permanent classification, dead-letter behavior and manual retry semantics.
+- [ ] Define partial success and retry identity for recovery summaries across recipients.
+- [ ] Define sink schema/versioning, executable allowlist, URL allowlist, SSRF defenses and secret injection.
+- [ ] Define exact legacy reminders.txt grammar and deterministic import deduplication key.
+- [ ] Inspect actual DB migration head; finalize DDL, indexes, API schemas and error codes.
+- [ ] Define platform acceptance matrix and migration rollback/recovery tests for Windows/Linux.
+- [ ] Obtain explicit approval of the product-boundary change before implementation.
+
+## Agent orchestration scope decision required
+
+- [ ] Decide whether Manifest remains the agent orchestrator (recommended boundary) or Todoing itself becomes an agent orchestrator. Current schedule change does not implement full agent management; see `docs/architecture/agent-autonomy-gap-analysis.md`.
