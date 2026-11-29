@@ -609,10 +609,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 return Err(invalid("Temporal fields must be either a complete timed range or an all-day date range, with timezone_id; duration_seconds must be positive".into()));
             }
             if let (Some(start), Some(end)) = (&args.start_at, &args.due_at) {
-                if chrono::DateTime::parse_from_rfc3339(start).is_err()
-                    || chrono::DateTime::parse_from_rfc3339(end).is_err()
-                    || start >= end {
-                    return Err(invalid("start_at and due_at must be ordered RFC3339 timestamps".into()));
+                let start = chrono::DateTime::parse_from_rfc3339(start)
+                    .map_err(|_| invalid("start_at must be RFC3339".into()))?;
+                let end = chrono::DateTime::parse_from_rfc3339(end)
+                    .map_err(|_| invalid("due_at must be RFC3339".into()))?;
+                if start >= end {
+                    return Err(invalid("due_at must be later than start_at".into()));
                 }
             }
             if let (Some(start), Some(end)) = (&args.start_date, &args.due_date) {
