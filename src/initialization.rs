@@ -22,7 +22,13 @@ pub fn initialize(
     requested_project_id: Option<ProjectId>,
     requested_timezone_id: Option<&str>,
 ) -> Result<InitializationReport, StoreError> {
-    initialize_with_region(root, requested_project_id, requested_timezone_id, None, None)
+    initialize_with_region(
+        root,
+        requested_project_id,
+        requested_timezone_id,
+        None,
+        None,
+    )
 }
 
 pub fn initialize_with_region(
