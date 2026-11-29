@@ -369,24 +369,19 @@ mod tests {
 
     #[test]
     fn health_route_returns_project_identity() {
-        let (status, content_type, body) =
-            route("GET", "/api/health", "", &test_context());
+        let (status, content_type, body) = route("GET", "/api/health", "", &test_context());
 
         assert_eq!(status, 200);
         assert!(content_type.starts_with("application/json"));
         let payload: Value = serde_json::from_str(&body).expect("valid JSON");
-        assert_eq!(payload["ok"], true);
+        assert!(payload["ok"].as_bool().unwrap_or(false));
         assert_eq!(payload["project_id"], "ui-server-test");
     }
 
     #[test]
     fn label_route_rejects_empty_label_before_storage_access() {
-        let (status, _, body) = route(
-            "POST",
-            "/api/tasks/1/labels",
-            "{}",
-            &test_context(),
-        );
+        let (status, _, body) =
+            route("POST", "/api/tasks/1/labels", "{}", &test_context());
 
         assert_eq!(status, 400);
         let payload: Value = serde_json::from_str(&body).expect("valid JSON");
@@ -395,8 +390,7 @@ mod tests {
 
     #[test]
     fn unknown_api_route_returns_not_found() {
-        let (status, _, body) =
-            route("GET", "/api/not-a-route", "", &test_context());
+        let (status, _, body) = route("GET", "/api/not-a-route", "", &test_context());
 
         assert_eq!(status, 404);
         let payload: Value = serde_json::from_str(&body).expect("valid JSON");
@@ -405,8 +399,7 @@ mod tests {
 
     #[test]
     fn static_file_route_rejects_path_traversal() {
-        let (status, _, body) =
-            route("GET", "/../Cargo.toml", "", &test_context());
+        let (status, _, body) = route("GET", "/../Cargo.toml", "", &test_context());
 
         assert_eq!(status, 403);
         assert_eq!(body, "Forbidden");
