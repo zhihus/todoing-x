@@ -38,11 +38,23 @@ The system MUST represent a recurring task as a series definition with stable oc
 - **THEN** only that occurrence receives the completed outcome and history entry
 - **AND** future occurrences remain independently active
 
-#### Scenario: Skip a cancelled occurrence
+#### Scenario: Skip one occurrence
 
-- **WHEN** a user cancels one occurrence
-- **THEN** that occurrence is marked cancelled
+- **WHEN** a user skips one occurrence
+- **THEN** only that occurrence is marked skipped and retained in history
 - **AND** the series rule and other occurrences remain unchanged
+
+#### Scenario: Complete an occurrence early
+
+- **WHEN** a user completes an occurrence before its scheduled date
+- **THEN** only that occurrence is completed
+- **AND** the next occurrence remains independently scheduled
+
+#### Scenario: Miss an occurrence
+
+- **WHEN** an occurrence passes without being completed
+- **THEN** the next occurrence remains on its original scheduled date
+- **AND** the series is not shifted or backfilled
 
 #### Scenario: Edit one occurrence
 
@@ -52,7 +64,7 @@ The system MUST represent a recurring task as a series definition with stable oc
 
 ### Requirement: Support recurring series edit scopes and pause lifecycle
 
-The system MUST let a client edit one occurrence, the selected occurrence and all subsequent occurrences, or the whole series. Editing the series MUST update future occurrences while preserving completed occurrence history. A series MUST support pause, resume and finish actions. While paused, no new occurrences or alarms are generated. Resume MUST continue from the original calendar rule without backfilling missed occurrences. Finishing a series MUST stop future generation while retaining history.
+The system MUST let a client edit one occurrence, the selected occurrence and all subsequent occurrences, or the whole series. Editing the series MUST update future occurrences while preserving completed occurrence history. A series MUST support pause, resume and finish actions. While paused, no new occurrences or alarms are generated. Resume MUST continue from the original calendar rule without backfilling missed occurrences. Finishing a series MUST stop future generation while retaining history. Before finishing, the client MUST ask the user whether already materialized future occurrences should be deleted or retained while generation stops; it MUST NOT choose silently.
 
 #### Scenario: Pause and resume a series
 
@@ -62,9 +74,11 @@ The system MUST let a client edit one occurrence, the selected occurrence and al
 
 #### Scenario: Finish a series
 
-- **WHEN** a client finishes a recurring series
-- **THEN** no future occurrences are generated
-- **AND** all existing history is retained
+- **WHEN** a user chooses to finish a recurring series
+- **THEN** the client asks whether already materialized future occurrences should be deleted or retained
+- **AND** applies the user's selected option
+- **AND** stops generating new occurrences
+- **AND** retains completed and skipped history
 
 #### Scenario: Edit the whole series
 
