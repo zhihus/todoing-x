@@ -545,7 +545,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             "project_id": report.project_id,
             "schema_version": report.schema_version,
             "api_version": 1,
-            "timezone_id": report.timezone_id
+            "timezone_id": report.timezone_id,
+            "region_detection": report.region_detection
         }));
     }
     if request.operation == "store.migrate" {
