@@ -963,10 +963,10 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut connection = store.connection().map_err(store_error)?;
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| store_error(StoreError::from(e)))?;
-            let series: (String,String,String,i64,String,String) = transaction.query_row(
-                "SELECT recurrence_rule,timezone_id,dtstart,duration_seconds,monthly_missing_day_policy,leap_day_policy FROM recurrence_series WHERE series_id=?1 AND all_day=0",
+            let series: (String,String,String,i64,String,String,Option<i64>,Option<String>) = transaction.query_row(
+                "SELECT recurrence_rule,timezone_id,dtstart,duration_seconds,monthly_missing_day_policy,leap_day_policy,task_id,event_id FROM recurrence_series WHERE series_id=?1 AND all_day=0",
                 [&args.series_id],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?))
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?))
             ).optional().map_err(|e| store_error(StoreError::from(e)))?
                 .ok_or_else(|| invalid(format!("timed recurrence series {} was not found",args.series_id)))?;
             let rule = RecurrenceRule::parse(&series.0).map_err(|e| invalid(e.to_string()))?;
@@ -1005,8 +1005,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 let start_text = occurrence.start_at.to_rfc3339_opts(SecondsFormat::Micros,true);
                 let end_text = end_at.to_rfc3339_opts(SecondsFormat::Micros,true);
                 let changed = transaction.execute(
-                    "INSERT INTO occurrences(occurrence_id,series_id,recurrence_id,task_id,event_id,start_at,end_at,due_at,status,created_at,updated_at,holiday_dataset_version) SELECT ?1,s.series_id,s.recurrence_id,s.task_id,s.event_id,?6,?7,NULL,'pending',?8,?8,NULL FROM (SELECT series_id,task_id,event_id FROM recurrence_series WHERE series_id=?2) s JOIN (SELECT ?3 AS recurrence_id) s2 ON 1=1 WHERE 1=1 ON CONFLICT(series_id,recurrence_id) DO NOTHING",
-                    rusqlite::params![occurrence_id,args.series_id,occurrence.recurrence_id,start_text,end_text, start_text,end_text,now]
+                    "INSERT INTO occurrences(occurrence_id,series_id,recurrence_id,task_id,event_id,start_at,end_at,due_at,status,created_at,updated_at,holiday_dataset_version) VALUES (?1,?2,?3,?4,?5,?6,?7,NULL,'pending',?8,?8,NULL) ON CONFLICT(series_id,recurrence_id) DO NOTHING",
+                    rusqlite::params![occurrence_id,args.series_id,occurrence.recurrence_id,series.6,series.7,start_text,end_text,now]
                 ).map_err(|e| invalid(format!("cannot materialize occurrence: {e}")))?;
                 if changed == 0 { preserved += 1; continue; }
                 let after = json!({"occurrence_id":occurrence_id,"series_id":args.series_id,"recurrence_id":occurrence.recurrence_id,"start_at":start_text,"end_at":end_text,"resolution":occurrence.resolution});
