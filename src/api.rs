@@ -2250,16 +2250,12 @@ fn recurrence_series_edit_preview(
         effective_start_date = boundary_end;
     }
 
-    let proposed_start_date = if all_day {
-        if let Some(value) = args.dtstart.as_deref() {
-            Some(chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
-                .map_err(|error| invalid(format!("all-day dtstart must be YYYY-MM-DD: {error}")))?)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    if all_day && args.dtstart.is_some() {
+        return Ok(series_edit_needs_input(
+            "recurrence.dtstart_derived",
+            "All-day DTSTART is derived from the series boundary and cannot be supplied separately."
+        ));
+    }
     let proposed_local_start = if !all_day {
         args.dtstart.as_deref().map(|value| {
             chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
@@ -2268,14 +2264,15 @@ fn recurrence_series_edit_preview(
     } else {
         None
     };
-    if args.scope == "this_and_following" && all_day && args.dtstart.is_some() {
+
+    if args.scope == "series" && proposed_local_start.is_some_and(|value| value.date() != original_start_date) {
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
-            "For all-day this_and_following edits, DTSTART is derived from the first valid candidate after the boundary."
+            "Whole-series edits retain the original DTSTART date; only the local wall-clock time may change."
         ));
     }
     let time_of_day = proposed_local_start.map(|value| value.time()).or(original_time);
-    let series_start_date = proposed_start_date.unwrap_or(original_start_date);
+    let series_start_date = original_start_date;
 
     let expansion_start = if args.scope == "series" {
         series_start_date
@@ -2567,11 +2564,11 @@ fn apply_recurrence_series_edit(
     };
     let requested = serde_json::to_string(args)
         .map_err(|error| invalid(format!("cannot serialize recurrence edit request: {error}")))?;
-    let details = json!({"preview_id": preview_id, "response": response}).to_string();
+    let details = json!({"preview_id": preview_id, "event_id": series.7, "response": response}).to_string();
     transaction.execute(
-        "INSERT INTO operation_history(task_id, event_id, actor_id, occurred_at, operation, requested_json, outcome, details_json)
-         VALUES (?1, ?2, ?3, ?4, 'recurrence.series.edit.commit', ?5, 'succeeded', ?6)",
-        rusqlite::params![series.6, series.7, actor_id, now, requested, details],
+        "INSERT INTO operation_history(task_id, actor_id, occurred_at, operation, requested_json, outcome, details_json)
+         VALUES (?1, ?2, ?3, 'recurrence.series.edit.commit', ?4, 'succeeded', ?5)",
+        rusqlite::params![series.6, actor_id, now, requested, details],
     ).map_err(|error| invalid(format!("cannot audit recurrence series edit: {error}")))?;
     Ok(response)
 }
