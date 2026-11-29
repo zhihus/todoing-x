@@ -1091,6 +1091,7 @@ fn failed_archive_schema_migration_rolls_back_all_ddl_and_version_changes() {
         |row| row.get(0),
     ).unwrap();
     assert_eq!(preserved_index, 1);
+}
 
 #[test]
 fn opening_a_representative_v3_store_preserves_source_and_data_through_v5() {
@@ -1231,4 +1232,3 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v5() {
     assert!(manifests.iter().any(|m| m["from_schema_version"] == 4 && m["to_schema_version"] == 5));
 }
 
-}
