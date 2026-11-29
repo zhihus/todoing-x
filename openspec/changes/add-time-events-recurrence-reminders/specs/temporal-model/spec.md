@@ -113,6 +113,17 @@ All-day task and event values MUST be represented as local calendar dates with a
 - **THEN** the system derives its UTC interval from its local dates and timezone
 - **AND** preserves the original local dates in API output
 
+### Requirement: Allow explicit project-region updates
+
+The user MUST be able to set or change the project country and optional first-level subdivision after initialization through an explicit command. This operation MUST validate ISO code structure, preserve the original system-region detection baseline, and MUST NOT change the project timezone. Changing the project region MUST NOT relabel or delete existing holiday datasets; the new region has no holiday coverage until its own dataset is explicitly refreshed.
+
+#### Scenario: Set subdivision after initialization
+
+- **WHEN** the user runs `todoing region set --country-code ES --subdivision-code ES-MD`
+- **THEN** Todoing atomically updates the project region
+- **AND** preserves the original system-region baseline and project timezone
+- **AND** does not reuse a holiday dataset belonging to a different region
+
 ### Requirement: Maintain versioned local public-holiday datasets
 
 The system MUST retrieve public-holiday data only through an explicit refresh operation. It MUST use the Nager.Date Community API v4, validate the response country, year, dates and applicability, and retain only the Public holiday type. National holidays apply to every project subdivision; regional holidays apply only when their ISO 3166-2 code matches the configured project subdivision. If the source contains regional Public holidays and the project subdivision is unset, refresh MUST return `holiday.region_required` rather than silently treating those dates as working days. A country-only dataset is valid only when the source has no regional Public holidays (an empty Public-holiday set is valid when the source confirms full-year coverage).
