@@ -5136,7 +5136,8 @@ mod contract_tests {
         .unwrap();
         let occurrence_id = created["occurrences"][0]["occurrence_id"].as_str().unwrap();
         let completed_occurrence_id = created["occurrences"][1]["occurrence_id"].as_str().unwrap();
-        let in_progress_occurrence_id = created["occurrences"][2]["occurrence_id"].as_str().unwrap();
+        let in_progress_occurrence_id =
+            created["occurrences"][2]["occurrence_id"].as_str().unwrap();
         execute(
             request(
                 "api-test-project",
@@ -5275,16 +5276,20 @@ mod contract_tests {
         assert_eq!(after["occurrences"][2]["status"], "in_progress");
         let store = Store::open(root.path(), None).unwrap();
         let connection = store.connection().unwrap();
-        let completed_history: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
-            [completed_occurrence_id],
-            |row| row.get(0),
-        ).unwrap();
-        let in_progress_history: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
-            [in_progress_occurrence_id],
-            |row| row.get(0),
-        ).unwrap();
+        let completed_history: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
+                [completed_occurrence_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let in_progress_history: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM occurrence_history WHERE occurrence_id=?1",
+                [in_progress_occurrence_id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(completed_history, 1);
         assert_eq!(in_progress_history, 1);
         drop(connection);
@@ -5659,7 +5664,11 @@ mod contract_tests {
     fn recurrence_series_edit_preview_resolves_dst_gap_and_enforces_bounded_window() {
         let root = setup_project();
         let task = execute(
-            request("api-test-project", "task.create", json!({"title":"DST series"})),
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"DST series"}),
+            ),
             root.path(),
         )
         .unwrap();
@@ -5724,7 +5733,12 @@ mod contract_tests {
             .unwrap();
         assert_eq!(gap_candidate["resolved_local"], "2027-03-28T03:30:00");
         assert_eq!(gap_candidate["resolution"], "GapShiftedForward");
-        assert!(gap_candidate["start_at"].as_str().unwrap().contains("01:30:00"));
+        assert!(
+            gap_candidate["start_at"]
+                .as_str()
+                .unwrap()
+                .contains("01:30:00")
+        );
         let after_preview = execute(
             request(
                 "api-test-project",
