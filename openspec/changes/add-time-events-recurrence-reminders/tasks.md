@@ -145,3 +145,24 @@
 - [ ] Add migration failure/restart/checksum-mismatch/data-preservation tests and explicit Windows/Linux file-permission tests.
 - [ ] Inspect the actual legacy reminders.txt supplied by the owner; it is not present in the accessible repository/library.
 - [ ] Verify Nager.Date coverage for the configured target countries/regions before implementation.
+
+
+## Owner-authorized architecture closure (2026-11-29)
+
+Владелец прямо разрешил архитектору самостоятельно закрыть оставшиеся технические вопросы и синхронизировать OpenSpec. Подробные решения: `docs/architecture/time-events-technical-contracts.md`.
+
+- [x] Formal recurrence grammar; DTSTART/COUNT/UNTIL/EXDATE/override; DST and ordinal weekdays.
+- [x] Series-edit boundary, materialized occurrence preservation, preview and needs_input behavior.
+- [x] Local versioned Public-holiday dataset, explicit refresh, no network in tick, fail-closed on missing coverage.
+- [x] Retry: 10 attempts per cycle including initial; fixed backoff; permanent/transient classification; manual retry starts a new audited cycle while preserving logical delivery/key.
+- [x] Recovery window `(last_successful_tick_at, current_tick_at]`; atomic watermark; deterministic per-recipient summary identity and partial-success isolation.
+- [x] One-hop fallback and no fallback recursion.
+- [x] Exact todoing.sink.v1 request/response, payload limits, executable and webhook security.
+- [x] SQLite pre-upgrade online snapshot gate, verification, fsync/atomic rename, explicit restore; additive schema/index constraints.
+- [x] Linux 0700/0600 and Windows current-user+SYSTEM DACL; fail closed; same-OS-user process isolation explicitly out of scope.
+- [x] OS-derived actor identity, role/permission matrix, audit transaction contract.
+- [x] API request idempotency scope, normalized payload hashing, conflict behavior and durable tombstones; distinct from delivery keys.
+- [x] Strict import/deduplication contract. Exact legacy grammar remains unverified because the source file is unavailable.
+- [ ] Obtain actual reminders.txt and verify its grammar before implementation.
+- [ ] Verify configured project holiday coverage (country/region/year) before enabling WEEKDAYS.
+- [ ] Implement and run backup/restore, ACL, migration, API and full platform tests; run OpenSpec validation and CI.
