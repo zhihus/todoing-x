@@ -64,6 +64,27 @@ Every occurrence MUST have a stable identity derived from its series and origina
 - **THEN** the occurrence is returned at the overridden time
 - **AND** retains its original recurrence identity
 
+### Requirement: Handle annual leap-day recurrence explicitly
+
+A yearly rule for 29 February MUST ask the user what to do in non-leap years. The available choices MUST be skip, 28 February, and 1 March. The default selected choice MUST be 28 February, while the user is still asked to confirm or change it.
+
+#### Scenario: Configure an annual leap-day rule
+
+- **WHEN** a user creates a yearly recurrence starting on 29 February
+- **THEN** the system asks how to handle non-leap years
+- **AND** preselects 28 February
+- **AND** persists the user's selected policy
+
+### Requirement: Apply series edits prospectively
+
+The system MUST support editing one occurrence, the selected occurrence and subsequent occurrences, or the whole series. A series edit MUST update the recurrence rule and future occurrences without rewriting completed occurrence history.
+
+#### Scenario: Edit the whole series
+
+- **WHEN** a user edits the whole recurring series
+- **THEN** the recurrence rule and future occurrences are recalculated
+- **AND** completed occurrences and their history remain unchanged
+
 ### Requirement: Expand recurrence in bounded windows
 
 The system MUST expand recurrence only for explicit bounded query/planning windows. Alarm-bearing occurrences MUST be durably materialized before becoming due, and unique constraints MUST prevent duplicate materialization across repeated or concurrent runs.
