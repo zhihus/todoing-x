@@ -166,3 +166,5 @@
 - [ ] Obtain actual reminders.txt and verify its grammar before implementation.
 - [ ] Verify configured project holiday coverage (country/region/year) before enabling WEEKDAYS.
 - [ ] Implement and run backup/restore, ACL, migration, API and full platform tests; run OpenSpec validation and CI.
+
+- [x] Define common API v1 response envelope, needs_input resolution flow, stable error codes and capability discovery.
