@@ -58,3 +58,30 @@ All schedule, recipient routing, recurrence, delivery and audit data MUST remain
 - **WHEN** a schedule operation supplies a project ID that does not match the active store
 - **THEN** the API returns project_id_mismatch
 - **AND** returns or changes no schedule data
+
+
+### Requirement: Expose project timezone management
+
+The CLI and JSON API MUST expose the stored project timezone and a deliberate operation to change it. The system MUST detect and warn when the OS timezone differs from the project timezone, without silently changing scheduled values.
+
+#### Scenario: Inspect timezone mismatch
+
+- **WHEN** the OS timezone differs from the stored project timezone
+- **THEN** the CLI/API reports a warning and both timezone identifiers
+- **AND** does not change the project timezone
+
+#### Scenario: Explicitly change project timezone
+
+- **WHEN** an authorized client explicitly changes the project timezone
+- **THEN** the new IANA TZID is validated and persisted
+- **AND** the API reports the defined effect on future local-time interpretation
+
+### Requirement: Support agent-driven task lifecycle operations
+
+The API MUST allow an agent client to create, inspect, update, assign and transition tasks through stable machine-readable operations, subject to the same authorization and audit rules as other clients. This requirement does not make Todoing responsible for agent registration, dispatch, tool permissions, approvals or orchestration.
+
+#### Scenario: Agent updates a task
+
+- **WHEN** an authorized agent submits a valid task lifecycle operation
+- **THEN** the operation is applied atomically
+- **AND** actor identity and resulting version are recorded
