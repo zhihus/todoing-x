@@ -4,6 +4,9 @@ use rusqlite::{TransactionBehavior, params};
 use serde::Serialize;
 use std::time::Duration;
 
+const MAX_ATTEMPTS_PER_CYCLE: i64 = 10;
+const RETRY_BACKOFF_MINUTES: [i64; 9] = [1, 5, 15, 30, 60, 120, 240, 480, 960];
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DeliveryClaim {
     pub delivery_id: String,
@@ -17,6 +20,7 @@ pub struct DeliveryClaim {
     pub attempt_count: u32,
     pub claim_token: String,
     pub claim_generation: u64,
+    pub claim_started_at: String,
     pub claim_expires_at: String,
 }
 
@@ -24,6 +28,19 @@ pub struct DeliveryClaim {
 pub struct DeliveryClaimResult {
     pub claimed: Vec<DeliveryClaim>,
     pub reclaimed_expired: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryFailureClassification {
+    Transient,
+    Permanent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DeliveryFailureResult {
+    pub accepted: bool,
+    pub status: Option<String>,
+    pub next_attempt_at: Option<String>,
 }
 
 impl Store {
@@ -50,23 +67,65 @@ impl Store {
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        let reclaimed_expired = transaction.execute(
-            "UPDATE deliveries
-             SET status='pending', claim_token=NULL, claim_expires_at=NULL, updated_at=?1
-             WHERE status='sending' AND (claim_expires_at IS NULL OR claim_expires_at<=?1)",
-            params![now_text],
-        )?;
+        let expired_claims = {
+            let mut statement = transaction.prepare(
+                "SELECT delivery_id, cycle_id, attempt_count, updated_at
+                 FROM deliveries
+                 WHERE status='sending'
+                   AND (claim_expires_at IS NULL OR claim_expires_at<=?1)
+                 ORDER BY delivery_id",
+            )?;
+            let rows = statement.query_map(params![now_text], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+
+        for (delivery_id, cycle_id, attempt_count, started_at) in &expired_claims {
+            if *attempt_count > 0 {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO delivery_attempts(
+                        delivery_id, cycle_id, attempt_number, started_at, completed_at,
+                        outcome, error_code, diagnostic
+                     ) VALUES (?1,?2,?3,?4,?5,'transient_failure','claim_expired',
+                               'claim lease expired before a result was recorded')",
+                    params![delivery_id, cycle_id, attempt_count, started_at, now_text],
+                )?;
+            }
+            let retry_at = retry_at_after_failure(*attempt_count, now);
+            let status = if *attempt_count >= MAX_ATTEMPTS_PER_CYCLE {
+                "dead_letter"
+            } else {
+                "pending"
+            };
+            transaction.execute(
+                "UPDATE deliveries
+                 SET status=?1, next_attempt_at=?2, error_classification='transient',
+                     failure_reason='claim_expired', claim_token=NULL,
+                     claim_expires_at=NULL, updated_at=?3
+                 WHERE delivery_id=?4 AND status='sending'",
+                params![status, retry_at, now_text, delivery_id],
+            )?;
+        }
+        let reclaimed_expired = expired_claims.len();
 
         let ids = {
             let mut statement = transaction.prepare(
                 "SELECT delivery_id FROM deliveries
-                 WHERE status='pending' AND julianday(scheduled_at)<=julianday(?1)
+                 WHERE status='pending'
+                   AND attempt_count < ?3
+                   AND julianday(scheduled_at)<=julianday(?1)
                    AND (next_attempt_at IS NULL OR julianday(next_attempt_at)<=julianday(?1))
                  ORDER BY julianday(COALESCE(next_attempt_at, scheduled_at)), delivery_id
                  LIMIT ?2",
             )?;
             let rows = statement.query_map(
-                params![now_text, i64::try_from(limit).unwrap_or(i64::MAX)],
+                params![now_text, i64::try_from(limit).unwrap_or(i64::MAX), MAX_ATTEMPTS_PER_CYCLE],
                 |row| row.get::<_, String>(0),
             )?;
             rows.collect::<Result<Vec<_>, _>>()?
@@ -77,17 +136,19 @@ impl Store {
             let changed = transaction.execute(
                 "UPDATE deliveries
                  SET status='sending', claim_token=?1, claim_expires_at=?2,
-                     claim_generation=claim_generation+1, updated_at=?3
+                     claim_generation=claim_generation+1, attempt_count=attempt_count+1,
+                     updated_at=?3
                  WHERE delivery_id=?4 AND status='pending'
+                   AND attempt_count < ?5
                    AND julianday(scheduled_at)<=julianday(?3)
                    AND (next_attempt_at IS NULL OR julianday(next_attempt_at)<=julianday(?3))",
-                params![token, expires_text, now_text, delivery_id],
+                params![token, expires_text, now_text, delivery_id, MAX_ATTEMPTS_PER_CYCLE],
             )?;
             if changed == 1 {
                 let row = transaction.query_row(
                     "SELECT delivery_id, alarm_id, occurrence_id, recipient_key,
-                            idempotency_key, recipient_snapshot_json, scheduled_at, cycle_id, attempt_count,
-                            claim_generation
+                            idempotency_key, recipient_snapshot_json, scheduled_at, cycle_id,
+                            attempt_count, claim_generation, updated_at
                      FROM deliveries WHERE delivery_id=?1 AND claim_token=?2",
                     params![delivery_id, token],
                     |row| {
@@ -102,6 +163,7 @@ impl Store {
                             row.get::<_, String>(7)?,
                             row.get::<_, i64>(8)?,
                             row.get::<_, i64>(9)?,
+                            row.get::<_, String>(10)?,
                         ))
                     },
                 )?;
@@ -121,6 +183,7 @@ impl Store {
                     claim_generation: u64::try_from(row.9).map_err(|_| {
                         StoreError::InvalidMetadata("deliveries.claim_generation".into())
                     })?,
+                    claim_started_at: row.10,
                     claim_expires_at: expires_text.clone(),
                 });
             }
@@ -141,18 +204,133 @@ impl Store {
         let timestamp = completed_at.to_rfc3339_opts(SecondsFormat::Micros, true);
         let generation = i64::try_from(claim.claim_generation)
             .map_err(|_| StoreError::InvalidMetadata("deliveries.claim_generation".into()))?;
-        let connection = self.connection()?;
-        let changed = connection.execute(
+        let attempt_number = i64::from(claim.attempt_count);
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = transaction.execute(
             "UPDATE deliveries
              SET status='delivered', completed_at=?1, updated_at=?1,
-                 claim_token=NULL, claim_expires_at=NULL
+                 claim_token=NULL, claim_expires_at=NULL, claim_started_at=NULL,
+                 error_classification=NULL, failure_reason=NULL
              WHERE delivery_id=?2 AND status='sending'
                AND claim_token=?3 AND claim_generation=?4
                AND claim_expires_at>?1",
             params![timestamp, claim.delivery_id, claim.claim_token, generation],
         )?;
-        Ok(changed == 1)
+        if changed == 0 {
+            return Ok(false);
+        }
+        transaction.execute(
+            "INSERT INTO delivery_attempts(
+                delivery_id,cycle_id,attempt_number,started_at,completed_at,outcome
+             ) VALUES (?1,?2,?3,?4,?5,'success')",
+            params![
+                claim.delivery_id,
+                claim.cycle_id,
+                attempt_number,
+                claim.claim_started_at,
+                timestamp
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(true)
     }
+
+    /// Records a transient or permanent sink failure under the current claim fence.
+    pub fn fail_delivery_claim(
+        &self,
+        claim: &DeliveryClaim,
+        failed_at: DateTime<Utc>,
+        classification: DeliveryFailureClassification,
+        error_code: &str,
+        diagnostic: &str,
+    ) -> Result<DeliveryFailureResult, StoreError> {
+        if error_code.trim().is_empty()
+            || error_code.len() > 128
+            || diagnostic.len() > 2048
+            || claim.attempt_count == 0
+            || i64::from(claim.attempt_count) > MAX_ATTEMPTS_PER_CYCLE
+        {
+            return Err(StoreError::InvalidConfig(
+                "invalid delivery failure metadata or attempt number".into(),
+            ));
+        }
+        let timestamp = failed_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let (classification_text, outcome, status, next_attempt_at) = match classification {
+            DeliveryFailureClassification::Permanent => {
+                ("permanent", "permanent_failure", "failed", None)
+            }
+            DeliveryFailureClassification::Transient => {
+                let retry_at = retry_at_after_failure(i64::from(claim.attempt_count), failed_at);
+                if let Some(retry_at) = retry_at {
+                    ("transient", "transient_failure", "pending", Some(retry_at))
+                } else {
+                    ("transient", "transient_failure", "dead_letter", None)
+                }
+            }
+        };
+        let generation = i64::try_from(claim.claim_generation)
+            .map_err(|_| StoreError::InvalidMetadata("deliveries.claim_generation".into()))?;
+        let attempt_number = i64::from(claim.attempt_count);
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = transaction.execute(
+            "UPDATE deliveries
+             SET status=?1, next_attempt_at=?2, error_classification=?3,
+                 failure_reason=?4, updated_at=?5, claim_token=NULL,
+                 claim_expires_at=NULL, claim_started_at=NULL
+             WHERE delivery_id=?6 AND status='sending'
+               AND claim_token=?7 AND claim_generation=?8
+               AND claim_expires_at>?5",
+            params![
+                status,
+                next_attempt_at,
+                classification_text,
+                error_code,
+                timestamp,
+                claim.delivery_id,
+                claim.claim_token,
+                generation
+            ],
+        )?;
+        if changed == 0 {
+            return Ok(DeliveryFailureResult {
+                accepted: false,
+                status: None,
+                next_attempt_at: None,
+            });
+        }
+        transaction.execute(
+            "INSERT INTO delivery_attempts(
+                delivery_id,cycle_id,attempt_number,started_at,completed_at,
+                outcome,error_code,diagnostic
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                claim.delivery_id,
+                claim.cycle_id,
+                attempt_number,
+                claim.claim_started_at,
+                timestamp,
+                outcome,
+                error_code,
+                diagnostic
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(DeliveryFailureResult {
+            accepted: true,
+            status: Some(status.into()),
+            next_attempt_at,
+        })
+    }
+}
+
+fn retry_at_after_failure(attempt_count: i64, failed_at: DateTime<Utc>) -> Option<String> {
+    let delay = RETRY_BACKOFF_MINUTES.get(usize::try_from(attempt_count - 1).ok()?)?;
+    Some(
+        (failed_at + chrono::Duration::minutes(*delay))
+            .to_rfc3339_opts(SecondsFormat::Micros, true),
+    )
 }
 
 fn claim_token() -> Result<String, StoreError> {
@@ -205,36 +383,50 @@ mod tests {
         store
     }
 
+    fn instant(value: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
     #[test]
     fn claims_due_rows_and_completes_with_current_fence() {
         let store = store_with_deliveries(2);
-        let now = DateTime::parse_from_rfc3339("2026-01-01T10:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = instant("2026-01-01T10:00:00Z");
         let result = store
             .claim_due_deliveries(now, 1, Duration::from_secs(60))
             .unwrap();
         assert_eq!(result.claimed.len(), 1);
         assert_eq!(result.reclaimed_expired, 0);
+        assert_eq!(result.claimed[0].attempt_count, 1);
         assert!(
             store
                 .complete_delivery_claim(&result.claimed[0], now + chrono::Duration::seconds(1))
                 .unwrap()
         );
+        let attempts: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM delivery_attempts WHERE delivery_id=?1 AND outcome='success'",
+                [&result.claimed[0].delivery_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(attempts, 1);
 
         let second = store
             .claim_due_deliveries(now, 10, Duration::from_secs(60))
             .unwrap();
         assert_eq!(second.claimed.len(), 1);
+        assert_eq!(second.claimed[0].attempt_count, 1);
         assert_ne!(result.claimed[0].claim_token, second.claimed[0].claim_token);
     }
 
     #[test]
     fn expired_claim_is_reclaimed_and_old_fence_cannot_complete() {
         let store = store_with_deliveries(1);
-        let now = DateTime::parse_from_rfc3339("2026-01-01T10:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = instant("2026-01-01T10:00:00Z");
         let first = store
             .claim_due_deliveries(now, 1, Duration::from_secs(1))
             .unwrap();
@@ -260,6 +452,7 @@ mod tests {
             .unwrap();
         assert_eq!(reclaimed.reclaimed_expired, 1);
         assert_eq!(reclaimed.claimed.len(), 1);
+        assert_eq!(reclaimed.claimed[0].attempt_count, 2);
         assert!(reclaimed.claimed[0].claim_generation > first.claimed[0].claim_generation);
         assert!(
             !store
@@ -271,15 +464,109 @@ mod tests {
                 .complete_delivery_claim(&reclaimed.claimed[0], now + chrono::Duration::seconds(4))
                 .unwrap()
         );
+        let abandoned_attempts: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM delivery_attempts WHERE error_code='claim_expired'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(abandoned_attempts, 1);
+    }
+
+    #[test]
+    fn transient_failures_follow_approved_backoff_and_preserve_identity() {
+        let store = store_with_deliveries(1);
+        let mut now = instant("2026-01-01T10:00:00Z");
+        let expected_minutes = [1_i64, 5, 15, 30, 60, 120, 240, 480, 960];
+        let mut delivery_id = String::new();
+        let mut idempotency_key = String::new();
+
+        for (index, delay) in expected_minutes.iter().enumerate() {
+            let claim = store
+                .claim_due_deliveries(now, 1, Duration::from_secs(60))
+                .unwrap()
+                .claimed
+                .remove(0);
+            if index == 0 {
+                delivery_id = claim.delivery_id.clone();
+                idempotency_key = claim.idempotency_key.clone();
+            } else {
+                assert_eq!(claim.delivery_id, delivery_id);
+                assert_eq!(claim.idempotency_key, idempotency_key);
+            }
+            let failed_at = now + chrono::Duration::seconds(1);
+            let result = store
+                .fail_delivery_claim(
+                    &claim,
+                    failed_at,
+                    DeliveryFailureClassification::Transient,
+                    "timeout",
+                    "sink timed out",
+                )
+                .unwrap();
+            assert!(result.accepted);
+            assert_eq!(result.status.as_deref(), Some("pending"));
+            let next = instant(result.next_attempt_at.as_deref().unwrap());
+            assert_eq!(next, failed_at + chrono::Duration::minutes(*delay));
+            now = next;
+        }
+
+        let final_claim = store
+            .claim_due_deliveries(now, 1, Duration::from_secs(60))
+            .unwrap()
+            .claimed
+            .remove(0);
+        assert_eq!(final_claim.attempt_count, 10);
+        let final_result = store
+            .fail_delivery_claim(
+                &final_claim,
+                now + chrono::Duration::seconds(1),
+                DeliveryFailureClassification::Transient,
+                "http_503",
+                "upstream unavailable",
+            )
+            .unwrap();
+        assert_eq!(final_result.status.as_deref(), Some("dead_letter"));
+        assert_eq!(final_result.next_attempt_at, None);
+    }
+
+    #[test]
+    fn permanent_failure_is_terminal_without_retry() {
+        let store = store_with_deliveries(1);
+        let now = instant("2026-01-01T10:00:00Z");
+        let claim = store
+            .claim_due_deliveries(now, 1, Duration::from_secs(60))
+            .unwrap()
+            .claimed
+            .remove(0);
+        let result = store
+            .fail_delivery_claim(
+                &claim,
+                now + chrono::Duration::seconds(1),
+                DeliveryFailureClassification::Permanent,
+                "invalid_configuration",
+                "recipient route is invalid",
+            )
+            .unwrap();
+        assert_eq!(result.status.as_deref(), Some("failed"));
+        assert_eq!(result.next_attempt_at, None);
+        assert!(
+            store
+                .claim_due_deliveries(now + chrono::Duration::hours(1), 1, Duration::from_secs(60))
+                .unwrap()
+                .claimed
+                .is_empty()
+        );
     }
 
     #[test]
     fn concurrent_claimers_never_receive_the_same_delivery() {
         let store = store_with_deliveries(1);
         let other = store.clone();
-        let now = DateTime::parse_from_rfc3339("2026-01-01T10:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = instant("2026-01-01T10:00:00Z");
         let first = std::thread::spawn(move || {
             store
                 .claim_due_deliveries(now, 1, Duration::from_secs(60))
