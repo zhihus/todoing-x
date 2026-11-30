@@ -77,9 +77,9 @@ The query is informational only. It does not reserve a slot and is not a start g
 
 ### 3.2 Atomic CLI Agent admission
 
-Use existing Agent task-lock acquisition as the admission boundary unless implementation inspection proves that lock ownership cannot safely represent one active execution.
+Introduce an explicit execution-admission operation/API as the capacity boundary. Do not equate an ordinary task edit lock with an execution reservation: GUI users and CLI operators may lock/edit tasks without starting Agent execution, and such locks must not consume Agent capacity.
 
-For a trusted CLI Agent caller, `task.lock.acquire` must perform all of the following within one SQLite transaction:
+For a trusted CLI-origin execution request, the execution-admission operation must perform all of the following within one SQLite transaction. If exclusive task access is also required, acquire/validate the existing task lock in that same transaction, but keep the execution reservation as a distinct durable concept:
 1. establish trusted CLI origin and Agent role from the internal trusted context;
 2. validate target task and existing lock rules;
 3. count current admitted Agent executions for this store;
@@ -94,11 +94,9 @@ An Agent recovery of an already-counted expired execution must transfer the exis
 
 ### 3.3 No alternate CLI Agent mutation path
 
-After trusted caller role is available, a CLI Agent must not mutate an existing task unless it owns a valid, unexpired execution lock/reservation for that task, even when no lock row currently exists.
+Every operation that starts or resumes task execution through CLI/API must pass through the same execution-admission operation. No alternate command, direct status transition, or lower-level API may create an executing state without a valid execution reservation.
 
-This applies to every task mutation exposed through JSON API and CLI, including status changes, completion, cancellation, labels, dependencies, references, reviews, commits, archive, and restore where applicable.
-
-Creating a task record is not itself execution and does not consume capacity. An Agent must acquire an execution lock before subsequent task-scoped work mutations. Workflow status labels alone never represent execution ownership.
+Do not require an execution reservation for unrelated task administration (for example, creating a task, editing its description, labels, dependencies, or references) unless that operation itself starts/resumes execution. Existing authorization, validation, history, and task-lock rules continue to govern those operations. A status field alone must never create execution ownership; transitions into an executing state must be coupled to successful admission.
 
 Read-only operations do not consume capacity, subject to existing lock read-exclusion rules. A task locked by another owner remains protected.
 
@@ -106,7 +104,7 @@ All CLI-origin task execution is capacity-limited, regardless of whether a human
 
 ## 4. Capacity accounting and lifecycle
 
-Capacity is derived from durable Agent execution reservations associated with active Agent task locks, not task status names.
+Capacity is derived only from durable execution reservations created by successful execution admission, not from task status names or generic task edit locks. A task lock by itself does not consume execution capacity. The reservation may reference the task lock, but its lifecycle and accounting must be explicit and unambiguous.
 
 Preserve existing lease/fencing semantics:
 - successful Agent admission occupies one slot;
@@ -150,7 +148,7 @@ Consumers such as Manifest may query capacity to plan dispatch, but must handle 
 
 Inspect the current SQLite schema and migration head before selecting a migration.
 
-Durably distinguish Agent execution reservations from other task locks. Extend existing lock representation only if it can do so without ambiguity; otherwise add a narrowly scoped reservation representation. Do not duplicate lock ownership state without a clear invariant.
+Durably distinguish execution reservations from ordinary task locks. Prefer a dedicated reservation record/state with a clear relationship to the task lock; do not count generic locks as executions. Reuse existing lock data only if it can unambiguously represent both independent concepts without making GUI/CLI editing locks consume capacity.
 
 Migration must be additive/non-destructive and preserve tasks, versions, history, locks, fencing generations, and project identity. Existing locks must not be reclassified as Agent executions without reliable trusted-actor evidence. Old stores without a capacity setting use effective default 1. Backup/rollback follows the repository's existing SQLite migration contract.
 
@@ -187,8 +185,8 @@ TEST FIRST:
 
 Do not implement assumptions for:
 1. aggregate store-wide limit versus per-agent limit;
-2. concrete trusted CLI origin and Agent-role mechanism, based on repository security implementation;
-3. which CLI operations represent human/operator work versus Agent execution;
+2. concrete trusted CLI/GUI origin mechanism and same-OS-account threat model, based on repository security implementation;
+3. exact set of operations that start/resume execution versus ordinary task administration;
 4. exact config key;
 5. Operator/Owner recovery semantics;
 6. behavior when lowering limit below current occupancy (safe proposal above);
