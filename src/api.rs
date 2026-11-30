@@ -3566,6 +3566,11 @@ mod tests {
 
     #[test]
     fn every_registered_api_v1_operation_reaches_its_dispatch_handler() {
+        let schema: Value = serde_json::from_str(include_str!("../schemas/api-v1.schema.json")).unwrap();
+        let schema_operations = schema["properties"]["operation"]["enum"].as_array().unwrap()
+            .iter().map(|value| value.as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(schema_operations, API_OPERATIONS);
+
         let root = setup_project();
         let mut seen = HashSet::new();
         for operation in API_OPERATIONS {
