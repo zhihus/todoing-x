@@ -104,7 +104,7 @@ All CLI-origin task execution is capacity-limited, regardless of whether a human
 
 ## 4. Capacity accounting and lifecycle
 
-Capacity is derived only from durable execution reservations created by successful execution admission, not from task status names or generic task edit locks. A task lock by itself does not consume execution capacity. The reservation may reference the task lock, but its lifecycle and accounting must be explicit and unambiguous.
+Capacity is derived only from durable execution reservations created by successful execution admission, not from task status names or generic task edit locks. The configured maximum is aggregate across all agents using the same store, not a separate allowance per agent. A task lock by itself does not consume execution capacity. The reservation may reference the task lock, but its lifecycle and accounting must be explicit and unambiguous.
 
 Preserve existing lease/fencing semantics:
 - successful Agent admission occupies one slot;
@@ -184,7 +184,6 @@ TEST FIRST:
 ## 10. Decisions still required
 
 Do not implement assumptions for:
-1. aggregate store-wide limit versus per-agent limit;
 2. concrete trusted CLI/GUI origin mechanism and same-OS-account threat model, based on repository security implementation;
 3. exact set of operations that start/resume execution versus ordinary task administration;
 4. exact config key;
