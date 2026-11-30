@@ -632,7 +632,7 @@ fn init_creates_a_new_store_and_refuses_reinitialization() {
             .unwrap()
             .starts_with("p-")
     );
-    assert_eq!(response["data"]["schema_version"], 13);
+    assert_eq!(response["data"]["schema_version"], 14);
     assert!(dir.path().join(".todoing/todoing.db").is_file());
     assert!(dir.path().join(".todoing/config.toml").is_file());
 
@@ -689,7 +689,7 @@ fn json_api_store_init_creates_a_project_store() {
     let response: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(response["request_id"], "bootstrap-1");
     assert_eq!(response["data"]["project_id"], "api-project");
-    assert_eq!(response["data"]["schema_version"], 13);
+    assert_eq!(response["data"]["schema_version"], 14);
 
     let info = serde_json::json!({
         "api_version": 1,
