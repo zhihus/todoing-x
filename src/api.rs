@@ -3801,6 +3801,136 @@ mod tests {
     }
 
     #[test]
+    fn delivery_history_and_manual_retry_preserve_attempt_audit_and_rotate_cycle_identity() {
+        let root = setup_project();
+        let event = execute(
+            request(
+                "api-test-project",
+                "calendar.event.create",
+                json!({
+                    "event_id":"delivery-event","title":"Delivery event","timezone_id":"UTC",
+                    "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(event["event"]["event_id"], "delivery-event");
+        execute(
+            request(
+                "api-test-project",
+                "alarm.create",
+                json!({
+                    "alarm_id":"delivery-alarm","event_id":"delivery-event","trigger_type":"absolute",
+                    "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver_anyway",
+                    "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local"}}]
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        let connection = store.connection().unwrap();
+        connection
+            .execute(
+                r#"INSERT INTO deliveries(
+                    delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,
+                    status,scheduled_at,cycle_id,attempt_count,error_classification,failure_reason,
+                    created_at,updated_at
+                 ) VALUES (
+                    'delivery-retry','delivery-alarm','user-1','{"channel":"local"}','old-key',
+                    'dead_letter','2026-01-01T09:00:00Z','old-cycle',10,'transient','max_attempts',
+                    '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'
+                 )"#,
+                [],
+            )
+            .unwrap();
+        connection.execute(
+            "INSERT INTO delivery_attempts(
+                delivery_id,cycle_id,attempt_number,started_at,completed_at,outcome,error_code,diagnostic
+             ) VALUES ('delivery-retry','old-cycle',10,'2026-01-01T08:00:00Z','2026-01-01T08:00:01Z',
+                       'transient_failure','timeout','private diagnostic')",
+            [],
+        ).unwrap();
+        drop(connection);
+
+        let history = execute(
+            request(
+                "api-test-project",
+                "delivery.history.list",
+                json!({
+                    "delivery_id":"delivery-retry"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(history["attempts"].as_array().unwrap().len(), 1);
+        assert_eq!(history["attempts"][0]["error_code"], "timeout");
+        assert!(history["attempts"][0].get("diagnostic").is_none());
+
+        let retried = execute(
+            request(
+                "api-test-project",
+                "delivery.retry",
+                json!({
+                    "delivery_id":"delivery-retry"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(retried["status"], "pending");
+        assert_eq!(retried["previous_cycle_id"], "old-cycle");
+        assert_ne!(retried["cycle_id"], "old-cycle");
+
+        let row: (String, String, String, i64) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT status,cycle_id,idempotency_key,attempt_count FROM deliveries WHERE delivery_id='delivery-retry'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "pending");
+        assert_eq!(row.1, retried["cycle_id"]);
+        assert_ne!(row.2, "old-key");
+        assert_eq!(row.3, 0);
+
+        let repeated = execute(
+            request(
+                "api-test-project",
+                "delivery.retry",
+                json!({
+                    "delivery_id":"delivery-retry"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(repeated.code, "delivery_not_retryable");
+
+        let history_after = execute(
+            request(
+                "api-test-project",
+                "delivery.history.list",
+                json!({
+                    "delivery_id":"delivery-retry"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(history_after["attempts"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
     fn alarm_api_snapshots_recipients_and_keeps_existing_delivery_snapshot_immutable() {
         let root = setup_project();
         let event = execute(
