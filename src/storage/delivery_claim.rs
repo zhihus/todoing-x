@@ -579,18 +579,12 @@ mod tests {
         assert_eq!(retry.claimed[0].attempt_count, 2);
         assert!(
             !reopened
-                .complete_delivery_claim(
-                    &first.claimed[0],
-                    now + chrono::Duration::seconds(64),
-                )
+                .complete_delivery_claim(&first.claimed[0], now + chrono::Duration::seconds(64),)
                 .unwrap()
         );
         assert!(
             reopened
-                .complete_delivery_claim(
-                    &retry.claimed[0],
-                    now + chrono::Duration::seconds(64),
-                )
+                .complete_delivery_claim(&retry.claimed[0], now + chrono::Duration::seconds(64),)
                 .unwrap()
         );
 

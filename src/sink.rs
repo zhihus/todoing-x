@@ -855,10 +855,7 @@ mod tests {
             let system_root = std::env::var("SystemRoot").unwrap();
             (
                 PathBuf::from(system_root).join("System32").join("cmd.exe"),
-                vec![
-                    "/C".into(),
-                    "ping -n 4 127.0.0.1 > NUL".into(),
-                ],
+                vec!["/C".into(), "ping -n 4 127.0.0.1 > NUL".into()],
             )
         } else {
             let executable = ["/usr/bin/sleep", "/bin/sleep"]
