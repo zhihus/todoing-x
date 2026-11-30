@@ -3867,7 +3867,7 @@ mod tests {
             .connection()
             .unwrap()
             .query_row(
-                "SELECT COUNT(*) FROM tasks WHERE title='idempotent task'",
+                "SELECT COUNT(*) FROM tasks WHERE title='updated under same UUID'",
                 [],
                 |row| row.get(0),
             )
