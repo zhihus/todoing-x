@@ -614,7 +614,6 @@ const API_OPERATIONS: &[&str] = &[
     "store.init",
     "store.info",
     "store.verify",
-    "store.migrate",
     "store.snapshot",
     "store.snapshot.verify",
     "store.snapshot.restore",
@@ -718,9 +717,13 @@ const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if request.request_id.is_none()
         || request.operation == "store.init"
+        || request.operation == "store.migrate"
         || !API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         || request.api_version != 1
-        || request.request_id.as_ref().is_some_and(|value| value.is_empty() || value.chars().count() > 128)
+        || request
+            .request_id
+            .as_ref()
+            .is_some_and(|value| value.is_empty() || value.chars().count() > 128)
         || ProjectId::new(request.project_id.clone()).is_err()
         || ActorId::new(request.actor_id.clone()).is_err()
     {
@@ -733,10 +736,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         retryable: false,
         details: json!({}),
     })?;
-    let store = match Store::open(root, Some(&project_id)) {
-        Ok(store) => store,
-        Err(_) => return execute_once(request, root),
-    };
+    let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let request_id = request.request_id.clone().unwrap_or_default();
     let actor_id = request.actor_id.clone();
     let canonical_request = serde_json::to_vec(&json!({
@@ -746,7 +746,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "operation": request.operation,
         "args": request.args,
         "lock_token": request.lock_token
-    })).map_err(|error| ApiError {
+    }))
+    .map_err(|error| ApiError {
         code: "internal_error",
         message: format!("Cannot canonicalize API request: {error}"),
         retryable: false,
@@ -757,15 +758,19 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
 
     {
         let mut connection = store.connection().map_err(store_error)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| store_error(error.into()))?;
-        let existing: Option<(String, String, Option<String>, String)> = transaction.query_row(
-            "SELECT request_hash,state,response_json,started_at
-             FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3",
-            rusqlite::params![request.project_id,request.actor_id,request_id],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))
-        ).optional().map_err(|error| store_error(error.into()))?;
-        if let Some((stored_hash,state,response_json,started_at)) = existing {
+        let existing: Option<(String, String, Option<String>, String)> = transaction
+            .query_row(
+                "SELECT request_hash,state,response_json,started_at
+                 FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3",
+                rusqlite::params![request.project_id, request.actor_id, request_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+            .map_err(|error| store_error(error.into()))?;
+        if let Some((stored_hash, state, response_json, started_at)) = existing {
             if stored_hash != request_hash {
                 return Err(ApiError {
                     code: "idempotency_key_reused",
@@ -790,17 +795,28 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             }
             return Err(ApiError {
                 code: "request_in_progress",
-                message: "The request was accepted earlier and has no recorded final response".into(),
+                message: "The request was accepted earlier and has no recorded final response"
+                    .into(),
                 retryable: true,
                 details: json!({"started_at":started_at}),
             });
         }
-        transaction.execute(
-            "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-             VALUES (?1,?2,?3,?4,'processing',?5)",
-            rusqlite::params![request.project_id,request.actor_id,request_id,request_hash,now],
-        ).map_err(|error| store_error(error.into()))?;
-        transaction.commit().map_err(|error| store_error(error.into()))?;
+        transaction
+            .execute(
+                "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
+                 VALUES (?1,?2,?3,?4,'processing',?5)",
+                rusqlite::params![
+                    request.project_id,
+                    request.actor_id,
+                    request_id,
+                    request_hash,
+                    now
+                ],
+            )
+            .map_err(|error| store_error(error.into()))?;
+        transaction
+            .commit()
+            .map_err(|error| store_error(error.into()))?;
     }
 
     match execute_once(request, root) {
@@ -812,11 +828,19 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 details: json!({}),
             })?;
             let connection = store.connection().map_err(store_error)?;
-            connection.execute(
-                "UPDATE api_requests SET state='completed',response_json=?1,completed_at=?2
-                 WHERE project_id=?3 AND actor_id=?4 AND request_id=?5 AND state='processing'",
-                rusqlite::params![response_json,now,project_id.as_str(),actor_id,request_id],
-            ).map_err(|error| store_error(error.into()))?;
+            connection
+                .execute(
+                    "UPDATE api_requests SET state='completed',response_json=?1,completed_at=?2
+                     WHERE project_id=?3 AND actor_id=?4 AND request_id=?5 AND state='processing'",
+                    rusqlite::params![
+                        response_json,
+                        now,
+                        project_id.as_str(),
+                        actor_id,
+                        request_id
+                    ],
+                )
+                .map_err(|error| store_error(error.into()))?;
             Ok(response)
         }
         Err(error) => {
