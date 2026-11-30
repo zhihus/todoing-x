@@ -582,12 +582,7 @@ mod tests {
         use std::time::Duration as StdDuration;
 
         let store = store();
-        insert_event_and_alarm(
-            &store,
-            "absolute",
-            Some("2026-01-01T10:00:00+02:00"),
-            None,
-        );
+        insert_event_and_alarm(&store, "absolute", Some("2026-01-01T10:00:00+02:00"), None);
         store
             .connection()
             .unwrap()
@@ -599,9 +594,7 @@ mod tests {
             .unwrap();
 
         let planning_time = instant("2026-01-01T00:00:00Z");
-        let first_plan = store
-            .plan_alarm_deliveries(planning_time, "UTC")
-            .unwrap();
+        let first_plan = store.plan_alarm_deliveries(planning_time, "UTC").unwrap();
         assert_eq!(first_plan.created, 2);
 
         let planned: Vec<(String, String, String, String)> = {
@@ -626,9 +619,7 @@ mod tests {
         assert!(planned[0].3.contains("one"));
         assert!(planned[1].3.contains("two"));
 
-        let repeated_plan = store
-            .plan_alarm_deliveries(planning_time, "UTC")
-            .unwrap();
+        let repeated_plan = store.plan_alarm_deliveries(planning_time, "UTC").unwrap();
         assert_eq!(repeated_plan.created, 0);
         assert_eq!(repeated_plan.rescheduled, 0);
 
@@ -646,9 +637,11 @@ mod tests {
             .iter()
             .find(|claim| claim.recipient_key == "recipient-2")
             .unwrap();
-        assert!(store
-            .complete_delivery_claim(successful, dispatch_time + chrono::Duration::seconds(1))
-            .unwrap());
+        assert!(
+            store
+                .complete_delivery_claim(successful, dispatch_time + chrono::Duration::seconds(1))
+                .unwrap()
+        );
         let failure = store
             .fail_delivery_claim(
                 retrying,
