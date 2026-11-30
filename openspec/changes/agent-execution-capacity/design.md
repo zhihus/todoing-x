@@ -10,7 +10,7 @@ Verified against the `develop` branch at specification preparation:
 - API v1 currently exposes `store.info` and task lock acquire/heartbeat/release/recover operations, but no capacity query or capacity reservation operation.
 - Task locks are exclusive, lease-based, and fenced. Acquisition uses a short SQLite EXCLUSIVE transaction. An expired lock remains blocking until explicit recovery after the configured grace period.
 - Current task operations require a lock token only when a task is already locked. Therefore an Agent can currently mutate an unlocked task without acquiring a lock.
-- The existing security design specifies OS-derived actor identity and client role at the CLI/API launcher boundary, with unknown roles denied by default. The implementation and security verification are still incomplete.
+- The existing security design specifies OS-derived actor identity and client role at the CLI/API launcher boundary, with unknown roles denied by default. The implementation and security verification are still incomplete. That same security design explicitly does not isolate two processes running as the same OS user; if the Todoing UI and agents share one OS account, the current trust boundary may not distinguish them strongly enough to enforce the human exemption.
 - API v1 response errors use a fixed list of codes; adding a capacity error requires updating the envelope schema, operation contract, and contract tests.
 
 These facts mean that adding only a read-only capacity query would not enforce a limit. Enforcement must be part of the task-start/lock-acquisition path and must cover all agent mutation paths.
@@ -42,13 +42,13 @@ For an authenticated Agent caller, `task.lock.acquire` must perform all of the f
 4. reject with `capacity_exceeded` if the configured limit is already reached;
 5. acquire the task lock and create/retain the execution reservation.
 
-The capacity check and lock/reservation write must be atomic with respect to every other agent admission attempt. Two concurrent requests for the last slot must not both succeed.
+The capacity check and lock/reservation write must be atomic with respect to every other agent admission attempt. Two concurrent requests for the last slot must not both succeed. An Agent recovery of an already-counted expired execution must transfer that existing reservation rather than consume a second slot; Operator/Owner recovery semantics remain open.
 
 A successful `agent.capacity.get` call is not a token and is not an admission grant. The only grant is a successful atomic start/lock-acquisition response.
 
 ### 2.3 No alternate agent mutation path
 
-After trusted actor identity is available, all task mutations issued by an Agent must require a valid lock token for that task, even when no lock row currently exists. The token must identify the active admitted execution and match its owner and fencing generation.
+After trusted actor identity is available, task-scoped mutations issued by an Agent against an existing task must require a valid lock token for that task, even when no lock row currently exists. The token must identify the active admitted execution and match its owner and fencing generation. Creating a task record is not itself execution and does not consume a slot; an Agent must acquire an execution lock before doing work on that task. A status label alone never constitutes an execution reservation.
 
 This closes the current gap where an Agent can call `task.update`, `task.status.set`, `task.complete`, or another mutation against an unlocked task without passing admission.
 
@@ -70,7 +70,7 @@ Preserve the current lease/fencing semantics:
 - recovery increments the fencing generation and prevents the former owner from acting;
 - stale owners cannot mutate tasks or free/reuse a slot.
 
-The precise behavior when a human Operator/Owner recovers an expired agent lock is unresolved and must be decided before implementation.
+The precise behavior when a human Operator/Owner recovers an expired agent lock is unresolved and must be decided before implementation. An Agent recovering an expired agent lock transfers the existing occupied slot; it must not increase occupancy.
 
 ### 2.5 Configuration
 
@@ -152,9 +152,10 @@ TEST FIRST. Tests must precede implementation tasks.
 Do not implement assumptions for the following without user approval:
 
 1. Aggregate store-wide limit vs per-agent limit.
-2. Exact config key name.
-3. Human UI's trusted role/process identity under the existing OS trust model.
-4. Operator/Owner recovery semantics for an expired agent execution.
-5. Whether lowering the limit below current occupancy simply blocks new admissions (recommended safe behavior) or has another policy.
-6. Exact fields returned for each active execution in the capacity response.
-7. Whether the additive operation/error can remain in API v1.
+2. Whether the Todoing UI and agent processes run under the same OS account. If they do, the existing OS-derived identity boundary does not by itself distinguish them; a stronger trusted launcher/client boundary is required.
+3. Exact config key name.
+4. Human UI's trusted role/process identity under the existing OS trust model.
+5. Operator/Owner recovery semantics for an expired agent execution.
+6. Whether lowering the limit below current occupancy simply blocks new admissions (recommended safe behavior) or has another policy.
+7. Exact fields returned for each active execution in the capacity response.
+8. Whether the additive operation/error can remain in API v1.
