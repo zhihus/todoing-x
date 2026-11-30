@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 11;
+const SCHEMA_VERSION: u32 = 12;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -33,6 +33,8 @@ const RECURRENCE_SERIES_SEGMENTS_SCHEMA: &str =
     include_str!("../../migrations/0010_recurrence_series_segments.sql");
 const RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA: &str =
     include_str!("../../migrations/0011_recurrence_series_segment_activation.sql");
+const DELIVERY_CLAIM_FENCING_SCHEMA: &str =
+    include_str!("../../migrations/0012_delivery_claim_fencing.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -63,6 +65,8 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "alarms"),
     ("table", "alarm_recipients"),
     ("table", "deliveries"),
+    ("table", "scheduler_state"),
+    ("index", "idx_deliveries_claim_lease"),
     ("table", "delivery_attempts"),
     ("table", "recovery_batches"),
     ("table", "holiday_dataset_versions"),
@@ -292,6 +296,15 @@ impl Store {
                 recurrence_series_segment_activation_schema_checksum(),
                 created_at
             ],
+        )?;
+        connection.execute_batch(DELIVERY_CLAIM_FENCING_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '12' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (12, ?1, ?2)",
+            params![delivery_claim_fencing_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -1080,6 +1093,34 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 11 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 11, 12)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 11 {
+            verify_migration_checksum(
+                &transaction,
+                11,
+                recurrence_series_segment_activation_schema_checksum(),
+            )?;
+            transaction.execute_batch(DELIVERY_CLAIM_FENCING_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '12' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (12, ?1, ?2)",
+                params![
+                    delivery_claim_fencing_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -1327,6 +1368,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
         11,
         recurrence_series_segment_activation_schema_checksum(),
     )?;
+    verify_migration_checksum(connection, 12, delivery_claim_fencing_schema_checksum())?;
     Ok(())
 }
 
@@ -1376,4 +1418,8 @@ fn recurrence_series_segment_activation_schema_checksum() -> String {
     hex::encode(Sha256::digest(
         RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA.as_bytes(),
     ))
+}
+
+fn delivery_claim_fencing_schema_checksum() -> String {
+    hex::encode(Sha256::digest(DELIVERY_CLAIM_FENCING_SCHEMA.as_bytes()))
 }
