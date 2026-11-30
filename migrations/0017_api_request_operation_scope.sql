@@ -1,6 +1,7 @@
 -- Scope API request idempotency by operation. Existing v16 claims are retained
 -- in a legacy table because their operation cannot be recovered from a hash.
 ALTER TABLE api_requests RENAME TO api_requests_legacy_v16;
+DROP INDEX idx_api_requests_started_at;
 CREATE TABLE api_requests (
     project_id TEXT NOT NULL,
     actor_id TEXT NOT NULL,
