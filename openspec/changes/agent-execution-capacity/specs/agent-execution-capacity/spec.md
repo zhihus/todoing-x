@@ -8,13 +8,7 @@ Define store-wide admission and lifecycle rules for concurrent Todoing CLI task 
 
 
 ### Requirement: Trusted request origin
-
-Todoing MUST establish request origin in internal application context before processing request data. The context MUST be non-serializable and MUST NOT be populated from request fields.
-
-The supported internal values are cli, gui, and untrusted_local. The CLI/API entry point MUST assign cli. The current unauthenticated loopback UI ingress MUST assign untrusted_local. The gui value is reserved until a separate authenticated GUI integration is delivered.
-
-Todoing MUST NOT infer origin from OS username, actor ID, environment variables, CLI arguments, process name, HTTP headers, or caller-supplied JSON fields.
-
+Todoing MUST assign request origin through a non-serializable internal context before handling the request. CLI/API ingress is cli; the current unauthenticated UI ingress is untrusted_local. Only a future authenticated GUI integration may assign gui. Caller data MUST NOT determine origin.
 #### Scenario: CLI request attempts to claim GUI origin
 
 - **WHEN** a CLI request supplies a field claiming GUI origin
@@ -35,13 +29,7 @@ Todoing MUST NOT infer origin from OS username, actor ID, environment variables,
 - **AND** creates no lock or execution reservation
 
 ### Requirement: Store-wide CLI capacity
-
-Todoing MUST enforce one aggregate concurrent execution limit per project-local store. The limit MUST apply to every CLI-origin execution regardless of actor ID, agent identity, or operating-system account.
-
-The default maximum MUST be 1. A store may override it with a positive integer in .todoing/config.toml at [execution].max_concurrent. The supported store.execution-config.set operation MUST serialize updates with admission. External edits MUST NOT be silently adopted.
-
-The capacity limit MUST NOT apply to ordinary task administration, reading, metadata changes, status changes, or generic task edit locks.
-
+Todoing MUST enforce one aggregate execution limit per project-local store for every CLI-origin execution. The effective default is 1; a store may override it with a positive integer. Capacity MUST NOT be partitioned by actor, agent, or OS account.
 #### Scenario: Multiple CLI agents share one store
 
 - **GIVEN** multiple CLI agents use the same Todoing store
@@ -94,15 +82,7 @@ An ordinary task.lock.acquire MUST remain an edit lock and MUST NOT consume exec
 - **AND** is not rejected because execution capacity is full
 
 ### Requirement: Read-only capacity discovery
-
-Todoing MUST expose the generic API operation agent.capacity.get, scoped to the current store selected by project_id.
-
-The response MUST include effective maximum, occupied count, remaining capacity, and minimal active execution details. Remaining capacity MUST be derived as max(0, max_concurrent - occupied).
-
-The response MUST NOT expose execution secrets, lock tokens, secret hashes, actor IDs, credentials, task descriptions, or unrelated task data.
-
-The operation MUST NOT create, renew, or release a reservation. All returned fields MUST describe one consistent SQLite read snapshot. If the canonical config fingerprint does not match the committed effective setting, the operation MUST return config_invalid rather than report potentially misleading capacity.
-
+agent.capacity.get MUST return the effective maximum, occupied count, remaining count, and minimal active execution details from one consistent snapshot. It MUST NOT mutate reservations or expose credentials. A config fingerprint mismatch MUST return config_invalid.
 #### Scenario: Empty store capacity query
 
 - **WHEN** a client queries a store with no active execution reservations
@@ -123,15 +103,7 @@ The operation MUST NOT create, renew, or release a reservation. All returned fie
 - **AND** does not guess which capacity value is authoritative
 
 ### Requirement: Atomic execution admission
-
-Todoing MUST expose agent.execution.acquire as the only operation that starts a CLI execution.
-
-The operation MUST require trusted CLI origin, a valid task ID, a client-generated execution ID, and a high-entropy execution secret. The client-generated secret MUST also serve as the bearer credential for the associated execution-purpose task lock. Todoing MUST store only cryptographic hashes of the secret in the reservation and lock records.
-
-Within one SQLite write transaction, Todoing MUST validate the request, serialize against other admissions, check capacity, acquire an execution-purpose task lock, create one durable execution reservation, and append the admission history event.
-
-A successful admission MUST be committed before the caller starts external work. A capacity query MUST NOT be treated as a start grant.
-
+agent.execution.acquire MUST be the only admission grant for CLI execution. It MUST atomically check capacity, acquire the execution-purpose task lock, create one durable reservation, and record history. The caller may start external work only after successful commit.
 #### Scenario: Admission within capacity
 
 - **GIVEN** at least one slot is available and the task can be locked
@@ -162,13 +134,7 @@ A successful admission MUST be committed before the caller starts external work.
 - **THEN** Todoing rejects it before creating any reservation or lock
 
 ### Requirement: Idempotent admission
-
-The client MUST generate and retain the execution ID and secret before sending the admission request. The secret is also the execution lock credential, so a lost response does not strand a server-generated token. Todoing MUST scope the idempotency record to the store and execution ID.
-
-A retry with the same execution ID, secret, task, and operation MUST return the existing reservation without creating another lock or consuming another slot. Reuse of the execution ID with a different task or secret MUST be rejected.
-
-Secrets MUST be stored only as cryptographic hashes and MUST NOT appear in logs, history, capacity responses, or error details.
-
+The client MUST generate and retain the execution ID and high-entropy secret before admission. Retrying the same ID, secret, and task MUST return the existing reservation; inconsistent reuse MUST fail without changing it. Raw secrets MUST never be persisted or disclosed.
 #### Scenario: Admission response is lost
 
 - **GIVEN** Todoing committed an admission but the client did not receive the response
@@ -183,13 +149,7 @@ Secrets MUST be stored only as cryptographic hashes and MUST NOT appear in logs,
 - **AND** leaves the existing reservation unchanged
 
 ### Requirement: Execution lifecycle and recovery
-
-Every admitted execution MUST remain counted until explicit release or abort. Heartbeat MUST renew the same execution reservation and associated lock lease. Expired reservations MUST continue to occupy capacity until explicit recovery or abort.
-
-Recovery MUST transfer the existing reservation, not create a second one, and MUST increment the fencing generation. Operator takeover without the previous secret MUST require explicit confirmation that the former worker has stopped. A stale owner MUST NOT mutate Todoing state after recovery. Fencing does not stop arbitrary external side effects.
-
-Generic task-lock heartbeat, release, and recovery MUST NOT manage an execution-purpose lock. The caller must use agent.execution.recover to continue execution or the explicit operator-initiated agent.execution.abort operation to terminate it and free capacity.
-
+Heartbeat, release, and recovery MUST operate on the reservation and its execution lock as one lifecycle. Recovery transfers the same occupied reservation and fences the former owner. Expired reservations remain counted until explicit recovery or operator-confirmed abort.
 #### Scenario: Heartbeat renews execution
 
 - **WHEN** the current execution owner sends a valid heartbeat
@@ -229,11 +189,7 @@ Generic task-lock heartbeat, release, and recovery MUST NOT manage an execution-
 - **THEN** Todoing rejects the stale operation
 
 ### Requirement: Configuration changes are serialized with admission
-
-Todoing MUST expose store.execution-config.set as the supported way to change the effective capacity setting. The operation MUST validate a positive integer and acquire the same SQLite write boundary as execution admission. It MUST publish the setting to .todoing/config.toml and update the committed SQLite fingerprint/value while holding that boundary. Because the filesystem and SQLite cannot share one atomic transaction, any crash-created mismatch MUST fail closed as config_invalid. Admission and capacity discovery MUST verify the fingerprint. External edits MUST NOT be silently adopted; the supported setter MUST reconcile the file and database.
-
-Lowering the limit MUST NOT terminate or revoke existing executions. New admissions MUST be refused until occupancy is below the new limit.
-
+store.execution-config.set MUST validate a positive integer and serialize with admission using the same SQLite write boundary. File/database mismatch MUST fail closed as config_invalid. External edits MUST NOT be silently adopted; the setter is the repair path.
 #### Scenario: Capacity is lowered below occupancy
 
 - **GIVEN** current occupancy is greater than the newly configured maximum
@@ -254,11 +210,7 @@ Lowering the limit MUST NOT terminate or revoke existing executions. New admissi
 - **AND** returns config_invalid until the value is reconciled through store.execution-config.set
 
 ### Requirement: Reservation state and external worker safety
-
-Every admitted reservation MUST begin in the active state and consume one slot. Only released and aborted are terminal states and neither consumes capacity. Lease expiry MUST NOT make a reservation terminal or free its slot. Recovery MUST keep the reservation active and transfer ownership without increasing occupancy. A terminal reservation MUST NOT be reactivated; a new execution requires a new execution ID and admission.
-
-Todoing grants admission but does not launch, supervise, or terminate arbitrary external worker processes. Operator takeover without the previous secret and operator abort MUST require interactive confirmation that the former worker has stopped. Todoing MUST NOT claim that it killed the worker. Fencing protects Todoing state only and does not guarantee prevention of external side effects.
-
+Reservations MUST use active, released, or aborted states; only active consumes capacity. Lease expiry does not free capacity. Todoing grants admission but does not supervise or terminate external workers; operator takeover/abort requires confirmation that the old worker has stopped.
 #### Scenario: Lease expires
 
 - **WHEN** an active reservation passes its lease expiry
@@ -319,11 +271,7 @@ SQLite busy/timeout MUST return a distinct retryable store-busy error. Retries M
 - **AND** creates no reservation
 
 ### Requirement: Additive API and migration compatibility
-
-The new operations MUST be added compatibly to API v1 with these contracts: agent.capacity.get accepts no arguments; store.execution-config.set accepts a positive integer max_concurrent; agent.execution.acquire accepts task_id, execution_id, and execution_secret; heartbeat and release accept execution_id, execution_secret, and fencing_generation; recover accepts execution_id, previous_secret (unless operator-confirmed), new_secret, and fencing_generation; abort accepts execution_id and requires internal operator-confirmation context. Request and response envelopes MUST remain unchanged. Operation lists, JSON schemas, error enums, CLI output, and API documentation MUST be updated together.
-
-The SQLite migration MUST be additive and preserve existing tasks, versions, history, locks, fencing generations, and project identity. Existing generic locks MUST NOT be reclassified as execution reservations.
-
+New API v1 operations and errors MUST be additive; existing envelopes and operations remain compatible. Schemas, operation registry, documentation, and CLI mapping MUST agree. Migration MUST preserve all existing data and lock generations; legacy locks remain edit locks.
 #### Scenario: Existing client uses an unchanged API operation
 
 - **WHEN** an existing client sends a previously supported API v1 request
