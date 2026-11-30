@@ -932,9 +932,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         }
         "alarm.get" | "alarm.list" => {
             let args: AlarmQueryArgs = parse_args(request.args).map_err(invalid)?;
-            if args.alarm_id.is_none() && args.task_id.is_none() && args.event_id.is_none() && args.occurrence_id.is_none()
-                && request.operation == "alarm.get" {
-                return Err(invalid("alarm.get requires alarm_id or a source entity identifier".into()));
+            if request.operation == "alarm.get" && args.alarm_id.is_none() {
+                return Err(invalid("alarm.get requires alarm_id".into()));
             }
             let connection = store.connection().map_err(store_error)?;
             let mut statement = connection.prepare(
