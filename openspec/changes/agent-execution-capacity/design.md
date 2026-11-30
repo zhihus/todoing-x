@@ -88,7 +88,7 @@ Do not return actor IDs, lock tokens, reservation secrets, credentials, task des
 
 Add agent.execution.acquire. It is accepted only with trusted cli origin.
 
-The request includes a client-generated unique execution_id and high-entropy execution_secret. The client generates and retains both before sending the request. Todoing stores only a cryptographic hash of the secret. Repeating the same request after a lost response returns the existing admission; reusing the execution ID with a different task or secret is rejected. The secret is never logged or returned.
+The request includes a client-generated unique execution_id and high-entropy execution_secret. The client generates and retains both before sending the request. The execution_secret is also the bearer credential for the associated execution-purpose task lock; the client already knows it before admission, so a lost response cannot strand the lock credential. Todoing stores only its cryptographic hash in both the reservation and lock records. Repeating the same request after a lost response returns the existing admission; reusing the execution ID with a different task or secret is rejected. The secret is never logged or returned.
 
 Within one SQLite write transaction, admission must:
 
@@ -112,11 +112,11 @@ Add explicit execution lifecycle operations:
 - agent.execution.heartbeat: renews the same reservation and associated lock lease;
 - agent.execution.release: releases the execution lock and reservation atomically;
 - agent.execution.recover: after the existing recovery grace period, transfers the same occupied reservation to a new owner and increments the fencing generation;
-- agent.execution.abort: privileged explicit termination of an abandoned execution; releases its reservation and recovers/releases its lock atomically.
+- agent.execution.abort: explicit termination of an abandoned execution; releases its reservation and execution lock atomically. It requires a separate interactive confirmation from the local CLI operator. The confirmation is carried in internal request context and cannot be asserted in JSON.
 
 Generic task.lock.acquire remains an edit lock and never reserves capacity. Add an explicit lock purpose (edit or execution): existing rows migrate as edit; ordinary lock operations may manage only edit locks. agent.execution.acquire creates an execution-purpose task lock and a separate reservation in the same transaction. Generic task.lock.heartbeat, release, and recover must reject execution-purpose locks; execution lifecycle operations alone may manage them. Generic task.lock.recover must not silently take over an execution reservation.
 
-Heartbeat, release, recovery, and abort must validate execution identity, secret hash, lease state, and fencing generation as applicable. Stale owners cannot heartbeat, mutate the task, release the new owner's reservation, or reuse its slot.
+Heartbeat, release, and owner-initiated recovery must validate execution identity, secret hash, lease state, and fencing generation. Operator takeover recovery and abort require an interactive confirmation performed by a dedicated CLI command; an API request field or actor_id cannot provide that confirmation. This is an explicit local operator action, not a new general-purpose role system. Stale owners cannot heartbeat, mutate the task, release the new owner's reservation, or reuse its slot.
 
 An execution reservation remains counted after lease expiry until successful explicit recovery or abort. This preserves the existing lock recovery grace and avoids silently freeing capacity while a task may still be executing.
 
@@ -141,7 +141,7 @@ Configuration changes must have a defined serialization point with admission. Ad
 
 ## 6. Persistence and migration
 
-Add a dedicated execution-reservation table. Do not infer reservations from task status or count generic task locks.
+Add a dedicated execution-reservation table. Do not infer reservations from task status or count generic task locks. The execution secret hash is shared by the reservation and its execution-purpose task-lock record; the raw secret is never persisted.
 
 The reservation must include at least:
 
@@ -169,7 +169,7 @@ Extend API v1 additively:
 | agent.execution.heartbeat | Renew the existing execution lease. |
 | agent.execution.release | Release lock and reservation. |
 | agent.execution.recover | Transfer an expired execution without consuming a second slot. |
-| agent.execution.abort | Explicitly terminate an abandoned execution and free its slot. |
+| agent.execution.abort | Explicitly terminate an abandoned execution and free its slot; requires internal CLI operator-confirmation context. |
 | capacity_exceeded | Stable refusal; requested execution was not started. |
 | execution_conflict | Execution ID, task, lock, or lifecycle conflict. |
 | execution_secret_invalid | Secret proof does not match the reservation. |
@@ -181,6 +181,7 @@ SQLite busy/timeout is a separate retryable store-busy error, not capacity_excee
 ## 8. Transaction, reliability, and audit rules
 
 - Capacity check, execution-purpose lock creation, reservation creation, and admission history are one transaction.
+- The client-generated execution secret is the bearer credential for both the reservation and its associated task lock, so retry after a lost response does not require Todoing to recover or re-disclose a server-generated token.
 - Configuration updates and admissions acquire the same SQLite write boundary. The config file is atomically replaced while that boundary is held; admission reads the setting only after acquiring it.
 - Serialize writers before reading occupancy. Confirm the configured SQLite transaction mode and busy timeout in tests.
 - A lost response retry with the same execution ID and secret returns the existing reservation; it never creates another slot.
