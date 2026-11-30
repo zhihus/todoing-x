@@ -13,7 +13,7 @@ The complete operation registry and envelope constraints are defined in [api-v1.
 
 ## Request idempotency
 
-For initialized stores, requests with a `request_id` are scoped by `project_id + actor_id + request_id`.
+For initialized stores, mutating requests with a `request_id` are scoped by `project_id + actor_id + request_id`. Read-only operations are not cached; their `request_id` remains a correlation identifier.
 
 - The first accepted request records a durable processing claim before executing.
 - A completed request with the same canonical payload replays its stored successful response.
