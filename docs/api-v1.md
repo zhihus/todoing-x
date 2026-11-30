@@ -49,7 +49,7 @@ Arguments:
 
 Only `failed` and `dead_letter` deliveries can be retried. The operation atomically:
 - moves the existing delivery back to `pending`;
-- starts a new cycle with a new idempotency key;
+- starts a new cycle with a new cycle ID while preserving the logical delivery's outbound idempotency key;
 - resets the current-cycle attempt counter;
 - preserves all prior attempt records;
 - cancels a still-pending fallback notice for the same failed parent.
