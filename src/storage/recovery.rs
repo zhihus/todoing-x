@@ -530,7 +530,7 @@ mod tests {
 
         let reclaimed = store
             .claim_recovery_batches(
-                end + chrono::Duration::seconds(31),
+                end + chrono::Duration::seconds(91),
                 10,
                 Duration::from_secs(30),
             )
@@ -543,12 +543,12 @@ mod tests {
         assert_ne!(second.claim_token, first_claim.claim_token);
         assert!(
             !store
-                .complete_recovery_batch_claim(&first_claim, end + chrono::Duration::seconds(32))
+                .complete_recovery_batch_claim(&first_claim, end + chrono::Duration::seconds(92))
                 .unwrap()
         );
         assert!(
             store
-                .complete_recovery_batch_claim(&second, end + chrono::Duration::seconds(33))
+                .complete_recovery_batch_claim(&second, end + chrono::Duration::seconds(93))
                 .unwrap()
         );
         let status: String = store
