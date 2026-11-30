@@ -3404,12 +3404,13 @@ mod contract_tests {
         let alarm = execute(request("api-test-project", "alarm.create", json!({
             "alarm_id":"alarm-one","event_id":"alarm-event","trigger_type":"absolute",
             "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver_anyway",
-            "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local","address":"opaque:1"}}],"busy_policy":"deliver_anyway"
+            "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local","address":"opaque:1"}}]
         })), root.path()).unwrap();
         assert_eq!(
             alarm["recipients"][0]["recipient_snapshot"]["channel"],
             "local"
         );
+        assert_eq!(alarm["busy_policy"], "deliver_anyway");
 
         let store = Store::open(
             root.path(),
