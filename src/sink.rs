@@ -353,10 +353,8 @@ fn dispatch_exec(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if cfg!(windows) {
-        if let Ok(system_root) = std::env::var("SystemRoot") {
-            command.env("SystemRoot", system_root);
-        }
+    if cfg!(windows) && let Ok(system_root) = std::env::var("SystemRoot") {
+        command.env("SystemRoot", system_root);
     }
     for (key, reference) in environment {
         match resolve_env_reference(reference) {
