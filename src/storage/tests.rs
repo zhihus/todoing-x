@@ -93,7 +93,7 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 14);
+    assert_eq!(report.schema_version, 15);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn schema_v12_adds_fenced_delivery_claims_and_scheduler_watermark() {
         )
         .unwrap();
     assert_eq!(scheduler_table, 1);
-    assert_eq!(store.verify().unwrap().schema_version, 14);
+    assert_eq!(store.verify().unwrap().schema_version, 15);
 }
 
 #[test]
@@ -162,7 +162,19 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
     let connection = Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE recovery_batch_attempts;
+            "DROP TRIGGER deliveries_validate_kind_insert;
+         DROP TRIGGER deliveries_validate_kind_update;
+         DROP INDEX idx_deliveries_fallback_parent;
+         DROP INDEX idx_deliveries_kind_due;
+         DROP INDEX idx_deliveries_alarm_occurrence_recipient;
+         DROP INDEX idx_deliveries_alarm_once_recipient;
+         ALTER TABLE deliveries DROP COLUMN parent_delivery_id;
+         ALTER TABLE deliveries DROP COLUMN delivery_kind;
+         CREATE UNIQUE INDEX idx_deliveries_alarm_occurrence_recipient
+             ON deliveries(alarm_id,occurrence_id,recipient_key) WHERE occurrence_id IS NOT NULL;
+         CREATE UNIQUE INDEX idx_deliveries_alarm_once_recipient
+             ON deliveries(alarm_id,recipient_key) WHERE occurrence_id IS NULL;
+         DROP TABLE recovery_batch_attempts;
          DROP TABLE recovery_missed_deliveries;
          ALTER TABLE deliveries DROP COLUMN missed_reason;
          ALTER TABLE deliveries DROP COLUMN missed_at;
@@ -183,14 +195,14 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
          ALTER TABLE recovery_batches DROP COLUMN claim_expires_at;
          ALTER TABLE recovery_batches DROP COLUMN claim_token;
          ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
-         DELETE FROM schema_migrations WHERE version IN (12,13,14);
+         DELETE FROM schema_migrations WHERE version IN (12,13,14,15);
          UPDATE store_metadata SET value='11' WHERE key='schema_version';",
         )
         .unwrap();
     drop(connection);
 
     let migrated = Store::open(root.path(), None).unwrap();
-    assert_eq!(migrated.verify().unwrap().schema_version, 14);
+    assert_eq!(migrated.verify().unwrap().schema_version, 15);
     let backup_dir = root.path().join(".todoing").join("backups");
     let manifests = std::fs::read_dir(&backup_dir)
         .unwrap()
@@ -240,6 +252,22 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
         2,
         "v13-to-v14 backup database and manifest must exist"
     );
+    let latest_manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-upgrade-v14-to-v15")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        latest_manifests.len(),
+        2,
+        "v14-to-v15 backup database and manifest must exist"
+    );
 }
 
 #[test]
@@ -257,7 +285,34 @@ fn schema_v13_persists_immutable_delivery_recipient_snapshot() {
         [], |row| row.get(0)
     ).unwrap();
     assert_eq!(default_value, "'{}'");
-    assert_eq!(store.verify().unwrap().schema_version, 14);
+    assert_eq!(store.verify().unwrap().schema_version, 15);
+}
+
+
+#[test]
+fn schema_v15_supports_explicit_fallback_delivery_identity() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    let kind: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='delivery_kind'",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    let parent: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='parent_delivery_id'",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(kind, 1);
+    assert_eq!(parent, 1);
+    let fallback_index: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_deliveries_fallback_parent'",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(fallback_index, 1);
+    assert_eq!(store.verify().unwrap().schema_version, 15);
 }
 
 #[test]
@@ -340,7 +395,7 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
             .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
             .is_err()
     );
-    assert_eq!(store.verify().unwrap().schema_version, 14);
+    assert_eq!(store.verify().unwrap().schema_version, 15);
 }
 
 #[test]
@@ -506,7 +561,7 @@ fn open_rejects_unknown_schema_versions() {
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(15))
+        Err(StoreError::UnsupportedSchemaVersion(16))
     ));
 }
 
@@ -864,7 +919,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect();
-    assert_eq!(backup_files.len(), 13);
+    assert_eq!(backup_files.len(), 14);
     for backup_path in &backup_files {
         let manifest_path = backup_path.with_file_name(format!(
             "{}.manifest.json",
@@ -880,7 +935,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
     }
 
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 14);
+    assert_eq!(report.schema_version, 15);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -1060,7 +1115,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 14);
+    assert_eq!(report.schema_version, 15);
 
     let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
         .unwrap()
@@ -1068,7 +1123,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 12);
+    assert_eq!(backup_files.len(), 13);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
@@ -1463,7 +1518,7 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
     let source_hash = hex::encode(sha2::Sha256::digest(std::fs::read(&source_copy).unwrap()));
 
     let store = Store::open(root.path(), Some(&ProjectId::new(project).unwrap())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 14);
+    assert_eq!(store.verify().unwrap().schema_version, 15);
 
     let source_after = std::fs::read(&source_copy).unwrap();
     assert_eq!(
