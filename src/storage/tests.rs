@@ -560,7 +560,7 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '15' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '16' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
