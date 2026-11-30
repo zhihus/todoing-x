@@ -2,7 +2,7 @@
   {
     "request": {
       "api_version": 1,
-      "request_id": "legacy-info-1",
+      "request_id": "00000000-0000-4000-8000-000000000201",
       "project_id": "api-test-project",
       "actor_id": "legacy-client",
       "operation": "store.info",
@@ -18,7 +18,7 @@
   {
     "request": {
       "api_version": 1,
-      "request_id": "legacy-create-1",
+      "request_id": "00000000-0000-4000-8000-000000000202",
       "project_id": "api-test-project",
       "actor_id": "legacy-client",
       "operation": "task.create",
@@ -39,7 +39,7 @@
   {
     "request": {
       "api_version": 1,
-      "request_id": "legacy-get-1",
+      "request_id": "00000000-0000-4000-8000-000000000203",
       "project_id": "api-test-project",
       "actor_id": "legacy-client",
       "operation": "task.get",
@@ -56,7 +56,7 @@
   {
     "request": {
       "api_version": 1,
-      "request_id": "legacy-list-1",
+      "request_id": "00000000-0000-4000-8000-000000000204",
       "project_id": "api-test-project",
       "actor_id": "legacy-client",
       "operation": "task.list",
