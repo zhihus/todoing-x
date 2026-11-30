@@ -180,8 +180,8 @@ mod tests {
         ).unwrap();
         connection.execute(
             "INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
-             VALUES ('alarm-1','recipient-1','{"sink_id":"local"}','2026-01-01T00:00:00Z')",
-            [],
+             VALUES ('alarm-1','recipient-1',?1,'2026-01-01T00:00:00Z')",
+            ["{\"sink_id\":\"local\"}"],
         ).unwrap();
         drop(connection);
 
