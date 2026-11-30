@@ -295,7 +295,7 @@ struct AlarmQueryArgs {
 struct DeliveryHistoryArgs {
     delivery_id: String,
     #[serde(default)]
-    before_attempt_number: Option<i64>,
+    before_started_at: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
 }
@@ -1054,8 +1054,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 return Err(invalid("delivery_id must contain 1 to 128 characters".into()));
             }
             let limit = args.limit.unwrap_or(100).clamp(1, 500);
-            if args.before_attempt_number.is_some_and(|value| value < 1) {
-                return Err(invalid("before_attempt_number must be positive".into()));
+            if let Some(value) = args.before_started_at.as_deref() {
+                chrono::DateTime::parse_from_rfc3339(value)
+                    .map_err(|_| invalid("before_started_at must be RFC3339".into()))?;
             }
             let connection = store.connection().map_err(store_error)?;
             let exists: bool = connection.query_row(
@@ -1069,11 +1070,11 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut statement = connection.prepare(
                 "SELECT cycle_id,attempt_number,started_at,completed_at,outcome,error_code
                  FROM delivery_attempts
-                 WHERE delivery_id=?1 AND (?2 IS NULL OR attempt_number<?2)
-                 ORDER BY attempt_number DESC LIMIT ?3"
+                 WHERE delivery_id=?1 AND (?2 IS NULL OR julianday(started_at)<julianday(?2))
+                 ORDER BY julianday(started_at) DESC,attempt_number DESC LIMIT ?3"
             ).map_err(|error| store_error(error.into()))?;
             let rows = statement.query_map(
-                rusqlite::params![args.delivery_id,args.before_attempt_number,i64::try_from(limit).unwrap_or(500)],
+                rusqlite::params![args.delivery_id,args.before_started_at,i64::try_from(limit).unwrap_or(500)],
                 |row| Ok(json!({
                     "cycle_id":row.get::<_,String>(0)?,
                     "attempt_number":row.get::<_,i64>(1)?,
@@ -3551,6 +3552,86 @@ mod contract_tests {
             args,
             lock_token: None,
         }
+    }
+
+    #[test]
+    fn delivery_history_and_manual_retry_preserve_attempt_audit_and_rotate_cycle_identity() {
+        let root = setup_project();
+        let event = execute(
+            request(
+                "api-test-project",
+                "calendar.event.create",
+                json!({
+                    "event_id":"delivery-event","title":"Delivery event","timezone_id":"UTC",
+                    "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
+                }),
+            ),
+            root.path(),
+        ).unwrap();
+        assert_eq!(event["event"]["event_id"], "delivery-event");
+        execute(request("api-test-project", "alarm.create", json!({
+            "alarm_id":"delivery-alarm","event_id":"delivery-event","trigger_type":"absolute",
+            "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver_anyway",
+            "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local"}}]
+        })), root.path()).unwrap();
+
+        let store = Store::open(root.path(), Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "INSERT INTO deliveries(
+                delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,
+                status,scheduled_at,cycle_id,attempt_count,error_classification,failure_reason,
+                created_at,updated_at
+             ) VALUES (
+                'delivery-retry','delivery-alarm','user-1','{"channel":"local"}','old-key',
+                'dead_letter','2026-01-01T09:00:00Z','old-cycle',10,'transient','max_attempts',
+                '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'
+             )",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO delivery_attempts(
+                delivery_id,cycle_id,attempt_number,started_at,completed_at,outcome,error_code,diagnostic
+             ) VALUES ('delivery-retry','old-cycle',10,'2026-01-01T08:00:00Z','2026-01-01T08:00:01Z',
+                       'transient_failure','timeout','private diagnostic')",
+            [],
+        ).unwrap();
+        drop(connection);
+
+        let history = execute(request("api-test-project","delivery.history.list",json!({
+            "delivery_id":"delivery-retry"
+        })),root.path()).unwrap();
+        assert_eq!(history["attempts"].as_array().unwrap().len(),1);
+        assert_eq!(history["attempts"][0]["error_code"],"timeout");
+        assert!(history["attempts"][0].get("diagnostic").is_none());
+
+        let retried = execute(request("api-test-project","delivery.retry",json!({
+            "delivery_id":"delivery-retry"
+        })),root.path()).unwrap();
+        assert_eq!(retried["status"],"pending");
+        assert_eq!(retried["previous_cycle_id"],"old-cycle");
+        assert_ne!(retried["cycle_id"],"old-cycle");
+        assert_ne!(retried["idempotency_key"],"old-key");
+
+        let row: (String,String,String,i64) = store.connection().unwrap().query_row(
+            "SELECT status,cycle_id,idempotency_key,attempt_count FROM deliveries WHERE delivery_id='delivery-retry'",
+            [],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))
+        ).unwrap();
+        assert_eq!(row.0,"pending");
+        assert_eq!(row.1,retried["cycle_id"]);
+        assert_eq!(row.2,retried["idempotency_key"]);
+        assert_eq!(row.3,0);
+
+        let repeated = execute(request("api-test-project","delivery.retry",json!({
+            "delivery_id":"delivery-retry"
+        })),root.path()).unwrap_err();
+        assert_eq!(repeated.code,"delivery_not_retryable");
+
+        let history_after = execute(request("api-test-project","delivery.history.list",json!({
+            "delivery_id":"delivery-retry"
+        })),root.path()).unwrap();
+        assert_eq!(history_after["attempts"].as_array().unwrap().len(),1);
     }
 
     #[test]
