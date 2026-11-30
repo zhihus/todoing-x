@@ -48,19 +48,19 @@ impl Store {
         let reclaimed_expired = transaction.execute(
             "UPDATE deliveries
              SET status='pending', claim_token=NULL, claim_expires_at=NULL, updated_at=?1
-             WHERE status='sending' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?1",
+             WHERE status='sending' AND (claim_expires_at IS NULL OR claim_expires_at<=?1)",
             params![now_text],
         )?;
 
         let ids = {
             let mut statement = transaction.prepare(
                 "SELECT delivery_id FROM deliveries
-                 WHERE status='pending' AND scheduled_at<=?1
-                   AND (next_attempt_at IS NULL OR next_attempt_at<=?1)
-                 ORDER BY COALESCE(next_attempt_at, scheduled_at), delivery_id
+                 WHERE status='pending' AND julianday(scheduled_at)<=julianday(?1)
+                   AND (next_attempt_at IS NULL OR julianday(next_attempt_at)<=julianday(?1))
+                 ORDER BY julianday(COALESCE(next_attempt_at, scheduled_at)), delivery_id
                  LIMIT ?2"
             )?;
-            let rows = statement.query_map(params![now_text, limit as i64], |row| row.get::<_, String>(0))?;
+            let rows = statement.query_map(params![now_text, i64::try_from(limit).unwrap_or(i64::MAX)], |row| row.get::<_, String>(0))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
@@ -71,8 +71,8 @@ impl Store {
                  SET status='sending', claim_token=?1, claim_expires_at=?2,
                      claim_generation=claim_generation+1, updated_at=?3
                  WHERE delivery_id=?4 AND status='pending'
-                   AND scheduled_at<=?3
-                   AND (next_attempt_at IS NULL OR next_attempt_at<=?3)",
+                   AND julianday(scheduled_at)<=julianday(?3)
+                   AND (next_attempt_at IS NULL OR julianday(next_attempt_at)<=julianday(?3))",
                 params![token, expires_text, now_text, delivery_id],
             )?;
             if changed == 1 {
@@ -87,14 +87,16 @@ impl Store {
                         row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?,
                         row.get::<_, String>(4)?, row.get::<_, String>(5)?,
                         row.get::<_, String>(6)?, row.get::<_, String>(7)?,
-                        row.get::<_, u32>(8)?, row.get::<_, u64>(9)?,
+                        row.get::<_, i64>(8)?, row.get::<_, i64>(9)?,
                     )),
                 )?;
                 claimed.push(DeliveryClaim {
                     delivery_id: row.0, alarm_id: row.1, occurrence_id: row.2,
                     recipient_key: row.3, idempotency_key: row.4, recipient_snapshot_json: row.5,
-                    scheduled_at: row.6, cycle_id: row.7, attempt_count: row.8, claim_token: token.clone(),
-                    claim_generation: row.9, claim_expires_at: expires_text.clone(),
+                    scheduled_at: row.6, cycle_id: row.7,
+                    attempt_count: u32::try_from(row.8).map_err(|_| StoreError::InvalidMetadata("deliveries.attempt_count".into()))?,
+                    claim_token: token.clone(),
+                    claim_generation: u64::try_from(row.9).map_err(|_| StoreError::InvalidMetadata("deliveries.claim_generation".into()))?, claim_expires_at: expires_text.clone(),
                 });
             }
         }
