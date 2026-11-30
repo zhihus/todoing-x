@@ -3388,7 +3388,8 @@ fn api_exit_code(code: &str) -> i32 {
         | "version_not_found"
         | "dependency_not_found"
         | "external_ref_not_found"
-        | "review_version_not_found" => 3,
+        | "review_version_not_found"
+        | "delivery_not_found" => 3,
         "task_terminal"
         | "task_archived"
         | "task_locked"
@@ -3397,12 +3398,15 @@ fn api_exit_code(code: &str) -> i32 {
         | "invalid_status_transition"
         | "dependency_cycle"
         | "external_ref_conflict"
-        | "review_id_conflict" => 4,
+        | "review_id_conflict"
+        | "delivery_not_retryable"
+        | "idempotency_key_reused" => 4,
         "io_error"
         | "store_corrupt"
         | "store_busy"
         | "history_record_failed"
-        | "snapshot_checksum_mismatch" => 5,
+        | "snapshot_checksum_mismatch"
+        | "request_in_progress" => 5,
         "migration_conflict" | "store_already_initialized" => 6,
         _ => 70,
     }
@@ -4414,6 +4418,10 @@ mod contract_tests {
         assert_eq!(api_exit_code("external_ref_conflict"), 4);
         assert_eq!(api_exit_code("review_id_conflict"), 4);
         assert_eq!(api_exit_code("snapshot_checksum_mismatch"), 5);
+        assert_eq!(api_exit_code("delivery_not_found"), 3);
+        assert_eq!(api_exit_code("delivery_not_retryable"), 4);
+        assert_eq!(api_exit_code("idempotency_key_reused"), 4);
+        assert_eq!(api_exit_code("request_in_progress"), 5);
         assert_eq!(api_exit_code("internal_error"), 70);
     }
 
