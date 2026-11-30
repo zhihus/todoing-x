@@ -93,7 +93,7 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 13);
+    assert_eq!(report.schema_version, 14);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn schema_v12_adds_fenced_delivery_claims_and_scheduler_watermark() {
         )
         .unwrap();
     assert_eq!(scheduler_table, 1);
-    assert_eq!(store.verify().unwrap().schema_version, 13);
+    assert_eq!(store.verify().unwrap().schema_version, 14);
 }
 
 #[test]
@@ -162,7 +162,13 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
     let connection = Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE scheduler_state;
+            "DROP TABLE recovery_batch_attempts;
+         DROP TABLE recovery_missed_deliveries;
+         ALTER TABLE deliveries DROP COLUMN missed_reason;
+         ALTER TABLE deliveries DROP COLUMN missed_at;
+         ALTER TABLE recovery_batches DROP COLUMN attempt_count;
+         ALTER TABLE recovery_batches DROP COLUMN recipient_snapshot_json;
+         DROP TABLE scheduler_state;
          DROP INDEX idx_deliveries_claim_expiry;
          DROP INDEX idx_recovery_batches_claim_expiry;
          ALTER TABLE deliveries DROP COLUMN skipped_at;
@@ -177,14 +183,14 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
          ALTER TABLE recovery_batches DROP COLUMN claim_expires_at;
          ALTER TABLE recovery_batches DROP COLUMN claim_token;
          ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
-         DELETE FROM schema_migrations WHERE version IN (12,13);
+         DELETE FROM schema_migrations WHERE version IN (12,13,14);
          UPDATE store_metadata SET value='11' WHERE key='schema_version';",
         )
         .unwrap();
     drop(connection);
 
     let migrated = Store::open(root.path(), None).unwrap();
-    assert_eq!(migrated.verify().unwrap().schema_version, 13);
+    assert_eq!(migrated.verify().unwrap().schema_version, 14);
     let backup_dir = root.path().join(".todoing").join("backups");
     let manifests = std::fs::read_dir(&backup_dir)
         .unwrap()
@@ -218,6 +224,22 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
         2,
         "v12-to-v13 backup database and manifest must exist"
     );
+    let final_manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-upgrade-v13-to-v14")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        final_manifests.len(),
+        2,
+        "v13-to-v14 backup database and manifest must exist"
+    );
 }
 
 #[test]
@@ -235,7 +257,7 @@ fn schema_v13_persists_immutable_delivery_recipient_snapshot() {
         [], |row| row.get(0)
     ).unwrap();
     assert_eq!(default_value, "'{}'");
-    assert_eq!(store.verify().unwrap().schema_version, 13);
+    assert_eq!(store.verify().unwrap().schema_version, 14);
 }
 
 #[test]
@@ -318,7 +340,7 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
             .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
             .is_err()
     );
-    assert_eq!(store.verify().unwrap().schema_version, 13);
+    assert_eq!(store.verify().unwrap().schema_version, 14);
 }
 
 #[test]
@@ -477,14 +499,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '14' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '15' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(14))
+        Err(StoreError::UnsupportedSchemaVersion(15))
     ));
 }
 
@@ -842,7 +864,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect();
-    assert_eq!(backup_files.len(), 12);
+    assert_eq!(backup_files.len(), 13);
     for backup_path in &backup_files {
         let manifest_path = backup_path.with_file_name(format!(
             "{}.manifest.json",
@@ -858,7 +880,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
     }
 
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 13);
+    assert_eq!(report.schema_version, 14);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -1038,7 +1060,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 13);
+    assert_eq!(report.schema_version, 14);
 
     let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
         .unwrap()
@@ -1046,7 +1068,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 11);
+    assert_eq!(backup_files.len(), 12);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
@@ -1441,7 +1463,7 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
     let source_hash = hex::encode(sha2::Sha256::digest(std::fs::read(&source_copy).unwrap()));
 
     let store = Store::open(root.path(), Some(&ProjectId::new(project).unwrap())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 13);
+    assert_eq!(store.verify().unwrap().schema_version, 14);
 
     let source_after = std::fs::read(&source_copy).unwrap();
     assert_eq!(

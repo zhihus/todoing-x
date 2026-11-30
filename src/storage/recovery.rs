@@ -205,20 +205,26 @@ mod tests {
         ).unwrap();
         connection.execute(
             "INSERT INTO alarms(alarm_id,event_id,trigger_type,trigger_at,enabled,busy_policy,created_at,updated_at)
-             VALUES ('a','e','absolute','2026-01-01T10:30:00Z',1,'deliver',?1,?1)",
+             VALUES ('a1','e','absolute','2026-01-01T10:30:00Z',1,'deliver',?1,?1),
+                    ('a2','e','absolute','2026-01-01T11:00:00Z',1,'deliver',?1,?1),
+                    ('a3','e','absolute','2026-01-01T10:00:00Z',1,'deliver',?1,?1),
+                    ('a4','e','absolute','2026-01-01T10:45:00Z',1,'deliver',?1,?1)",
             [start.to_rfc3339()],
         ).unwrap();
         connection.execute(
             r#"INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
-             VALUES ('a','r1','{"sink_id":"local"}',?1), ('a','r2','{"sink_id":"local"}',?1)"#,
+             VALUES ('a1','r1','{"sink_id":"local"}',?1),
+                    ('a2','r1','{"sink_id":"local-new"}',?1),
+                    ('a3','r1','{"sink_id":"local"}',?1),
+                    ('a4','r2','{"sink_id":"local"}',?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         connection.execute(
             r#"INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
-             VALUES ('d1','a','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1),
-                    ('d2','a','r1','{"sink_id":"local-new"}','k2','pending','2026-01-01T11:00:00Z','c2',0,?1,?1),
-                    ('d3','a','r1','{"sink_id":"local"}','k3','pending','2026-01-01T10:00:00Z','c3',0,?1,?1),
-                    ('d4','a','r2','{"sink_id":"local"}','k4','pending','2026-01-01T10:45:00Z','c4',0,?1,?1)"#,
+             VALUES ('d1','a1','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1),
+                    ('d2','a2','r1','{"sink_id":"local-new"}','k2','pending','2026-01-01T11:00:00Z','c2',0,?1,?1),
+                    ('d3','a3','r1','{"sink_id":"local"}','k3','pending','2026-01-01T10:00:00Z','c3',0,?1,?1),
+                    ('d4','a4','r2','{"sink_id":"local"}','k4','pending','2026-01-01T10:45:00Z','c4',0,?1,?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         drop(connection);
