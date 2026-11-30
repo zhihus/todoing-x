@@ -5,7 +5,7 @@
 - [ ] Add tests distinguishing CLI origin from caller role (Agent versus human/operator).
 - [ ] Add tests proving unknown/unverifiable CLI roles fail closed for Agent-capable mutations.
 - [ ] Add tests proving a CLI caller cannot claim GUI origin or human role to evade Agent enforcement.
-- [ ] Add tests for default capacity 1, positive per-store overrides, and invalid values.
+- [ ] Add tests for default capacity 1, positive store-wide overrides shared across multiple agents, and invalid values.
 - [ ] Add capacity-query API contract tests: empty/occupied stores, accurate remaining capacity, no reservation side effect, and secret redaction.
 - [ ] Add Agent admission tests for available/exhausted capacity and structured `capacity_exceeded` details.
 - [ ] Add multi-process race tests proving exactly one winner for the final slot.
@@ -43,7 +43,7 @@
 - [ ] Verify trusted CLI origin and caller role cannot be spoofed, including when GUI and CLI share an OS account.
 - [ ] Verify capacity query is store-scoped, informational, and does not reserve capacity.
 - [ ] Verify direct JSON API and CLI calls cannot bypass CLI Agent admission.
-- [ ] Verify default 1 and explicit per-store override.
+- [ ] Verify default 1 and explicit store-wide override shared by all agents.
 - [ ] Verify old stores without the setting use default 1 without data loss.
 - [ ] Verify GUI integration remains explicitly deferred and is not represented as delivered.
 - [ ] Synchronize main capability specs only after implementation and verification are complete.
