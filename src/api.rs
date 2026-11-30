@@ -3958,6 +3958,15 @@ mod tests {
         assert_eq!(capabilities["api_version"], 1);
         assert_eq!(capabilities["schema_version"], 17);
         assert_eq!(capabilities["features"]["request_idempotency"], true);
+        assert_eq!(
+            capabilities["features"]["idempotency_scope"],
+            "project_os_actor_operation_request_id"
+        );
+        assert_eq!(capabilities["features"]["structured_needs_input"], true);
+        assert_eq!(
+            capabilities["platform_security"]["idempotency_actor_identity"],
+            "os_process_identity"
+        );
         assert_eq!(capabilities["features"]["delivery_history"], true);
         assert_eq!(capabilities["features"]["manual_delivery_retry"], true);
         assert!(
@@ -6422,6 +6431,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bounded["status"], "needs_input");
+        assert_eq!(bounded["api_version"], 1);
+        assert!(bounded["request_id"].is_null());
+        assert_eq!(bounded["context"]["series_id"], "series-edit-whole");
+        assert_eq!(bounded["options"][0]["id"], "narrow_evaluation_window");
         assert_eq!(bounded["mutation_applied"], false);
         let preview = execute(
             request(
