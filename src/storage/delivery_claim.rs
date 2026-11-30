@@ -393,6 +393,7 @@ fn claim_token() -> Result<String, StoreError> {
 mod tests {
     use super::*;
     use crate::domain::ProjectId;
+    use std::{collections::HashSet, sync::{Arc, Barrier}};
     use tempfile::tempdir;
 
     fn store_with_deliveries(count: usize) -> Store {
@@ -476,20 +477,9 @@ mod tests {
         let store = store_with_deliveries(1);
         let now = instant("2026-01-01T10:00:00Z");
         let first = store
-            .claim_due_deliveries(now, 1, Duration::from_secs(1))
+            .claim_due_deliveries(now, 1, Duration::from_secs(2))
             .unwrap();
         assert_eq!(first.claimed.len(), 1);
-
-        let expired_at =
-            (now + chrono::Duration::seconds(2)).to_rfc3339_opts(SecondsFormat::Micros, true);
-        store
-            .connection()
-            .unwrap()
-            .execute(
-                "UPDATE deliveries SET claim_expires_at=?1 WHERE delivery_id=?2",
-                params![expired_at, first.claimed[0].delivery_id],
-            )
-            .unwrap();
 
         let recovered = store
             .claim_due_deliveries(
@@ -516,6 +506,21 @@ mod tests {
         assert_eq!(reclaimed.claimed.len(), 1);
         assert_eq!(reclaimed.claimed[0].attempt_count, 2);
         assert!(reclaimed.claimed[0].claim_generation > first.claimed[0].claim_generation);
+        assert!(
+            !store
+                .complete_delivery_claim(&first.claimed[0], now + chrono::Duration::seconds(64))
+                .unwrap()
+        );
+        let stale_failure = store
+            .fail_delivery_claim(
+                &first.claimed[0],
+                now + chrono::Duration::seconds(64),
+                DeliveryFailureClassification::Transient,
+                "stale_claim",
+                "old owner must not mutate a reclaimed delivery",
+            )
+            .unwrap();
+        assert!(!stale_failure.accepted);
         assert!(
             store
                 .complete_delivery_claim(&reclaimed.claimed[0], now + chrono::Duration::seconds(64))
@@ -620,23 +625,79 @@ mod tests {
     }
 
     #[test]
+    fn claim_transaction_rolls_back_all_rows_when_any_claim_update_fails() {
+        let store = store_with_deliveries(2);
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_second_claim
+                 BEFORE UPDATE OF status ON deliveries
+                 WHEN NEW.status='sending' AND NEW.delivery_id='delivery-1'
+                 BEGIN SELECT RAISE(ABORT, 'injected claim failure'); END;",
+            )
+            .unwrap();
+
+        let now = instant("2026-01-01T10:00:00Z");
+        assert!(
+            store
+                .claim_due_deliveries(now, 2, Duration::from_secs(60))
+                .is_err()
+        );
+        let connection = store.connection().unwrap();
+        let pending: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM deliveries
+                 WHERE status='pending' AND claim_token IS NULL
+                   AND claim_generation=0 AND attempt_count=0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let sending: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM deliveries WHERE status='sending'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 2);
+        assert_eq!(sending, 0);
+    }
+
+    #[test]
     fn concurrent_claimers_never_receive_the_same_delivery() {
-        let store = store_with_deliveries(1);
+        let store = store_with_deliveries(2);
         let other = store.clone();
         let now = instant("2026-01-01T10:00:00Z");
+        let barrier = Arc::new(Barrier::new(3));
+        let first_barrier = Arc::clone(&barrier);
+        let second_barrier = Arc::clone(&barrier);
         let first = std::thread::spawn(move || {
+            first_barrier.wait();
             store
                 .claim_due_deliveries(now, 1, Duration::from_secs(60))
                 .unwrap()
         });
         let second = std::thread::spawn(move || {
+            second_barrier.wait();
             other
                 .claim_due_deliveries(now, 1, Duration::from_secs(60))
                 .unwrap()
         });
+        barrier.wait();
         let first = first.join().unwrap();
         let second = second.join().unwrap();
-        assert_ne!(first.claimed.len(), second.claimed.len());
-        assert_eq!(first.claimed.len() + second.claimed.len(), 1);
+        assert_eq!(first.claimed.len(), 1);
+        assert_eq!(second.claimed.len(), 1);
+        assert_ne!(
+            first.claimed[0].delivery_id,
+            second.claimed[0].delivery_id
+        );
+        let claimed_ids = HashSet::from([
+            first.claimed[0].delivery_id.as_str(),
+            second.claimed[0].delivery_id.as_str(),
+        ]);
+        assert_eq!(claimed_ids.len(), 2);
     }
 }

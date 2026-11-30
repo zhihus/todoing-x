@@ -73,6 +73,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::domain::ProjectId;
+    use std::sync::{Arc, Barrier};
     use tempfile::tempdir;
 
     fn store() -> Store {
@@ -127,16 +128,28 @@ mod tests {
             .prepare_scheduler_tick(instant("2026-01-01T10:06:00Z"))
             .unwrap();
         assert_eq!(first.window_start, concurrent.window_start);
-        assert!(
-            store
+        let first_store = store.clone();
+        let concurrent_store = store.clone();
+        let barrier = Arc::new(Barrier::new(3));
+        let first_barrier = Arc::clone(&barrier);
+        let concurrent_barrier = Arc::clone(&barrier);
+        let first_commit = std::thread::spawn(move || {
+            first_barrier.wait();
+            first_store
                 .commit_scheduler_tick(first.window_start, first.window_end)
                 .unwrap()
-        );
-        assert!(
-            !store
+        });
+        let concurrent_commit = std::thread::spawn(move || {
+            concurrent_barrier.wait();
+            concurrent_store
                 .commit_scheduler_tick(concurrent.window_start, concurrent.window_end)
                 .unwrap()
-        );
+        });
+        barrier.wait();
+        let first_committed = first_commit.join().unwrap();
+        let concurrent_committed = concurrent_commit.join().unwrap();
+        assert_ne!(first_committed, concurrent_committed);
+        assert_eq!(first_committed as u8 + concurrent_committed as u8, 1);
         assert!(
             !store
                 .commit_scheduler_tick(first.window_start, instant("2026-01-01T10:04:00Z"))
