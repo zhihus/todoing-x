@@ -135,8 +135,8 @@ Proposed additive API changes, subject to compatibility decision:
 | Operation / contract | Purpose |
 |---|---|
 | `agent.capacity.get` | Read current store's effective limit, occupancy, free capacity, and active Agent executions. |
-| `task.lock.acquire` | For trusted CLI Agent callers, become atomic admission plus exclusive task-lock acquisition. |
-| Existing task mutations | Require valid admitted execution ownership for trusted CLI Agent callers, even if task was previously unlocked. |
+| Execution-admission operation (public name TBD) | Atomically checks store capacity and creates one durable execution reservation for a CLI-origin execution. It may coordinate a task lock if required, but a generic task lock is not itself a reservation. |
+| Execution-start/resume paths | Require a valid execution reservation across every CLI/API route; ordinary task administration remains governed by existing authorization and task-lock rules. |
 | `capacity_exceeded` | Stable structured refusal; explicitly states requested task was not started. |
 | Trusted client context | Internally distinguishes CLI origin and caller role; GUI origin is reserved for later integration. |
 
@@ -158,14 +158,14 @@ Whether the existing lock row alone can represent the reservation is an implemen
 
 TEST FIRST:
 - trusted CLI origin cannot be forged by request fields, environment variables, or CLI arguments;
-- CLI Agent and CLI human/operator roles are distinguished by a trusted mechanism;
+- Capacity policy follows trusted CLI/GUI origin; authorization roles are independently enforced;
 - unknown/unverifiable callers fail closed for Agent-capable mutations;
 - same-OS-account GUI/CLI distinction is not falsely claimed as implemented; GUI integration remains deferred;
 - default 1, positive override, and invalid configuration values;
 - generic store-scoped capacity query, accurate occupancy/free slots, no reservation side effect, and secret redaction;
 - human GUI exemption is documented as a future integration requirement, not a phase-1 passing implementation claim;
 - atomic admission and concurrent multi-process final-slot race (exactly one success);
-- every CLI Agent task mutation requires a valid admitted execution lock;
+- every CLI/API execution-start path requires a valid execution reservation, while ordinary task administration does not consume capacity;
 - lease expiry, recovery grace, fencing, stale-owner rejection, release, heartbeat, and crash/restart accounting;
 - API schemas, stable errors, CLI output, backward compatibility, SQLite migration/rollback;
 - Linux and Windows multi-process/security integration tests.
