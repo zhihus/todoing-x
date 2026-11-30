@@ -2,6 +2,7 @@ mod delivery_claim;
 mod delivery_planner;
 mod error;
 mod lock;
+mod recovery;
 mod scheduler_state;
 mod store;
 mod task_repository;
@@ -24,6 +25,7 @@ pub use delivery_claim::{
 };
 pub use delivery_planner::DeliveryPlanResult;
 pub use error::StoreError;
+pub use recovery::{RecoveryBatch, RecoveryCommitResult};
 pub use lock::{Clock, LockGrant, SystemClock, TaskLockService};
 pub use scheduler_state::SchedulerWindow;
 pub use store::{
