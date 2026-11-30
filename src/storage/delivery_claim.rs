@@ -393,7 +393,10 @@ fn claim_token() -> Result<String, StoreError> {
 mod tests {
     use super::*;
     use crate::domain::ProjectId;
-    use std::{collections::HashSet, sync::{Arc, Barrier}};
+    use std::{
+        collections::HashSet,
+        sync::{Arc, Barrier},
+    };
     use tempfile::tempdir;
 
     fn store_with_deliveries(count: usize) -> Store {
@@ -690,10 +693,7 @@ mod tests {
         let second = second.join().unwrap();
         assert_eq!(first.claimed.len(), 1);
         assert_eq!(second.claimed.len(), 1);
-        assert_ne!(
-            first.claimed[0].delivery_id,
-            second.claimed[0].delivery_id
-        );
+        assert_ne!(first.claimed[0].delivery_id, second.claimed[0].delivery_id);
         let claimed_ids = HashSet::from([
             first.claimed[0].delivery_id.as_str(),
             second.claimed[0].delivery_id.as_str(),
