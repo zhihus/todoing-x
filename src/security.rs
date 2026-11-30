@@ -357,14 +357,23 @@ fn secure_tree(directory: &Path) -> Result<(), String> {
     if !icacls.is_absolute() || !icacls.is_file() {
         return Err("cannot locate the system icacls.exe executable".into());
     }
-    for broad in ["*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545", "*S-1-5-32-544"] {
+    // Reset every existing explicit ACE first, then protect the DACL and grant
+    // only the current OS principal and SYSTEM. This removes arbitrary historical
+    // grants rather than attempting to enumerate a finite list of broad groups.
+    for args in [
+        vec!["/reset", "/T", "/C"],
+        vec!["/inheritance:r", "/T", "/C"],
+    ] {
         let output = Command::new(&icacls)
             .arg(directory)
-            .args(["/inheritance:r", "/remove:g", broad, "/T", "/C"])
+            .args(args)
             .output()
-            .map_err(|error| format!("cannot remove broad Windows ACL: {error}"))?;
+            .map_err(|error| format!("cannot reset private-store Windows ACL: {error}"))?;
         if !output.status.success() {
-            return Err(format!("cannot remove broad Windows ACL ({broad})"));
+            return Err(format!(
+                "cannot reset private-store Windows ACL: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
         }
     }
     let user_grant = format!("*{sid}:(OI)(CI)F");
@@ -372,7 +381,6 @@ fn secure_tree(directory: &Path) -> Result<(), String> {
     let output = Command::new(&icacls)
         .arg(directory)
         .args([
-            "/inheritance:r",
             "/grant:r",
             &user_grant,
             system_grant,
@@ -382,9 +390,12 @@ fn secure_tree(directory: &Path) -> Result<(), String> {
         .output()
         .map_err(|error| format!("cannot apply owner-only Windows ACL: {error}"))?;
     if !output.status.success() {
-        return Err("cannot apply owner-only Windows ACL to private store".into());
+        return Err(format!(
+            "cannot apply owner-only Windows ACL to private store: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
-    verify_windows_acl(&icacls, directory, &sid)?;
+    verify_windows_acl(directory, &sid)?;
     Ok(())
 }
 #[cfg(windows)]
@@ -409,26 +420,129 @@ fn reject_reparse_tree(path: &Path) -> Result<(), String> {
     Ok(())
 }
 #[cfg(windows)]
-fn verify_windows_acl(icacls: &Path, directory: &Path, sid: &str) -> Result<(), String> {
-    let temp = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
-    let output = Command::new(icacls)
-        .arg(directory)
-        .arg("/save")
-        .arg(temp.path())
-        .args(["/T", "/C"])
-        .output()
-        .map_err(|error| format!("cannot verify Windows ACL: {error}"))?;
-    if !output.status.success() {
-        return Err("cannot read back Windows ACL".into());
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WindowsAclEntry {
+    path: String,
+    sddl: String,
+}
+
+#[cfg(windows)]
+fn verify_windows_acl(directory: &Path, sid: &str) -> Result<(), String> {
+    let system_root =
+        std::env::var_os("SystemRoot").ok_or_else(|| "SystemRoot is unavailable".to_string())?;
+    let powershell = PathBuf::from(system_root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    if !powershell.is_absolute() || !powershell.is_file() {
+        return Err("cannot locate Windows PowerShell for ACL verification".into());
     }
-    let saved = fs::read_to_string(temp.path()).map_err(|error| error.to_string())?;
-    if !saved.contains(sid)
-        || !saved.contains("S-1-5-18")
-        || ["S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-32-544"]
-            .iter()
-            .any(|broad| saved.contains(broad))
-    {
-        return Err("Windows private-store ACL does not match the owner/SYSTEM-only policy".into());
+    // Pass the path via the environment, never interpolated into PowerShell source.
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$root = $env:TODOING_PRIVATE_ROOT
+$paths = @($root)
+$paths += @(Get-ChildItem -LiteralPath $root -Force -Recurse -ErrorAction Stop | ForEach-Object { $_.FullName })
+$rows = @(
+    foreach ($itemPath in $paths) {
+        $acl = Get-Acl -LiteralPath $itemPath -ErrorAction Stop
+        [pscustomobject]@{ path = $itemPath; sddl = $acl.Sddl }
+    }
+)
+ConvertTo-Json -InputObject $rows -Compress -Depth 3
+"#;
+    let output = Command::new(powershell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("TODOING_PRIVATE_ROOT", directory.as_os_str())
+        .output()
+        .map_err(|error| format!("cannot inspect Windows ACL: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cannot inspect Windows ACL: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("Windows ACL inspection returned invalid JSON: {error}"))?;
+    let rows = match value {
+        serde_json::Value::Array(values) => values,
+        serde_json::Value::Object(_) => vec![value],
+        _ => return Err("Windows ACL inspection returned an invalid result".into()),
+    };
+    if rows.is_empty() {
+        return Err("Windows ACL inspection returned no private paths".into());
+    }
+    let mut verified = 0usize;
+    for row in rows {
+        let entry: WindowsAclEntry = serde_json::from_value(row)
+            .map_err(|error| format!("Windows ACL entry is invalid: {error}"))?;
+        validate_private_windows_sddl(&entry.sddl, sid).map_err(|message| {
+            format!("Windows ACL for {} is invalid: {message}", entry.path)
+        })?;
+        verified += 1;
+    }
+    if verified == 0 {
+        return Err("Windows ACL verification did not inspect any private paths".into());
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), String> {
+    let dacl_start = sddl
+        .find("D:")
+        .ok_or_else(|| "security descriptor has no DACL".to_string())?;
+    let dacl_tail = &sddl[dacl_start + 2..];
+    let dacl_end = dacl_tail.find("S:").unwrap_or(dacl_tail.len());
+    let dacl = &dacl_tail[..dacl_end];
+    let first_ace = dacl
+        .find('(')
+        .ok_or_else(|| "DACL contains no access-control entries".to_string())?;
+    let flags = &dacl[..first_ace];
+    if !flags.contains('P') {
+        return Err("DACL inheritance is not protected".into());
+    }
+    let mut remaining = &dacl[first_ace..];
+    let mut actual = std::collections::BTreeSet::new();
+    let mut count = 0usize;
+    while !remaining.is_empty() {
+        remaining = remaining.trim_start();
+        if remaining.is_empty() {
+            break;
+        }
+        if !remaining.starts_with('(') {
+            return Err("DACL contains data outside an ACE".into());
+        }
+        let end = remaining
+            .find(')')
+            .ok_or_else(|| "DACL contains an unterminated ACE".to_string())?;
+        let fields = remaining[1..end].split(';').collect::<Vec<_>>();
+        if fields.len() != 6 || fields[0] != "A" || fields[2] != "FA" {
+            return Err("DACL contains an unexpected ACE type or permission".into());
+        }
+        if fields[1].contains('I') {
+            return Err("DACL contains an inherited ACE".into());
+        }
+        if fields[3].len() != 0 || fields[4].len() != 0 {
+            return Err("DACL contains an object-specific ACE".into());
+        }
+        if !actual.insert(fields[5].to_string()) {
+            return Err("DACL contains a duplicate principal ACE".into());
+        }
+        count += 1;
+        remaining = &remaining[end + 1..];
+    }
+    let mut expected = std::collections::BTreeSet::from([
+        user_sid.to_string(),
+        "S-1-5-18".to_string(),
+    ]);
+    if user_sid == "S-1-5-18" {
+        expected = std::collections::BTreeSet::from(["S-1-5-18".to_string()]);
+    }
+    if count != expected.len() || actual != expected {
+        return Err("DACL must grant Full Control only to the current OS user and SYSTEM".into());
     }
     Ok(())
 }
@@ -533,4 +647,20 @@ mod tests {
         assert_eq!(record["client_type"], "cli");
         assert_eq!(record["actor"], format!("cli:{principal}"));
     }
+
+    #[test]
+    fn windows_sddl_accepts_only_protected_owner_and_system_full_control() {
+        let valid = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
+        assert!(validate_private_windows_sddl(valid, "S-1-5-21-1").is_ok());
+
+        let broad = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
+        assert!(validate_private_windows_sddl(broad, "S-1-5-21-1").is_err());
+
+        let inherited = "O:SYG:SYD:AI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
+        assert!(validate_private_windows_sddl(inherited, "S-1-5-21-1").is_err());
+
+        let read_only = "O:SYG:SYD:PAI(A;OICI;FR;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
+        assert!(validate_private_windows_sddl(read_only, "S-1-5-21-1").is_err());
+    }
+
 }
