@@ -796,8 +796,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         let existing: Option<(String, String, Option<String>, String)> = transaction
             .query_row(
                 "SELECT request_hash,state,response_json,started_at
-                 FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3",
-                rusqlite::params![request.project_id, request.actor_id, request_id],
+                 FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+                rusqlite::params![request.project_id, request.actor_id, request.operation, request_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
@@ -835,11 +835,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         }
         transaction
             .execute(
-                "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-                 VALUES (?1,?2,?3,?4,'processing',?5)",
+                "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
+                 VALUES (?1,?2,?3,?4,?5,'processing',?6)",
                 rusqlite::params![
                     request.project_id,
                     request.actor_id,
+                    request.operation,
                     request_id,
                     request_hash,
                     now
@@ -863,12 +864,13 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             connection
                 .execute(
                     "UPDATE api_requests SET state='completed',response_json=?1,completed_at=?2
-                     WHERE project_id=?3 AND actor_id=?4 AND request_id=?5 AND state='processing'",
+                     WHERE project_id=?3 AND actor_id=?4 AND operation=?5 AND request_id=?6 AND state='processing'",
                     rusqlite::params![
                         response_json,
                         now,
                         project_id.as_str(),
                         actor_id,
+                        request.operation,
                         request_id
                     ],
                 )
