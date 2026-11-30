@@ -17,24 +17,31 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_REQUEST_BYTES: usize = 64 * 1024;
-const MAX_RESPONSE_BYTES: usize = 16 * 1024;
+const MAX_REQUEST_BYTES: usize = 256 * 1024;
+const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SinkRequest {
-    pub protocol_version: u32,
+    pub schema: String,
+    pub project_id: String,
+    pub delivery_id: String,
+    pub idempotency_key: String,
+    pub attempt_number: u32,
+    pub cycle_id: String,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_delivery_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<String>,
-    pub delivery_id: String,
-    pub idempotency_key: String,
     pub alarm_id: String,
+    pub entity_id: String,
     pub occurrence_id: Option<String>,
-    pub recipient_key: String,
     pub scheduled_at: String,
+    pub timezone_id: String,
+    pub text: String,
+    pub recipient_key: String,
     pub recipient_snapshot: Value,
+    pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payload: Option<Value>,
 }
@@ -73,7 +80,7 @@ pub enum SinkConfig {
         executable: PathBuf,
         #[serde(default)]
         args: Vec<String>,
-        #[serde(default = "default_timeout_seconds")]
+        #[serde(default = "default_exec_timeout_seconds")]
         timeout_seconds: u64,
         #[serde(default)]
         environment: BTreeMap<String, String>,
@@ -84,7 +91,7 @@ pub enum SinkConfig {
         id: String,
         url: String,
         allowed_hosts: Vec<String>,
-        #[serde(default = "default_timeout_seconds")]
+        #[serde(default = "default_webhook_timeout_seconds")]
         timeout_seconds: u64,
         #[serde(default)]
         headers: BTreeMap<String, String>,
@@ -95,12 +102,42 @@ pub enum SinkConfig {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ExecResponse {
-    outcome: String,
+struct SinkResponse {
+    schema: String,
+    accepted: bool,
+    classification: String,
     #[serde(default)]
     error_code: Option<String>,
     #[serde(default)]
-    diagnostic: Option<String>,
+    message: Option<String>,
+    #[serde(default)]
+    retry_after_seconds: Option<u64>,
+    #[serde(default)]
+    provider_receipt: Option<Value>,
+}
+
+fn parse_sink_response(bytes: &[u8]) -> SinkOutcome {
+    let response: SinkResponse = match serde_json::from_slice(bytes) {
+        Ok(response) => response,
+        Err(_) => return permanent("sink_protocol_error", "sink returned a malformed versioned response"),
+    };
+    if response.schema != "todoing.sink.v1" {
+        return permanent("sink_protocol_error", "sink response schema is not todoing.sink.v1");
+    }
+    if response.accepted && response.classification == "success" {
+        return SinkOutcome::Success;
+    }
+    let Some(error_code) = response.error_code.as_deref().filter(|value| !value.trim().is_empty()) else {
+        return permanent("sink_protocol_error", "rejected sink response has no stable error_code");
+    };
+    let Some(message) = response.message.as_deref().filter(|value| !value.trim().is_empty()) else {
+        return permanent("sink_protocol_error", "rejected sink response has no safe message");
+    };
+    match (response.accepted, response.classification.as_str()) {
+        (false, "transient") => transient(error_code, message),
+        (false, "permanent") => permanent(error_code, message),
+        _ => permanent("sink_protocol_error", "sink response accepted/classification fields are inconsistent"),
+    }
 }
 
 impl SinkRegistry {
@@ -221,9 +258,9 @@ impl SinkConfig {
     }
 }
 
-fn default_timeout_seconds() -> u64 {
-    15
-}
+fn default_exec_timeout_seconds() -> u64 { 30 }
+
+fn default_webhook_timeout_seconds() -> u64 { 15 }
 
 fn default_true() -> bool {
     true
@@ -347,7 +384,7 @@ fn dispatch_exec(
             payload.push(b'\n');
             payload
         }
-        Ok(_) => return permanent("request_too_large", "sink request exceeds 64 KiB"),
+        Ok(_) => return permanent("request_too_large", "sink request exceeds 256 KiB"),
         Err(_) => return permanent("request_serialization", "could not serialize sink request"),
     };
     let mut command = Command::new(executable);
@@ -431,7 +468,7 @@ fn dispatch_exec(
         return transient("sink_stdin_failed", "could not write request to sink");
     }
     if stdout.len() > MAX_RESPONSE_BYTES {
-        return permanent("sink_response_too_large", "sink response exceeds 16 KiB");
+        return permanent("sink_response_too_large", "sink response exceeds 64 KiB");
     }
     let Some(status) = status else {
         return transient("sink_wait_failed", "could not collect sink process status");
@@ -450,37 +487,7 @@ fn dispatch_exec(
             )
         };
     }
-    if stdout.is_empty() {
-        return SinkOutcome::Success;
-    }
-    let response: ExecResponse = match serde_json::from_slice(&stdout) {
-        Ok(response) => response,
-        Err(_) => return permanent("invalid_sink_response", "sink returned invalid JSON"),
-    };
-    match response.outcome.as_str() {
-        "success" => SinkOutcome::Success,
-        "transient_failure" => transient(
-            response
-                .error_code
-                .as_deref()
-                .unwrap_or("sink_transient_failure"),
-            response
-                .diagnostic
-                .as_deref()
-                .unwrap_or("sink reported a transient failure"),
-        ),
-        "permanent_failure" => permanent(
-            response
-                .error_code
-                .as_deref()
-                .unwrap_or("sink_permanent_failure"),
-            response
-                .diagnostic
-                .as_deref()
-                .unwrap_or("sink rejected the delivery"),
-        ),
-        _ => permanent("invalid_sink_outcome", "sink returned an unknown outcome"),
-    }
+    parse_sink_response(&stdout)
 }
 
 fn read_bounded<R>(reader: R, limit: usize) -> thread::JoinHandle<Result<Vec<u8>, std::io::Error>>
@@ -591,7 +598,7 @@ fn dispatch_webhook(
         );
     }
     if status.is_success() {
-        SinkOutcome::Success
+        parse_sink_response(&body)
     } else if status.as_u16() == 429 || status.is_server_error() {
         transient(
             &format!("http_{}", status.as_u16()),
@@ -731,10 +738,17 @@ mod tests {
     #[test]
     fn recovery_summary_payload_is_serialized_separately_from_recipient_snapshot() {
         let request = SinkRequest {
-            protocol_version: 1,
+            schema: "todoing.sink.v1".into(),
+            project_id: "test-project".into(),
+            attempt_number: 1,
+            cycle_id: "test-cycle".into(),
             kind: "recovery_summary".into(),
             parent_delivery_id: None,
             failure_code: None,
+            entity_id: "event-1".into(),
+            timezone_id: "UTC".into(),
+            text: "Recovery summary".into(),
+            created_at: "2026-01-01T11:00:00Z".into(),
             delivery_id: "recovery-1".into(),
             idempotency_key: "recovery-key".into(),
             alarm_id: "recovery:recovery-1".into(),
@@ -757,6 +771,10 @@ mod tests {
             kind: "fallback_notice".into(),
             parent_delivery_id: Some("primary-1".into()),
             failure_code: Some("primary_timeout".into()),
+            entity_id: "event-1".into(),
+            timezone_id: "UTC".into(),
+            text: "Fallback notice".into(),
+            created_at: "2026-01-01T10:00:00Z".into(),
             delivery_id: "fallback-1".into(),
             idempotency_key: "fallback-key".into(),
             alarm_id: "alarm-1".into(),
@@ -856,18 +874,18 @@ mod tests {
         let (executable, args) = if cfg!(windows) {
             let system_root = std::env::var("SystemRoot").unwrap();
             (
-                PathBuf::from(system_root).join("System32").join("cmd.exe"),
-                vec!["/C".into(), "set /p line= & exit /b 0".into()],
+                PathBuf::from(system_root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"),
+                vec!["-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), "Get-Content -Raw | Out-Null; Write-Output '{"schema":"todoing.sink.v1","accepted":true,"classification":"success"}'".into()],
             )
         } else {
-            let executable = ["/usr/bin/dd", "/bin/dd"]
+            let executable = ["/usr/bin/printf", "/bin/printf"]
                 .iter()
                 .map(PathBuf::from)
                 .find(|path| path.is_file())
                 .unwrap();
             (
                 executable,
-                vec!["of=/dev/null".into(), "status=none".into()],
+                vec!['{"schema":"todoing.sink.v1","accepted":true,"classification":"success"}\n'.into()],
             )
         };
         let executable = executable.canonicalize().unwrap();
@@ -889,6 +907,10 @@ mod tests {
             kind: "reminder".into(),
             parent_delivery_id: None,
             failure_code: None,
+            entity_id: "event-1".into(),
+            timezone_id: "UTC".into(),
+            text: "Reminder".into(),
+            created_at: "2026-01-01T10:00:00Z".into(),
             delivery_id: "delivery-1".into(),
             idempotency_key: "key-1".into(),
             alarm_id: "alarm-1".into(),
@@ -948,6 +970,10 @@ mod tests {
             kind: "reminder".into(),
             parent_delivery_id: None,
             failure_code: None,
+            entity_id: "event-timeout".into(),
+            timezone_id: "UTC".into(),
+            text: "Reminder timeout".into(),
+            created_at: "2026-01-01T10:00:00Z".into(),
             delivery_id: "delivery-timeout".into(),
             idempotency_key: "key-timeout".into(),
             alarm_id: "alarm-timeout".into(),
@@ -996,4 +1022,25 @@ mod tests {
             }
         ));
     }
+
+    #[test]
+    fn sink_response_requires_versioned_success_and_classified_failures() {
+        assert_eq!(
+            parse_sink_response(br#"{ "schema":"todoing.sink.v1","accepted":true,"classification":"success" }"#),
+            SinkOutcome::Success
+        );
+        assert!(matches!(
+            parse_sink_response(br#"{ "schema":"todoing.sink.v1","accepted":false,"classification":"transient","error_code":"busy","message":"retry later" }"#),
+            SinkOutcome::Failure { classification: SinkFailureClass::Transient, error_code, .. } if error_code == "busy"
+        ));
+        assert!(matches!(
+            parse_sink_response(br#"{ "schema":"todoing.sink.v1","accepted":true,"classification":"success","secret":"leak" }"#),
+            SinkOutcome::Failure { classification: SinkFailureClass::Permanent, error_code, .. } if error_code == "sink_protocol_error"
+        ));
+        assert!(matches!(
+            parse_sink_response(br#"{ "protocol_version":1,"outcome":"success" }"#),
+            SinkOutcome::Failure { classification: SinkFailureClass::Permanent, error_code, .. } if error_code == "sink_protocol_error"
+        ));
+    }
+
 }

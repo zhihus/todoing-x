@@ -20,6 +20,10 @@ pub struct DeliveryClaim {
     pub delivery_kind: String,
     pub parent_delivery_id: Option<String>,
     pub failure_reason: Option<String>,
+    pub entity_id: String,
+    pub timezone_id: String,
+    pub text: String,
+    pub created_at: String,
     pub scheduled_at: String,
     pub cycle_id: String,
     pub attempt_count: u32,
@@ -247,7 +251,31 @@ impl Store {
                     "SELECT delivery_id, alarm_id, occurrence_id, recipient_key,
                             idempotency_key, recipient_snapshot_json, scheduled_at, cycle_id,
                             attempt_count, claim_generation, updated_at, delivery_kind,
-                            parent_delivery_id, failure_reason
+                            parent_delivery_id, failure_reason,
+                            COALESCE(
+                              (SELECT COALESCE(CAST(o.task_id AS TEXT),o.event_id,o.occurrence_id) FROM occurrences o WHERE o.occurrence_id=deliveries.occurrence_id),
+                              (SELECT CAST(a.task_id AS TEXT) FROM alarms a WHERE a.alarm_id=deliveries.alarm_id),
+                              (SELECT a.event_id FROM alarms a WHERE a.alarm_id=deliveries.alarm_id),
+                              (SELECT a.occurrence_id FROM alarms a WHERE a.alarm_id=deliveries.alarm_id),
+                              deliveries.alarm_id
+                            ),
+                            COALESCE(
+                              (SELECT rs.timezone_id FROM occurrences o JOIN recurrence_series rs ON rs.series_id=o.series_id WHERE o.occurrence_id=deliveries.occurrence_id),
+                              (SELECT t.timezone_id FROM alarms a JOIN tasks t ON t.task_id=a.task_id WHERE a.alarm_id=deliveries.alarm_id),
+                              (SELECT e.timezone_id FROM alarms a JOIN calendar_events e ON e.event_id=a.event_id WHERE a.alarm_id=deliveries.alarm_id),
+                              'UTC'
+                            ),
+                            COALESCE(
+                              (SELECT COALESCE(oo.title,e.title,t.title) FROM occurrences o
+                               LEFT JOIN occurrence_overrides oo ON oo.occurrence_id=o.occurrence_id
+                               LEFT JOIN calendar_events e ON e.event_id=o.event_id
+                               LEFT JOIN tasks t ON t.task_id=o.task_id
+                               WHERE o.occurrence_id=deliveries.occurrence_id),
+                              (SELECT t.title FROM alarms a JOIN tasks t ON t.task_id=a.task_id WHERE a.alarm_id=deliveries.alarm_id),
+                              (SELECT e.title FROM alarms a JOIN calendar_events e ON e.event_id=a.event_id WHERE a.alarm_id=deliveries.alarm_id),
+                              'Reminder'
+                            ),
+                            deliveries.created_at
                      FROM deliveries WHERE delivery_id=?1 AND claim_token=?2",
                     params![delivery_id, token],
                     |row| {
@@ -266,6 +294,10 @@ impl Store {
                             row.get::<_, String>(11)?,
                             row.get::<_, Option<String>>(12)?,
                             row.get::<_, Option<String>>(13)?,
+                            row.get::<_, String>(14)?,
+                            row.get::<_, String>(15)?,
+                            row.get::<_, String>(16)?,
+                            row.get::<_, String>(17)?,
                         ))
                     },
                 )?;
@@ -290,6 +322,10 @@ impl Store {
                     delivery_kind: row.11,
                     parent_delivery_id: row.12,
                     failure_reason: row.13,
+                    entity_id: row.14,
+                    timezone_id: row.15,
+                    text: row.16,
+                    created_at: row.17,
                 });
             }
         }

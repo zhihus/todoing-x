@@ -144,17 +144,24 @@ pub fn run_tick(
             }
         };
         let request = SinkRequest {
-            protocol_version: 1,
+            schema: "todoing.sink.v1".into(),
+            project_id: store.project_id().as_str().to_owned(),
+            attempt_number: claim.attempt_count,
+            cycle_id: format!("recovery:{}", claim.batch_id),
             kind: "recovery_summary".into(),
             parent_delivery_id: None,
             failure_code: None,
             delivery_id: claim.batch_id.clone(),
             idempotency_key: claim.idempotency_key.clone(),
             alarm_id: format!("recovery:{}", claim.batch_id),
+            entity_id: format!("recovery:{}", claim.batch_id),
             occurrence_id: None,
-            recipient_key: claim.recipient_key.clone(),
             scheduled_at: claim.window_end.clone(),
+            timezone_id: timezone_id.clone(),
+            text: format!("Missed reminders: {}", payload["count"].as_u64().unwrap_or(0)),
+            recipient_key: claim.recipient_key.clone(),
             recipient_snapshot,
+            created_at: claim.claim_started_at.clone(),
             payload: Some(payload),
         };
         match registry.dispatch(&request) {
@@ -233,6 +240,9 @@ pub fn run_tick(
         }
         let request = SinkRequest {
             protocol_version: 1,
+            project_id: store.project_id().as_str().to_owned(),
+            attempt_number: claim.attempt_count,
+            cycle_id: claim.cycle_id.clone(),
             kind: claim.delivery_kind.clone(),
             parent_delivery_id: claim.parent_delivery_id.clone(),
             failure_code: if claim.delivery_kind == "fallback_notice" {
@@ -243,10 +253,14 @@ pub fn run_tick(
             delivery_id: claim.delivery_id.clone(),
             idempotency_key: claim.idempotency_key.clone(),
             alarm_id: claim.alarm_id.clone(),
+            entity_id: claim.entity_id.clone(),
             occurrence_id: claim.occurrence_id.clone(),
-            recipient_key: claim.recipient_key.clone(),
             scheduled_at: claim.scheduled_at.clone(),
+            timezone_id: claim.timezone_id.clone(),
+            text: claim.text.clone(),
+            recipient_key: claim.recipient_key.clone(),
             recipient_snapshot: dispatch_snapshot,
+            created_at: claim.created_at.clone(),
             payload: None,
         };
         match registry.dispatch(&request) {
