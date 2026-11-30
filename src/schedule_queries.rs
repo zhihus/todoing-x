@@ -239,13 +239,18 @@ pub fn continuous_busy_end(
 }
 
 fn merge_busy_end(intervals: &[Interval], instant: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    let mut end = intervals.iter()
+    let mut end = intervals
+        .iter()
         .filter(|interval| interval.start <= instant && interval.end > instant)
         .map(|interval| interval.end)
         .max()?;
     for interval in intervals.iter().filter(|interval| interval.start > instant) {
-        if interval.start > end { break; }
-        if interval.end > end { end = interval.end; }
+        if interval.start > end {
+            break;
+        }
+        if interval.end > end {
+            end = interval.end;
+        }
     }
     Some(end)
 }
@@ -614,7 +619,8 @@ mod tests {
             Interval::new(
                 parse_instant("2026-12-01T09:00:00Z", "start").unwrap(),
                 parse_instant("2026-12-01T10:30:00Z", "end").unwrap(),
-            ).unwrap(),
+            )
+            .unwrap(),
             Interval::new(
                 parse_instant("2026-12-01T10:30:00Z", "start").unwrap(),
                 parse_instant("2026-12-01T11:00:00Z", "end").unwrap(),
@@ -637,10 +643,13 @@ mod tests {
     #[test]
     fn continuous_busy_end_returns_none_when_instant_is_free() {
         let at = parse_instant("2026-12-01T10:00:00Z", "instant").unwrap();
-        let intervals = vec![Interval::new(
-            parse_instant("2026-12-01T10:00:01Z", "start").unwrap(),
-            parse_instant("2026-12-01T11:00:00Z", "end").unwrap(),
-        ).unwrap()];
+        let intervals = vec![
+            Interval::new(
+                parse_instant("2026-12-01T10:00:01Z", "start").unwrap(),
+                parse_instant("2026-12-01T11:00:00Z", "end").unwrap(),
+            )
+            .unwrap(),
+        ];
         assert_eq!(merge_busy_end(&intervals, at), None);
     }
 

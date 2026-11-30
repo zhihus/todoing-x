@@ -1442,8 +1442,11 @@ fn run_sqlite(cli: Cli) {
         let project_id = ProjectId::new(args.project_id.clone()).unwrap_or_else(|error| {
             cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
         });
-        let actor_id = ActorId::new(actor_raw).unwrap_or_else(|error| {
-            cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
+        let actor_id = ActorId::new(todoing::security::actor_key("cli").unwrap_or_else(|message| {
+            cli_failure(json_output, "auth.store_acl_invalid", 2, message, false)
+        }))
+        .unwrap_or_else(|error| {
+            cli_failure(json_output, "auth.store_acl_invalid", 2, error.to_string(), false)
         });
         let report = migration::migrate(&root, &project_id, &actor_id, args.dry_run)
             .unwrap_or_else(|error| {

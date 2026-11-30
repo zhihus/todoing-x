@@ -631,10 +631,13 @@ pub(crate) fn install_test_dataset(
     holiday_dates: &[(&str, &str)],
 ) -> Result<(), HolidayError> {
     let source_payload_json = "todoing-test-holiday-fixture".to_string();
-    let mut holidays = holiday_dates.iter().map(|(date, name)| HolidayDate {
-        date: (*date).to_string(),
-        name: (*name).to_string(),
-    }).collect::<Vec<_>>();
+    let mut holidays = holiday_dates
+        .iter()
+        .map(|(date, name)| HolidayDate {
+            date: (*date).to_string(),
+            name: (*name).to_string(),
+        })
+        .collect::<Vec<_>>();
     holidays.sort_by(|left, right| (&left.date, &left.name).cmp(&(&right.date, &right.name)));
     let dataset = HolidayDataset {
         format_version: 1,

@@ -188,7 +188,8 @@ fn ensure_access_file(directory: &Path) -> Result<(), String> {
 fn reject_link_if_present(path: &Path) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if is_link_or_reparse(&metadata) => Err(format!(
-            "private store path must not be a symlink or reparse point: {}", path.display()
+            "private store path must not be a symlink or reparse point: {}",
+            path.display()
         )),
         Ok(_) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -229,10 +230,16 @@ fn secure_unix_path(path: &Path, owner: u32) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("cannot inspect private path {}: {error}", path.display()))?;
     if is_link_or_reparse(&metadata) {
-        return Err(format!("private store must not contain symlinks: {}", path.display()));
+        return Err(format!(
+            "private store must not contain symlinks: {}",
+            path.display()
+        ));
     }
     if metadata.uid() != owner {
-        return Err(format!("private path is not owned by current OS user: {}", path.display()));
+        return Err(format!(
+            "private path is not owned by current OS user: {}",
+            path.display()
+        ));
     }
     if metadata.is_dir() {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))
@@ -248,7 +255,10 @@ fn secure_unix_path(path: &Path, owner: u32) -> Result<(), String> {
             .map_err(|error| format!("cannot set owner-only file permissions: {error}"))?;
         Ok(())
     } else {
-        Err(format!("unsupported filesystem object in private store: {}", path.display()))
+        Err(format!(
+            "unsupported filesystem object in private store: {}",
+            path.display()
+        ))
     }
 }
 
@@ -301,7 +311,10 @@ fn secure_tree(directory: &Path) -> Result<(), String> {
 fn reject_reparse_tree(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if is_link_or_reparse(&metadata) {
-        return Err(format!("private store must not contain reparse points: {}", path.display()));
+        return Err(format!(
+            "private store must not contain reparse points: {}",
+            path.display()
+        ));
     }
     if metadata.is_dir() {
         for entry in fs::read_dir(path).map_err(|error| error.to_string())? {
@@ -315,14 +328,22 @@ fn reject_reparse_tree(path: &Path) -> Result<(), String> {
 #[cfg(windows)]
 fn verify_windows_acl(icacls: &Path, directory: &Path, sid: &str) -> Result<(), String> {
     let temp = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
-    let output = Command::new(icacls).arg(directory).arg("/save").arg(temp.path())
-        .args(["/T", "/C"]).output()
+    let output = Command::new(icacls)
+        .arg(directory)
+        .arg("/save")
+        .arg(temp.path())
+        .args(["/T", "/C"])
+        .output()
         .map_err(|error| format!("cannot verify Windows ACL: {error}"))?;
-    if !output.status.success() { return Err("cannot read back Windows ACL".into()); }
+    if !output.status.success() {
+        return Err("cannot read back Windows ACL".into());
+    }
     let saved = fs::read_to_string(temp.path()).map_err(|error| error.to_string())?;
-    if !saved.contains(sid) || !saved.contains("S-1-5-18")
+    if !saved.contains(sid)
+        || !saved.contains("S-1-5-18")
         || ["S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-32-544"]
-            .iter().any(|broad| saved.contains(broad))
+            .iter()
+            .any(|broad| saved.contains(broad))
     {
         return Err("Windows private-store ACL does not match the owner/SYSTEM-only policy".into());
     }
@@ -355,11 +376,17 @@ mod tests {
         let root = tempdir().unwrap();
         prepare_project_store(root.path()).unwrap();
         let private = root.path().join(PRIVATE_DIR);
-        assert_eq!(fs::metadata(&private).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         let file = private.join("private.txt");
         fs::write(&file, "secret").unwrap();
         secure_project_store(root.path()).unwrap();
-        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[cfg(unix)]
@@ -371,14 +398,21 @@ mod tests {
         let target = root.path().join("outside.txt");
         fs::write(&target, "outside").unwrap();
         symlink(&target, root.path().join(PRIVATE_DIR).join("link")).unwrap();
-        assert!(secure_project_store(root.path()).unwrap_err().contains("symlink"));
+        assert!(
+            secure_project_store(root.path())
+                .unwrap_err()
+                .contains("symlink")
+        );
     }
 
     #[test]
     fn initializes_default_owner_role_for_current_os_principal() {
         let root = tempdir().unwrap();
         prepare_project_store(root.path()).unwrap();
-        assert_eq!(authorize_operation(root.path(), "task.create").unwrap(), LocalRole::Owner);
+        assert_eq!(
+            authorize_operation(root.path(), "task.create").unwrap(),
+            LocalRole::Owner
+        );
     }
 
     #[test]

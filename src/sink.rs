@@ -767,7 +767,10 @@ mod tests {
     #[test]
     fn sink_request_serializes_fallback_kind_and_parent_failure() {
         let request = SinkRequest {
-            protocol_version: 1,
+            schema: "todoing.sink.v1".into(),
+            project_id: "test-project".into(),
+            attempt_number: 1,
+            cycle_id: "test-cycle".into(),
             kind: "fallback_notice".into(),
             parent_delivery_id: Some("primary-1".into()),
             failure_code: Some("primary_timeout".into()),
@@ -875,7 +878,12 @@ mod tests {
             let system_root = std::env::var("SystemRoot").unwrap();
             (
                 PathBuf::from(system_root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"),
-                vec!["-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), "Get-Content -Raw | Out-Null; Write-Output '{"schema":"todoing.sink.v1","accepted":true,"classification":"success"}'".into()],
+                vec![
+                    "-NoProfile".into(),
+                    "-NonInteractive".into(),
+                    "-Command".into(),
+                    r#"Get-Content -Raw | Out-Null; Write-Output '{"schema":"todoing.sink.v1","accepted":true,"classification":"success"}'"#.into(),
+                ],
             )
         } else {
             let executable = ["/usr/bin/printf", "/bin/printf"]
@@ -885,7 +893,9 @@ mod tests {
                 .unwrap();
             (
                 executable,
-                vec!['{"schema":"todoing.sink.v1","accepted":true,"classification":"success"}\n'.into()],
+                vec![
+                    "{\"schema\":\"todoing.sink.v1\",\"accepted\":true,\"classification\":\"success\"}\n".into(),
+                ],
             )
         };
         let executable = executable.canonicalize().unwrap();

@@ -239,8 +239,10 @@ pub fn run_tick(
             object.remove("fallback");
         }
         let request = SinkRequest {
-            protocol_version: 1,
+            schema: "todoing.sink.v1".into(),
             project_id: store.project_id().as_str().to_owned(),
+            delivery_id: claim.delivery_id.clone(),
+            idempotency_key: claim.idempotency_key.clone(),
             attempt_number: claim.attempt_count,
             cycle_id: claim.cycle_id.clone(),
             kind: claim.delivery_kind.clone(),

@@ -795,7 +795,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     let canonical_request = serde_json::to_vec(&json!({
         "api_version": request.api_version,
         "project_id": request.project_id,
-        "actor_id": request.actor_id,
+        "client_type": "api",
         "operation": request.operation,
         "args": request.args,
         "lock_token": request.lock_token
@@ -3966,8 +3966,12 @@ mod tests {
         assert_eq!(missing_next_year["status"], "needs_input");
         assert_eq!(missing_next_year["code"], "holiday.coverage_missing");
         crate::holiday::install_test_dataset(
-            root.path(), "ES", 2027, &[("2027-01-01", "New Year's Day")]
-        ).unwrap();
+            root.path(),
+            "ES",
+            2027,
+            &[("2027-01-01", "New Year's Day")],
+        )
+        .unwrap();
         let next_year = execute(expand, root.path()).unwrap();
         assert_eq!(next_year["materialized_count"], 2);
         assert!(next_year["holiday_dataset_version"].as_str().is_some());
