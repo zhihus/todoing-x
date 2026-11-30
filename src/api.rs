@@ -714,9 +714,34 @@ const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "task.commit.finalize",
 ];
 
+fn valid_mutation_request_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36
+        || ![8, 13, 18, 23].into_iter().all(|index| bytes[index] == b'-')
+    {
+        return false;
+    }
+    if !bytes.iter().enumerate().all(|(index, byte)| {
+        [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit()
+    }) {
+        return false;
+    }
+    matches!(bytes[14], b'4' | b'7')
+        && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
+}
+
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
-    if request.request_id.is_none()
-        || request.operation == "store.init"
+    if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
+        && !request.request_id.as_deref().is_some_and(valid_mutation_request_id)
+    {
+        return Err(ApiError {
+            code: "invalid_request",
+            message: "Mutating API operations require a UUIDv4 or UUIDv7 request_id".into(),
+            retryable: false,
+            details: json!({"field":"request_id","accepted":["UUIDv4","UUIDv7"]}),
+        });
+    }
+    if request.operation == "store.init"
         || request.operation == "store.migrate"
         || !API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         || request.api_version != 1
@@ -3639,9 +3664,12 @@ mod tests {
     }
 
     fn request(project_id: &str, operation: &str, args: Value) -> Request {
+        static NEXT_REQUEST_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let sequence = NEXT_REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Request {
             api_version: 1,
-            request_id: None,
+            request_id: Some(format!("00000000-0000-4000-8000-{sequence:012x}")),
             project_id: project_id.into(),
             actor_id: "api-test-agent".into(),
             operation: operation.into(),
@@ -3728,7 +3756,7 @@ mod tests {
             }),
         );
         let request = Request {
-            request_id: Some("interrupted-1".into()),
+            request_id: Some("00000000-0000-4000-8000-000000000101".into()),
             ..request
         };
         let canonical_request = serde_json::to_vec(&json!({
@@ -3748,7 +3776,7 @@ mod tests {
         .unwrap();
         store.connection().unwrap().execute(
             "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-             VALUES ('api-test-project','api-test-agent','interrupted-1',?1,'processing','2026-01-01T00:00:00Z')",
+             VALUES ('api-test-project','api-test-agent','00000000-0000-4000-8000-000000000101',?1,'processing','2026-01-01T00:00:00Z')",
             [request_hash],
         ).unwrap();
 
@@ -3776,7 +3804,7 @@ mod tests {
                 "title":"idempotent task","body":"created once"
             }),
         );
-        first.request_id = Some("create-once-1".into());
+        first.request_id = Some("00000000-0000-4000-8000-000000000102".into());
         let created = execute(first.clone(), root.path()).unwrap();
         let replayed = execute(first.clone(), root.path()).unwrap();
         assert_eq!(created, replayed);
