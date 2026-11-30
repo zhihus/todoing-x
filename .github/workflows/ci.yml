@@ -183,6 +183,7 @@ jobs:
         run: |
           ajv compile --spec=draft2020 -s docs/api/v1/request.schema.json
           ajv compile --spec=draft2020 -s docs/api/v1/response.schema.json
+          ajv compile --spec=draft2020 -s docs/api/v1/operations.schema.json
 
   archive-completed-change:
     needs: [test, sqlite-lock-spike, openspec-validation]
