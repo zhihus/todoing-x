@@ -115,15 +115,28 @@ pub fn run_tick(
                 continue;
             }
         };
+        let mut dispatch_snapshot = snapshot;
+        if claim.delivery_kind == "reminder" {
+            if let Some(object) = dispatch_snapshot.as_object_mut() {
+                object.remove("fallback");
+            }
+        }
         let request = SinkRequest {
             protocol_version: 1,
+            kind: claim.delivery_kind.clone(),
+            parent_delivery_id: claim.parent_delivery_id.clone(),
+            failure_code: if claim.delivery_kind == "fallback_notice" {
+                claim.failure_reason.clone()
+            } else {
+                None
+            },
             delivery_id: claim.delivery_id.clone(),
             idempotency_key: claim.idempotency_key.clone(),
             alarm_id: claim.alarm_id.clone(),
             occurrence_id: claim.occurrence_id.clone(),
             recipient_key: claim.recipient_key.clone(),
             scheduled_at: claim.scheduled_at.clone(),
-            recipient_snapshot: snapshot,
+            recipient_snapshot: dispatch_snapshot,
         };
         match registry.dispatch(&request) {
             SinkOutcome::Success => {
