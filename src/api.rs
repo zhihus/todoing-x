@@ -771,6 +771,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let request_id = request.request_id.clone().unwrap_or_default();
     let actor_id = request.actor_id.clone();
+    let operation = request.operation.clone();
     let canonical_request = serde_json::to_vec(&json!({
         "api_version": request.api_version,
         "project_id": request.project_id,
@@ -870,7 +871,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                         now,
                         project_id.as_str(),
                         actor_id,
-                        request.operation,
+                        operation,
                         request_id
                     ],
                 )
