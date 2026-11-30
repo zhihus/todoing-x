@@ -4011,14 +4011,17 @@ mod tests {
 
     #[test]
     fn per_operation_request_schemas_cover_the_complete_api_registry() {
-        let schema: Value = serde_json::from_str(include_str!(
-            "../docs/api/v1/operations.schema.json"
-        ))
-        .unwrap();
-        assert_eq!(schema["oneOf"].as_array().unwrap().len(), API_OPERATIONS.len());
+        let schema: Value =
+            serde_json::from_str(include_str!("../docs/api/v1/operations.schema.json")).unwrap();
+        assert_eq!(
+            schema["oneOf"].as_array().unwrap().len(),
+            API_OPERATIONS.len()
+        );
         for operation in API_OPERATIONS {
             let key = operation.replace('.', "_");
-            let definition = schema["$defs"].get(&key).expect("operation schema is missing");
+            let definition = schema["$defs"]
+                .get(&key)
+                .expect("operation schema is missing");
             assert_eq!(definition["properties"]["operation"]["const"], *operation);
             let required = definition["required"].as_array().unwrap();
             assert!(required.iter().any(|field| field == "args"));
@@ -4027,7 +4030,10 @@ mod tests {
                 API_IDEMPOTENT_WRITE_OPERATIONS.contains(operation)
             );
             assert_eq!(definition["properties"]["args"]["type"], "object");
-            assert_eq!(definition["properties"]["args"]["additionalProperties"], false);
+            assert_eq!(
+                definition["properties"]["args"]["additionalProperties"],
+                false
+            );
         }
     }
 
