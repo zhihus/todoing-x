@@ -828,6 +828,20 @@ fn os_actor_identity() -> Result<String, &'static str> {
     Err("OS actor identity is unsupported on this platform")
 }
 
+fn normalize_needs_input_response(mut data: Value, request_id: Option<String>) -> Value {
+    if data.get("status").and_then(Value::as_str) != Some("needs_input") {
+        return data;
+    }
+    if let Some(object) = data.as_object_mut() {
+        object.insert("api_version".into(), json!(1));
+        object.insert(
+            "request_id".into(),
+            request_id.map_or(Value::Null, |value| json!(value)),
+        );
+    }
+    data
+}
+
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         && !request
@@ -852,7 +866,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             .is_some_and(|value| value.is_empty() || value.chars().count() > 128)
         || ProjectId::new(request.project_id.clone()).is_err()
     {
-        return execute_once(request, root);
+        let request_id = request.request_id.clone();
+        return execute_once(request, root)
+            .map(|data| normalize_needs_input_response(data, request_id));
     }
 
     let project_id = ProjectId::new(request.project_id.clone()).map_err(|error| ApiError {
@@ -974,6 +990,21 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     }
 
     match execute_once(request, root) {
+        Ok(response) if response.get("status").and_then(Value::as_str) == Some("needs_input") => {
+            let mut connection = store.connection().map_err(store_error)?;
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(error.into()))?;
+            transaction
+                .execute(
+                    "DELETE FROM api_requests
+                     WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
+                    rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
+                )
+                .map_err(|error| store_error(error.into()))?;
+            transaction.commit().map_err(|error| store_error(error.into()))?;
+            Ok(normalize_needs_input_response(response, Some(request_id)))
+        }
         Ok(response) => {
             let response_json = serde_json::to_string(&response).map_err(|error| ApiError {
                 code: "internal_error",
@@ -1168,7 +1199,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     "idempotency_scope": "project_os_actor_operation_request_id",
                     "delivery_history": true,
                     "manual_delivery_retry": true,
-                    "structured_needs_input": false,
+                    "structured_needs_input": true,
                     "response_replay": true
                 }
             }))
@@ -3771,6 +3802,12 @@ pub fn run() {
         Err(error) => (None, Err(error)),
     };
     match response {
+        Ok(data) if data.get("status").and_then(Value::as_str) == Some("needs_input") => {
+            println!(
+                "{}",
+                serde_json::to_string(&data).expect("needs_input response serialization")
+            );
+        }
         Ok(data) => println!(
             "{}",
             serde_json::to_string(&Success {
