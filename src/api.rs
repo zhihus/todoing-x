@@ -925,7 +925,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         if let Some(started_at) = legacy_started_at {
             return Err(ApiError {
                 code: "idempotency_key_legacy_scope",
-                message: "request_id was used before operation-scoped idempotency; use a new UUID".into(),
+                message: "request_id was used before operation-scoped idempotency; use a new UUID"
+                    .into(),
                 retryable: false,
                 details: json!({"started_at": started_at, "migration": "v16_to_v17"}),
             });
@@ -1002,7 +1003,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
                 )
                 .map_err(|error| store_error(error.into()))?;
-            transaction.commit().map_err(|error| store_error(error.into()))?;
+            transaction
+                .commit()
+                .map_err(|error| store_error(error.into()))?;
             Ok(normalize_needs_input_response(response, Some(request_id)))
         }
         Ok(response) => {
@@ -2938,10 +2941,9 @@ fn recurrence_needs_input_options(code: &str) -> Vec<Value> {
             "select_valid_boundary",
             "Select a valid occurrence as the series boundary",
         ),
-        "recurrence.dtstart_derived" => (
-            "derive_dtstart",
-            "Remove DTSTART and let Todoing derive it",
-        ),
+        "recurrence.dtstart_derived" => {
+            ("derive_dtstart", "Remove DTSTART and let Todoing derive it")
+        }
         "recurrence.segment_scope" => (
             "target_root_series",
             "Target the root series for a whole-series edit",
@@ -2989,11 +2991,7 @@ fn recurrence_edit_context(args: &RecurrenceSeriesEditArgs) -> Value {
     })
 }
 
-fn series_edit_needs_input(
-    code: &str,
-    message: impl Into<String>,
-    context: Value,
-) -> Value {
+fn series_edit_needs_input(code: &str, message: impl Into<String>, context: Value) -> Value {
     json!({
         "status": "needs_input",
         "code": code,
@@ -3218,7 +3216,13 @@ fn recurrence_series_edit_preview(
         );
         let old_candidates = match old_candidates {
             Ok(value) => value.dates,
-            Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string(), recurrence_edit_context(args))),
+            Err(error) => {
+                return Ok(series_edit_needs_input(
+                    error.code(),
+                    error.to_string(),
+                    recurrence_edit_context(args),
+                ));
+            }
         };
         if old_candidates.last().copied() != Some(parsed_boundary_date) {
             return Ok(series_edit_needs_input(
@@ -3295,7 +3299,13 @@ fn recurrence_series_edit_preview(
     );
     let expanded = match expanded {
         Ok(value) => value.dates,
-        Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string(), recurrence_edit_context(args))),
+        Err(error) => {
+            return Ok(series_edit_needs_input(
+                error.code(),
+                error.to_string(),
+                recurrence_edit_context(args),
+            ));
+        }
     };
     if args.scope == "this_and_following" && expanded.is_empty() {
         return Ok(series_edit_needs_input(
