@@ -164,6 +164,7 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
         .execute_batch(
             "DROP TRIGGER deliveries_validate_kind_insert;
          DROP TRIGGER deliveries_validate_kind_update;
+         DROP TRIGGER deliveries_prevent_fallback_parent_delete;
          DROP INDEX idx_deliveries_fallback_parent;
          DROP INDEX idx_deliveries_kind_due;
          DROP INDEX idx_deliveries_alarm_occurrence_recipient;

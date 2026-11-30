@@ -120,6 +120,7 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("index", "idx_deliveries_kind_due"),
     ("trigger", "deliveries_validate_kind_insert"),
     ("trigger", "deliveries_validate_kind_update"),
+    ("trigger", "deliveries_prevent_fallback_parent_delete"),
     ("index", "idx_recovery_batches_claim_expiry"),
     ("index", "idx_recovery_missed_window"),
     ("index", "idx_recovery_attempts_batch"),
