@@ -114,7 +114,7 @@ Add explicit execution lifecycle operations:
 - agent.execution.recover: after the existing recovery grace period, transfers the same occupied reservation to a new owner and increments the fencing generation;
 - agent.execution.abort: privileged explicit termination of an abandoned execution; releases its reservation and recovers/releases its lock atomically.
 
-Generic task.lock.acquire remains an edit lock and never reserves capacity. Generic task.lock.recover must not silently take over an execution reservation; it returns a specific conflict directing the caller to execution recovery or explicit abort.
+Generic task.lock.acquire remains an edit lock and never reserves capacity. Add an explicit lock purpose (edit or execution): existing rows migrate as edit; ordinary lock operations may manage only edit locks. agent.execution.acquire creates an execution-purpose task lock and a separate reservation in the same transaction. Generic task.lock.heartbeat, release, and recover must reject execution-purpose locks; execution lifecycle operations alone may manage them. Generic task.lock.recover must not silently take over an execution reservation.
 
 Heartbeat, release, recovery, and abort must validate execution identity, secret hash, lease state, and fencing generation as applicable. Stale owners cannot heartbeat, mutate the task, release the new owner's reservation, or reuse its slot.
 
@@ -137,7 +137,7 @@ Rules:
 
 A lower limit never cancels admitted work. Existing reservations remain active; new admissions are refused until occupancy is below the new limit.
 
-Configuration changes must have a defined serialization point with admission. Implement a Todoing-managed config update path that acquires the same store write boundary and atomically publishes the new effective setting. Do not claim strict concurrent-update consistency if the implementation merely reads an externally edited TOML file before acquiring the SQLite write transaction. Manual file edits must be detected and reconciled before they can affect admission.
+Configuration changes must have a defined serialization point with admission. Add store.execution-config.set as the supported update operation. It acquires the same SQLite write boundary as admission, validates the positive integer, and atomically publishes the effective value to .todoing/config.toml before commit. Admission reads the setting only after acquiring that write boundary. External edits to this setting are not silently adopted: a mismatch is reported as config_invalid until reconciled through the supported update operation.
 
 ## 6. Persistence and migration
 
@@ -153,7 +153,7 @@ The reservation must include at least:
 - fencing generation;
 - the associated task-lock identity.
 
-Enforce uniqueness and referential integrity in SQLite. Capacity occupancy is derived from reservation state, not a separately maintained counter.
+Add a lock-purpose discriminator to task_locks (edit or execution). Existing rows migrate as edit. Enforce that an active execution-purpose lock has exactly one active reservation, and that an active reservation references exactly one execution-purpose lock. Enforce uniqueness and referential integrity in SQLite. Capacity occupancy is derived from reservation state, not a separately maintained counter.
 
 Migration is additive and non-destructive. Preserve tasks, versions, history, existing locks, fencing generations, and project identity. Existing generic locks must not be reclassified as executions. Old stores without a capacity setting use default 1. Use the repository's existing backup, migration, and rollback conventions.
 
@@ -164,6 +164,7 @@ Extend API v1 additively:
 | Operation/error | Contract |
 |---|---|
 | agent.capacity.get | Read-only store capacity snapshot. |
+| store.execution-config.set | Serialized update of the store-wide execution maximum. |
 | agent.execution.acquire | Canonical atomic admission and lock/reservation creation. |
 | agent.execution.heartbeat | Renew the existing execution lease. |
 | agent.execution.release | Release lock and reservation. |
@@ -179,7 +180,8 @@ SQLite busy/timeout is a separate retryable store-busy error, not capacity_excee
 
 ## 8. Transaction, reliability, and audit rules
 
-- Capacity check, lock creation, reservation creation, and admission history are one transaction.
+- Capacity check, execution-purpose lock creation, reservation creation, and admission history are one transaction.
+- Configuration updates and admissions acquire the same SQLite write boundary. The config file is atomically replaced while that boundary is held; admission reads the setting only after acquiring it.
 - Serialize writers before reading occupancy. Confirm the configured SQLite transaction mode and busy timeout in tests.
 - A lost response retry with the same execution ID and secret returns the existing reservation; it never creates another slot.
 - Capacity query fields and execution details come from one read snapshot.
