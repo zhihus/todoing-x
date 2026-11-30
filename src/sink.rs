@@ -305,7 +305,9 @@ fn validate_webhook_config(
                 | "trailer"
                 | "upgrade"
         ) {
-            return Err(format!("header {name} is controlled by the webhook adapter"));
+            return Err(format!(
+                "header {name} is controlled by the webhook adapter"
+            ));
         }
         if value.starts_with("env:") {
             if value.len() <= 4 {
@@ -337,7 +339,7 @@ fn dispatch_exec(
         Ok(mut payload) if payload.len() < MAX_REQUEST_BYTES => {
             payload.push(b'\n');
             payload
-        },
+        }
         Ok(_) => return permanent("request_too_large", "sink request exceeds 64 KiB"),
         Err(_) => return permanent("request_serialization", "could not serialize sink request"),
     };
@@ -812,7 +814,10 @@ mod tests {
                 .map(PathBuf::from)
                 .find(|path| path.is_file())
                 .unwrap();
-            (executable, vec!["of=/dev/null".into(), "status=none".into()])
+            (
+                executable,
+                vec!["of=/dev/null".into(), "status=none".into()],
+            )
         };
         let executable = executable.canonicalize().unwrap();
         let registry = SinkRegistry {
