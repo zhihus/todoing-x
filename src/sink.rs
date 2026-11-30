@@ -1,0 +1,735 @@
+use reqwest::{
+    blocking::Client,
+    header::{HeaderName, HeaderValue, CONTENT_TYPE},
+    redirect::Policy,
+    Url,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    io::{Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+const MAX_RESPONSE_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SinkRequest {
+    pub protocol_version: u32,
+    pub delivery_id: String,
+    pub idempotency_key: String,
+    pub alarm_id: String,
+    pub occurrence_id: Option<String>,
+    pub recipient_key: String,
+    pub scheduled_at: String,
+    pub recipient_snapshot: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SinkFailureClass {
+    Transient,
+    Permanent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SinkOutcome {
+    Success,
+    Failure {
+        classification: SinkFailureClass,
+        error_code: String,
+        diagnostic: String,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SinkRegistry {
+    pub version: u32,
+    #[serde(default)]
+    pub allowed_executables: Vec<PathBuf>,
+    #[serde(default)]
+    pub sinks: Vec<SinkConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SinkConfig {
+    Exec {
+        id: String,
+        executable: PathBuf,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default = "default_timeout_seconds")]
+        timeout_seconds: u64,
+        #[serde(default)]
+        environment: BTreeMap<String, String>,
+        #[serde(default = "default_true")]
+        enabled: bool,
+    },
+    Webhook {
+        id: String,
+        url: String,
+        allowed_hosts: Vec<String>,
+        #[serde(default = "default_timeout_seconds")]
+        timeout_seconds: u64,
+        #[serde(default)]
+        headers: BTreeMap<String, String>,
+        #[serde(default = "default_true")]
+        enabled: bool,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecResponse {
+    outcome: String,
+    #[serde(default)]
+    error_code: Option<String>,
+    #[serde(default)]
+    diagnostic: Option<String>,
+}
+
+impl SinkRegistry {
+    pub fn load(project_root: &Path) -> Result<Self, String> {
+        let path = project_root.join(".todoing").join("sinks.toml");
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let registry: Self = toml::from_str(&source)
+            .map_err(|error| format!("invalid sink registry {}: {error}", path.display()))?;
+        registry.validate()?;
+        Ok(registry)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != 1 {
+            return Err(format!("unsupported sink registry version: {}", self.version));
+        }
+        let mut ids = HashSet::new();
+        let allowed = self
+            .allowed_executables
+            .iter()
+            .map(|path| canonical_executable(path))
+            .collect::<Result<HashSet<_>, _>>()?;
+        for sink in &self.sinks {
+            let id = sink.id();
+            if id.trim().is_empty() || id.len() > 128 || !ids.insert(id.to_string()) {
+                return Err(format!("invalid or duplicate sink id: {id}"));
+            }
+            match sink {
+                SinkConfig::Exec {
+                    executable,
+                    args,
+                    timeout_seconds,
+                    environment,
+                    ..
+                } => {
+                    let canonical = canonical_executable(executable)?;
+                    if !allowed.contains(&canonical) {
+                        return Err(format!(
+                            "executable for sink {id} is not in allowed_executables"
+                        ));
+                    }
+                    if !(1..=60).contains(timeout_seconds) {
+                        return Err(format!("invalid timeout for sink {id}"));
+                    }
+                    if args.iter().any(|arg| arg.contains('\0')) {
+                        return Err(format!("NUL byte in arguments for sink {id}"));
+                    }
+                    validate_env_map(environment, id)?;
+                }
+                SinkConfig::Webhook {
+                    url,
+                    allowed_hosts,
+                    timeout_seconds,
+                    headers,
+                    ..
+                } => {
+                    validate_webhook_config(url, allowed_hosts, *timeout_seconds, headers, id)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn dispatch(&self, request: &SinkRequest) -> SinkOutcome {
+        let sink_id = request
+            .recipient_snapshot
+            .get("sink_id")
+            .and_then(Value::as_str);
+        let Some(sink_id) = sink_id else {
+            return permanent("missing_sink_id", "recipient snapshot has no sink_id");
+        };
+        let Some(sink) = self.sinks.iter().find(|sink| sink.id() == sink_id) else {
+            return permanent("unknown_sink", "sink_id is not present in the local allowlist");
+        };
+        if !sink.enabled() {
+            return permanent("sink_disabled", "configured sink is disabled");
+        }
+        match sink {
+            SinkConfig::Exec {
+                executable,
+                args,
+                timeout_seconds,
+                environment,
+                ..
+            } => dispatch_exec(
+                executable,
+                args,
+                *timeout_seconds,
+                environment,
+                request,
+            ),
+            SinkConfig::Webhook {
+                url,
+                allowed_hosts,
+                timeout_seconds,
+                headers,
+                ..
+            } => dispatch_webhook(
+                url,
+                allowed_hosts,
+                *timeout_seconds,
+                headers,
+                request,
+            ),
+        }
+    }
+}
+
+impl SinkConfig {
+    fn id(&self) -> &str {
+        match self {
+            Self::Exec { id, .. } | Self::Webhook { id, .. } => id,
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        match self {
+            Self::Exec { enabled, .. } | Self::Webhook { enabled, .. } => *enabled,
+        }
+    }
+}
+
+fn default_timeout_seconds() -> u64 {
+    15
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn canonical_executable(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() {
+        return Err(format!("executable path must be absolute: {}", path.display()));
+    }
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("cannot inspect executable {}: {error}", path.display()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(format!(
+            "executable must be a regular non-symlink file: {}",
+            path.display()
+        ));
+    }
+    path.canonicalize()
+        .map_err(|error| format!("cannot resolve executable {}: {error}", path.display()))
+}
+
+fn validate_env_map(values: &BTreeMap<String, String>, sink_id: &str) -> Result<(), String> {
+    for (key, value) in values {
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+            || !value.starts_with("env:")
+            || value.len() <= 4
+        {
+            return Err(format!(
+                "sink {sink_id} environment values must be env:NAME references"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_webhook_config(
+    url: &str,
+    allowed_hosts: &[String],
+    timeout_seconds: u64,
+    headers: &BTreeMap<String, String>,
+    sink_id: &str,
+) -> Result<(), String> {
+    if !(1..=60).contains(&timeout_seconds) {
+        return Err(format!("invalid timeout for sink {sink_id}"));
+    }
+    let parsed = Url::parse(url).map_err(|error| format!("invalid webhook URL: {error}"))?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(format!("webhook sink {sink_id} must use a clean HTTPS URL"));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("webhook sink {sink_id} has no host"))?
+        .to_ascii_lowercase();
+    if allowed_hosts.is_empty()
+        || !allowed_hosts
+            .iter()
+            .any(|allowed| allowed.to_ascii_lowercase() == host)
+    {
+        return Err(format!("webhook host for sink {sink_id} is not allowlisted"));
+    }
+    for (name, value) in headers {
+        HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| format!("invalid header name for sink {sink_id}"))?;
+        if value.starts_with("env:") {
+            if value.len() <= 4 {
+                return Err(format!("empty environment reference for sink {sink_id}"));
+            }
+        } else if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "authorization" | "proxy-authorization" | "cookie" | "x-api-key"
+        ) {
+            return Err(format!(
+                "sensitive webhook header {name} must use an env:NAME reference"
+            ));
+        }
+        if value.contains('\r') || value.contains('\n') {
+            return Err(format!("newline in webhook header for sink {sink_id}"));
+        }
+    }
+    Ok(())
+}
+
+fn dispatch_exec(
+    executable: &Path,
+    args: &[String],
+    timeout_seconds: u64,
+    environment: &BTreeMap<String, String>,
+    request: &SinkRequest,
+) -> SinkOutcome {
+    let payload = match serde_json::to_vec(request) {
+        Ok(payload) if payload.len() <= MAX_REQUEST_BYTES => payload,
+        Ok(_) => return permanent("request_too_large", "sink request exceeds 64 KiB"),
+        Err(_) => return permanent("request_serialization", "could not serialize sink request"),
+    };
+    let mut command = Command::new(executable);
+    command
+        .args(args)
+        .env_clear()
+        .env("TODOING_PROTOCOL_VERSION", "1")
+        .env("TODOING_DELIVERY_ID", &request.delivery_id)
+        .env("TODOING_IDEMPOTENCY_KEY", &request.idempotency_key)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, reference) in environment {
+        match resolve_env_reference(reference) {
+            Ok(value) => {
+                command.env(key, value);
+            }
+            Err(error) => return permanent("missing_environment", &error),
+        }
+    }
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return permanent(
+                "sink_spawn_failed",
+                &format!("could not start configured executable: {error}"),
+            );
+        }
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return permanent("sink_protocol_error", "sink stdin pipe is unavailable");
+    };
+    if stdin.write_all(&payload).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return transient("sink_stdin_failed", "could not write request to sink");
+    }
+    drop(stdin);
+
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let stdout_reader = read_bounded(stdout, MAX_RESPONSE_BYTES);
+    let stderr_reader = read_bounded(stderr, MAX_RESPONSE_BYTES);
+    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                timed_out = true;
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            Err(_) => {
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+        }
+    };
+    let stdout = stdout_reader.join().ok().and_then(Result::ok).unwrap_or_default();
+    let _stderr = stderr_reader.join().ok().and_then(Result::ok).unwrap_or_default();
+    if timed_out {
+        return transient("sink_timeout", "configured sink exceeded its timeout");
+    }
+    if stdout.len() > MAX_RESPONSE_BYTES {
+        return permanent("sink_response_too_large", "sink response exceeds 16 KiB");
+    }
+    let Some(status) = status else {
+        return transient("sink_wait_failed", "could not collect sink process status");
+    };
+    if !status.success() {
+        let code = status.code().unwrap_or(-1);
+        return if (64..=69).contains(&code) {
+            permanent("sink_rejected", &format!("sink exited with permanent code {code}"))
+        } else {
+            transient("sink_process_failed", &format!("sink exited with code {code}"))
+        };
+    }
+    if stdout.is_empty() {
+        return SinkOutcome::Success;
+    }
+    let response: ExecResponse = match serde_json::from_slice(&stdout) {
+        Ok(response) => response,
+        Err(_) => return permanent("invalid_sink_response", "sink returned invalid JSON"),
+    };
+    match response.outcome.as_str() {
+        "success" => SinkOutcome::Success,
+        "transient_failure" => transient(
+            response.error_code.as_deref().unwrap_or("sink_transient_failure"),
+            response.diagnostic.as_deref().unwrap_or("sink reported a transient failure"),
+        ),
+        "permanent_failure" => permanent(
+            response.error_code.as_deref().unwrap_or("sink_permanent_failure"),
+            response.diagnostic.as_deref().unwrap_or("sink rejected the delivery"),
+        ),
+        _ => permanent("invalid_sink_outcome", "sink returned an unknown outcome"),
+    }
+}
+
+fn read_bounded<R>(reader: R, limit: usize) -> thread::JoinHandle<Result<Vec<u8>, std::io::Error>>
+where
+    R: Read + Send + 'static,
+{
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        reader.take((limit + 1) as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    })
+}
+
+fn dispatch_webhook(
+    url: &str,
+    allowed_hosts: &[String],
+    timeout_seconds: u64,
+    headers: &BTreeMap<String, String>,
+    request: &SinkRequest,
+) -> SinkOutcome {
+    let parsed = match Url::parse(url) {
+        Ok(parsed) => parsed,
+        Err(_) => return permanent("invalid_webhook_url", "configured webhook URL is invalid"),
+    };
+    let Some(host) = parsed.host_str() else {
+        return permanent("invalid_webhook_host", "configured webhook URL has no host");
+    };
+    if !allowed_hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    {
+        return permanent("webhook_host_not_allowlisted", "webhook host is not allowlisted");
+    }
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addresses = match resolve_public_addresses(host, port) {
+        Ok(addresses) => addresses,
+        Err(error) => return permanent("webhook_address_rejected", &error),
+    };
+    let client = match Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(timeout_seconds))
+        .no_proxy()
+        .resolve_to_addrs(host, &addresses)
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => return permanent("webhook_client_config", "could not configure webhook client"),
+    };
+    let mut builder = client
+        .post(parsed)
+        .header(CONTENT_TYPE, "application/json");
+    for (name, value) in headers {
+        let value = match resolve_header_value(value) {
+            Ok(value) => value,
+            Err(error) => return permanent("missing_environment", &error),
+        };
+        let name = match HeaderName::from_bytes(name.as_bytes()) {
+            Ok(name) => name,
+            Err(_) => return permanent("invalid_header", "configured webhook header is invalid"),
+        };
+        let value = match HeaderValue::from_str(&value) {
+            Ok(value) => value,
+            Err(_) => return permanent("invalid_header", "configured webhook header value is invalid"),
+        };
+        builder = builder.header(name, value);
+    }
+    let mut response = match builder.json(request).send() {
+        Ok(response) => response,
+        Err(error) if error.is_timeout() || error.is_connect() => {
+            return transient("webhook_transport", "webhook transport failed");
+        }
+        Err(_) => return transient("webhook_request_failed", "webhook request failed"),
+    };
+    let status = response.status();
+    let mut body = Vec::new();
+    if response
+        .by_ref()
+        .take((MAX_RESPONSE_BYTES + 1) as u64)
+        .read_to_end(&mut body)
+        .is_err()
+        || body.len() > MAX_RESPONSE_BYTES
+    {
+        return transient("webhook_response_read", "webhook response could not be read safely");
+    }
+    if status.is_success() {
+        SinkOutcome::Success
+    } else if status.as_u16() == 429 || status.is_server_error() {
+        transient(
+            &format!("http_{}", status.as_u16()),
+            "webhook returned a retryable HTTP status",
+        )
+    } else {
+        permanent(
+            &format!("http_{}", status.as_u16()),
+            "webhook rejected the delivery",
+        )
+    }
+}
+
+fn resolve_public_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+    let addresses = if let Ok(ip) = host.parse::<IpAddr>() {
+        vec![SocketAddr::new(ip, port)]
+    } else {
+        (host, port)
+            .to_socket_addrs()
+            .map_err(|error| format!("webhook DNS resolution failed: {error}"))?
+            .collect::<Vec<_>>()
+    };
+    if addresses.is_empty() {
+        return Err("webhook host resolved to no addresses".into());
+    }
+    if addresses.iter().any(|address| !is_public_ip(address.ip())) {
+        return Err("webhook host resolves to a private or reserved address".into());
+    }
+    Ok(addresses)
+}
+
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => is_public_ipv4(ip),
+        IpAddr::V6(ip) => is_public_ipv6(ip),
+    }
+}
+
+fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    let in_range = |network: [u8; 4], mask: u8| {
+        let mask_value = u32::MAX << (32 - mask);
+        (u32::from(ip) & mask_value) == (u32::from(Ipv4Addr::from(network)) & mask_value)
+    };
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_unspecified()
+        || octets[0] == 0
+        || octets[0] >= 240
+        || in_range([100, 64, 0, 0], 10)
+        || in_range([192, 0, 0, 0], 24)
+        || in_range([192, 0, 2, 0], 24)
+        || in_range([198, 18, 0, 0], 15)
+        || in_range([198, 51, 100, 0], 24)
+        || in_range([203, 0, 113, 0], 24))
+}
+
+fn is_public_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(mapped) = ip.to_ipv4_mapped() {
+        return is_public_ipv4(mapped);
+    }
+    let segments = ip.segments();
+    !(ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_unicast_link_local()
+        || ip.is_unique_local()
+        || (segments[0] & 0xffc0) == 0x2000 && segments[0] == 0x2001 && segments[1] == 0x0db8
+        || segments[0] == 0x2002
+        || segments[0] == 0x0064 && segments[1] == 0xff9b)
+}
+
+fn resolve_env_reference(reference: &str) -> Result<String, String> {
+    let name = reference
+        .strip_prefix("env:")
+        .ok_or_else(|| "secret values must use env:NAME references".to_string())?;
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        return Err("invalid environment variable reference".into());
+    }
+    std::env::var(name).map_err(|_| format!("required environment variable {name} is missing"))
+}
+
+fn resolve_header_value(value: &str) -> Result<String, String> {
+    if value.starts_with("env:") {
+        resolve_env_reference(value)
+    } else {
+        Ok(value.to_string())
+    }
+}
+
+fn transient(error_code: &str, diagnostic: &str) -> SinkOutcome {
+    SinkOutcome::Failure {
+        classification: SinkFailureClass::Transient,
+        error_code: truncate(error_code, 128),
+        diagnostic: truncate(diagnostic, 2048),
+    }
+}
+
+fn permanent(error_code: &str, diagnostic: &str) -> SinkOutcome {
+    SinkOutcome::Failure {
+        classification: SinkFailureClass::Permanent,
+        error_code: truncate(error_code, 128),
+        diagnostic: truncate(diagnostic, 2048),
+    }
+}
+
+fn truncate(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_string();
+    }
+    let mut end = max_bytes;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_private_and_reserved_ip_ranges() {
+        for value in [
+            "0.1.2.3",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "192.0.2.1",
+            "198.18.0.1",
+            "203.0.113.1",
+            "240.0.0.1",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "2001:db8::1",
+            "2002::1",
+        ] {
+            assert!(!is_public_ip(value.parse().unwrap()), "{value} must be blocked");
+        }
+        assert!(is_public_ip("1.1.1.1".parse().unwrap()));
+        assert!(is_public_ip("2606:4700:4700::1111".parse().unwrap()));
+    }
+
+    #[test]
+    fn webhook_requires_https_and_exact_host_allowlist() {
+        assert!(
+            validate_webhook_config(
+                "http://example.com/hook",
+                &["example.com".into()],
+                10,
+                &BTreeMap::new(),
+                "test"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_webhook_config(
+                "https://example.com/hook",
+                &["other.example".into()],
+                10,
+                &BTreeMap::new(),
+                "test"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_webhook_config(
+                "https://example.com/hook",
+                &["example.com".into()],
+                10,
+                &BTreeMap::new(),
+                "test"
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn sensitive_webhook_headers_must_reference_environment() {
+        let headers = BTreeMap::from([("Authorization".into(), "Bearer literal-secret".into())]);
+        assert!(
+            validate_webhook_config(
+                "https://example.com/hook",
+                &["example.com".into()],
+                10,
+                &headers,
+                "test"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn unknown_sink_id_is_permanent_and_does_not_fall_back_to_a_command() {
+        let registry = SinkRegistry {
+            version: 1,
+            allowed_executables: Vec::new(),
+            sinks: Vec::new(),
+        };
+        let request = SinkRequest {
+            protocol_version: 1,
+            delivery_id: "delivery-1".into(),
+            idempotency_key: "key-1".into(),
+            alarm_id: "alarm-1".into(),
+            occurrence_id: None,
+            recipient_key: "recipient-1".into(),
+            scheduled_at: "2026-01-01T10:00:00Z".into(),
+            recipient_snapshot: serde_json::json!({"sink_id":"not-configured"}),
+        };
+        assert!(matches!(
+            registry.dispatch(&request),
+            SinkOutcome::Failure {
+                classification: SinkFailureClass::Permanent,
+                ..
+            }
+        ));
+    }
+}
