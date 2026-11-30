@@ -452,24 +452,13 @@ mod tests {
             .into_iter()
             .map(|handle| handle.join().unwrap())
             .collect::<Vec<_>>();
-        let recovered: usize = store
-            .connection()
-            .unwrap()
-            .query_row(
-                "SELECT COUNT(*) FROM recovery_missed_deliveries",
-                [],
-                |row| row.get(0),
-            )
+        let pending_summaries = store
+            .claim_recovery_batches(recovery_time, 10, Duration::from_secs(60))
             .unwrap();
-        let summaries: usize = store
-            .connection()
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM recovery_batches", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(recovered, 1);
-        assert_eq!(summaries, 1);
+        assert_eq!(pending_summaries.claimed.len(), 1);
+        let summary: Value =
+            serde_json::from_str(&pending_summaries.claimed[0].summary_json).unwrap();
+        assert_eq!(summary["count"], 1);
         assert_eq!(
             reports
                 .iter()

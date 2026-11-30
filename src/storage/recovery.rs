@@ -523,10 +523,9 @@ mod tests {
         let first_claim = first.claimed[0].clone();
         assert_eq!(first_claim.idempotency_key, "stable-key");
         assert!(
-            store
+            !store
                 .complete_recovery_batch_claim(&first_claim, end + chrono::Duration::seconds(31))
                 .unwrap()
-                == false
         );
 
         let reclaimed = store
@@ -543,10 +542,9 @@ mod tests {
         assert_eq!(second.idempotency_key, first_claim.idempotency_key);
         assert_ne!(second.claim_token, first_claim.claim_token);
         assert!(
-            store
+            !store
                 .complete_recovery_batch_claim(&first_claim, end + chrono::Duration::seconds(32))
                 .unwrap()
-                == false
         );
         assert!(
             store
