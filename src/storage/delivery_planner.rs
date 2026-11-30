@@ -24,6 +24,8 @@ struct Alarm {
 }
 
 #[derive(Clone, Debug)]
+type ResolvedBounds = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 struct SourceTimes {
     occurrence_id: Option<String>,
     start: Option<DateTime<Utc>>,
@@ -372,7 +374,7 @@ fn resolve_bounds(
     end_at: Option<&str>,
     start_date: Option<&str>,
     end_date: Option<&str>,
-) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), StoreError> {
+) -> Result<ResolvedBounds, StoreError> {
     if all_day {
         return Ok((
             start_date
