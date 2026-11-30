@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:todoing:api:v1:operations",
   "title": "Todoing API v1 per-operation request schemas",
   "oneOf": [
     {
@@ -247,7 +246,6 @@
       "additionalProperties": false
     },
     "api_capabilities": {
-      "$id": "urn:todoing:api:v1:operation:api.capabilities",
       "title": "Todoing API v1 request: api.capabilities",
       "type": "object",
       "required": [
@@ -299,7 +297,6 @@
       "additionalProperties": false
     },
     "store_init": {
-      "$id": "urn:todoing:api:v1:operation:store.init",
       "title": "Todoing API v1 request: store.init",
       "type": "object",
       "required": [
@@ -370,7 +367,6 @@
       "additionalProperties": false
     },
     "store_migrate": {
-      "$id": "urn:todoing:api:v1:operation:store.migrate",
       "title": "Todoing API v1 request: store.migrate",
       "type": "object",
       "required": [
@@ -426,7 +422,6 @@
       "additionalProperties": false
     },
     "store_info": {
-      "$id": "urn:todoing:api:v1:operation:store.info",
       "title": "Todoing API v1 request: store.info",
       "type": "object",
       "required": [
@@ -478,7 +473,6 @@
       "additionalProperties": false
     },
     "store_verify": {
-      "$id": "urn:todoing:api:v1:operation:store.verify",
       "title": "Todoing API v1 request: store.verify",
       "type": "object",
       "required": [
@@ -534,7 +528,6 @@
       "additionalProperties": false
     },
     "store_snapshot": {
-      "$id": "urn:todoing:api:v1:operation:store.snapshot",
       "title": "Todoing API v1 request: store.snapshot",
       "type": "object",
       "required": [
@@ -595,7 +588,6 @@
       "additionalProperties": false
     },
     "store_snapshot_verify": {
-      "$id": "urn:todoing:api:v1:operation:store.snapshot.verify",
       "title": "Todoing API v1 request: store.snapshot.verify",
       "type": "object",
       "required": [
@@ -659,7 +651,6 @@
       "additionalProperties": false
     },
     "store_snapshot_restore": {
-      "$id": "urn:todoing:api:v1:operation:store.snapshot.restore",
       "title": "Todoing API v1 request: store.snapshot.restore",
       "type": "object",
       "required": [
@@ -723,7 +714,6 @@
       "additionalProperties": false
     },
     "task_temporal_set": {
-      "$id": "urn:todoing:api:v1:operation:task.temporal.set",
       "title": "Todoing API v1 request: task.temporal.set",
       "type": "object",
       "required": [
@@ -826,7 +816,6 @@
       "additionalProperties": false
     },
     "alarm_create": {
-      "$id": "urn:todoing:api:v1:operation:alarm.create",
       "title": "Todoing API v1 request: alarm.create",
       "type": "object",
       "required": [
@@ -931,7 +920,6 @@
       "additionalProperties": false
     },
     "alarm_update": {
-      "$id": "urn:todoing:api:v1:operation:alarm.update",
       "title": "Todoing API v1 request: alarm.update",
       "type": "object",
       "required": [
@@ -1036,7 +1024,6 @@
       "additionalProperties": false
     },
     "alarm_get": {
-      "$id": "urn:todoing:api:v1:operation:alarm.get",
       "title": "Todoing API v1 request: alarm.get",
       "type": "object",
       "required": [
@@ -1113,7 +1100,6 @@
       "additionalProperties": false
     },
     "alarm_list": {
-      "$id": "urn:todoing:api:v1:operation:alarm.list",
       "title": "Todoing API v1 request: alarm.list",
       "type": "object",
       "required": [
@@ -1190,7 +1176,6 @@
       "additionalProperties": false
     },
     "delivery_history_list": {
-      "$id": "urn:todoing:api:v1:operation:delivery.history.list",
       "title": "Todoing API v1 request: delivery.history.list",
       "type": "object",
       "required": [
@@ -1261,7 +1246,6 @@
       "additionalProperties": false
     },
     "delivery_retry": {
-      "$id": "urn:todoing:api:v1:operation:delivery.retry",
       "title": "Todoing API v1 request: delivery.retry",
       "type": "object",
       "required": [
@@ -1319,7 +1303,6 @@
       "additionalProperties": false
     },
     "calendar_event_create": {
-      "$id": "urn:todoing:api:v1:operation:calendar.event.create",
       "title": "Todoing API v1 request: calendar.event.create",
       "type": "object",
       "required": [
@@ -1418,7 +1401,6 @@
       "additionalProperties": false
     },
     "calendar_event_update": {
-      "$id": "urn:todoing:api:v1:operation:calendar.event.update",
       "title": "Todoing API v1 request: calendar.event.update",
       "type": "object",
       "required": [
@@ -1517,7 +1499,6 @@
       "additionalProperties": false
     },
     "calendar_event_get": {
-      "$id": "urn:todoing:api:v1:operation:calendar.event.get",
       "title": "Todoing API v1 request: calendar.event.get",
       "type": "object",
       "required": [
@@ -1575,7 +1556,6 @@
       "additionalProperties": false
     },
     "calendar_event_list": {
-      "$id": "urn:todoing:api:v1:operation:calendar.event.list",
       "title": "Todoing API v1 request: calendar.event.list",
       "type": "object",
       "required": [
@@ -1638,7 +1618,6 @@
       "additionalProperties": false
     },
     "calendar_event_cancel": {
-      "$id": "urn:todoing:api:v1:operation:calendar.event.cancel",
       "title": "Todoing API v1 request: calendar.event.cancel",
       "type": "object",
       "required": [
@@ -1696,7 +1675,6 @@
       "additionalProperties": false
     },
     "schedule_agenda": {
-      "$id": "urn:todoing:api:v1:operation:schedule.agenda",
       "title": "Todoing API v1 request: schedule.agenda",
       "type": "object",
       "required": [
@@ -1758,7 +1736,6 @@
       "additionalProperties": false
     },
     "schedule_busy": {
-      "$id": "urn:todoing:api:v1:operation:schedule.busy",
       "title": "Todoing API v1 request: schedule.busy",
       "type": "object",
       "required": [
@@ -1820,7 +1797,6 @@
       "additionalProperties": false
     },
     "schedule_overlaps": {
-      "$id": "urn:todoing:api:v1:operation:schedule.overlaps",
       "title": "Todoing API v1 request: schedule.overlaps",
       "type": "object",
       "required": [
@@ -1921,7 +1897,6 @@
       "additionalProperties": false
     },
     "recurrence_series_create": {
-      "$id": "urn:todoing:api:v1:operation:recurrence.series.create",
       "title": "Todoing API v1 request: recurrence.series.create",
       "type": "object",
       "required": [
@@ -2037,7 +2012,6 @@
       "additionalProperties": false
     },
     "recurrence_series_get": {
-      "$id": "urn:todoing:api:v1:operation:recurrence.series.get",
       "title": "Todoing API v1 request: recurrence.series.get",
       "type": "object",
       "required": [
@@ -2095,7 +2069,6 @@
       "additionalProperties": false
     },
     "recurrence_series_expand": {
-      "$id": "urn:todoing:api:v1:operation:recurrence.series.expand",
       "title": "Todoing API v1 request: recurrence.series.expand",
       "type": "object",
       "required": [
@@ -2165,7 +2138,6 @@
       "additionalProperties": false
     },
     "recurrence_series_edit_preview": {
-      "$id": "urn:todoing:api:v1:operation:recurrence.series.edit.preview",
       "title": "Todoing API v1 request: recurrence.series.edit.preview",
       "type": "object",
       "required": [
@@ -2292,7 +2264,6 @@
       "additionalProperties": false
     },
     "recurrence_series_edit_commit": {
-      "$id": "urn:todoing:api:v1:operation:recurrence.series.edit.commit",
       "title": "Todoing API v1 request: recurrence.series.edit.commit",
       "type": "object",
       "required": [
@@ -2419,7 +2390,6 @@
       "additionalProperties": false
     },
     "recurrence_occurrence_exclude": {
-      "$id": "urn:todoing:api:v1:operation:recurrence.occurrence.exclude",
       "title": "Todoing API v1 request: recurrence.occurrence.exclude",
       "type": "object",
       "required": [
@@ -2477,7 +2447,6 @@
       "additionalProperties": false
     },
     "recurrence_occurrence_override": {
-      "$id": "urn:todoing:api:v1:operation:recurrence.occurrence.override",
       "title": "Todoing API v1 request: recurrence.occurrence.override",
       "type": "object",
       "required": [
@@ -2577,7 +2546,6 @@
       "additionalProperties": false
     },
     "recurrence_occurrence_status_set": {
-      "$id": "urn:todoing:api:v1:operation:recurrence.occurrence.status.set",
       "title": "Todoing API v1 request: recurrence.occurrence.status.set",
       "type": "object",
       "required": [
@@ -2639,7 +2607,6 @@
       "additionalProperties": false
     },
     "task_create": {
-      "$id": "urn:todoing:api:v1:operation:task.create",
       "title": "Todoing API v1 request: task.create",
       "type": "object",
       "required": [
@@ -2712,7 +2679,6 @@
       "additionalProperties": false
     },
     "task_list": {
-      "$id": "urn:todoing:api:v1:operation:task.list",
       "title": "Todoing API v1 request: task.list",
       "type": "object",
       "required": [
@@ -2805,7 +2771,6 @@
       "additionalProperties": false
     },
     "task_get": {
-      "$id": "urn:todoing:api:v1:operation:task.get",
       "title": "Todoing API v1 request: task.get",
       "type": "object",
       "required": [
@@ -2863,7 +2828,6 @@
       "additionalProperties": false
     },
     "task_archive": {
-      "$id": "urn:todoing:api:v1:operation:task.archive",
       "title": "Todoing API v1 request: task.archive",
       "type": "object",
       "required": [
@@ -2921,7 +2885,6 @@
       "additionalProperties": false
     },
     "task_restore": {
-      "$id": "urn:todoing:api:v1:operation:task.restore",
       "title": "Todoing API v1 request: task.restore",
       "type": "object",
       "required": [
@@ -2979,7 +2942,6 @@
       "additionalProperties": false
     },
     "task_update": {
-      "$id": "urn:todoing:api:v1:operation:task.update",
       "title": "Todoing API v1 request: task.update",
       "type": "object",
       "required": [
@@ -3021,7 +2983,7 @@
               "type": "integer"
             },
             "patch": {
-              "$ref": "urn:todoing:api:v1:operations#/$defs/UpdatePatch"
+              "$ref": "/$defs/UpdatePatch"
             }
           },
           "required": [
@@ -3041,7 +3003,6 @@
       "additionalProperties": false
     },
     "task_status_set": {
-      "$id": "urn:todoing:api:v1:operation:task.status.set",
       "title": "Todoing API v1 request: task.status.set",
       "type": "object",
       "required": [
@@ -3103,7 +3064,6 @@
       "additionalProperties": false
     },
     "task_complete": {
-      "$id": "urn:todoing:api:v1:operation:task.complete",
       "title": "Todoing API v1 request: task.complete",
       "type": "object",
       "required": [
@@ -3161,7 +3121,6 @@
       "additionalProperties": false
     },
     "task_cancel": {
-      "$id": "urn:todoing:api:v1:operation:task.cancel",
       "title": "Todoing API v1 request: task.cancel",
       "type": "object",
       "required": [
@@ -3225,7 +3184,6 @@
       "additionalProperties": false
     },
     "task_reopen": {
-      "$id": "urn:todoing:api:v1:operation:task.reopen",
       "title": "Todoing API v1 request: task.reopen",
       "type": "object",
       "required": [
@@ -3289,7 +3247,6 @@
       "additionalProperties": false
     },
     "task_label_add": {
-      "$id": "urn:todoing:api:v1:operation:task.label.add",
       "title": "Todoing API v1 request: task.label.add",
       "type": "object",
       "required": [
@@ -3351,7 +3308,6 @@
       "additionalProperties": false
     },
     "task_label_remove": {
-      "$id": "urn:todoing:api:v1:operation:task.label.remove",
       "title": "Todoing API v1 request: task.label.remove",
       "type": "object",
       "required": [
@@ -3413,7 +3369,6 @@
       "additionalProperties": false
     },
     "task_commit_add": {
-      "$id": "urn:todoing:api:v1:operation:task.commit.add",
       "title": "Todoing API v1 request: task.commit.add",
       "type": "object",
       "required": [
@@ -3475,7 +3430,6 @@
       "additionalProperties": false
     },
     "task_dependency_add": {
-      "$id": "urn:todoing:api:v1:operation:task.dependency.add",
       "title": "Todoing API v1 request: task.dependency.add",
       "type": "object",
       "required": [
@@ -3537,7 +3491,6 @@
       "additionalProperties": false
     },
     "task_dependency_remove": {
-      "$id": "urn:todoing:api:v1:operation:task.dependency.remove",
       "title": "Todoing API v1 request: task.dependency.remove",
       "type": "object",
       "required": [
@@ -3599,7 +3552,6 @@
       "additionalProperties": false
     },
     "task_dependency_list": {
-      "$id": "urn:todoing:api:v1:operation:task.dependency.list",
       "title": "Todoing API v1 request: task.dependency.list",
       "type": "object",
       "required": [
@@ -3657,7 +3609,6 @@
       "additionalProperties": false
     },
     "task_history_list": {
-      "$id": "urn:todoing:api:v1:operation:task.history.list",
       "title": "Todoing API v1 request: task.history.list",
       "type": "object",
       "required": [
@@ -3728,7 +3679,6 @@
       "additionalProperties": false
     },
     "task_version_list": {
-      "$id": "urn:todoing:api:v1:operation:task.version.list",
       "title": "Todoing API v1 request: task.version.list",
       "type": "object",
       "required": [
@@ -3799,7 +3749,6 @@
       "additionalProperties": false
     },
     "task_version_get": {
-      "$id": "urn:todoing:api:v1:operation:task.version.get",
       "title": "Todoing API v1 request: task.version.get",
       "type": "object",
       "required": [
@@ -3861,7 +3810,6 @@
       "additionalProperties": false
     },
     "task_version_compare": {
-      "$id": "urn:todoing:api:v1:operation:task.version.compare",
       "title": "Todoing API v1 request: task.version.compare",
       "type": "object",
       "required": [
@@ -3927,7 +3875,6 @@
       "additionalProperties": false
     },
     "task_version_approve": {
-      "$id": "urn:todoing:api:v1:operation:task.version.approve",
       "title": "Todoing API v1 request: task.version.approve",
       "type": "object",
       "required": [
@@ -3989,7 +3936,6 @@
       "additionalProperties": false
     },
     "task_lock_acquire": {
-      "$id": "urn:todoing:api:v1:operation:task.lock.acquire",
       "title": "Todoing API v1 request: task.lock.acquire",
       "type": "object",
       "required": [
@@ -4047,7 +3993,6 @@
       "additionalProperties": false
     },
     "task_lock_heartbeat": {
-      "$id": "urn:todoing:api:v1:operation:task.lock.heartbeat",
       "title": "Todoing API v1 request: task.lock.heartbeat",
       "type": "object",
       "required": [
@@ -4113,7 +4058,6 @@
       "additionalProperties": false
     },
     "task_lock_release": {
-      "$id": "urn:todoing:api:v1:operation:task.lock.release",
       "title": "Todoing API v1 request: task.lock.release",
       "type": "object",
       "required": [
@@ -4179,7 +4123,6 @@
       "additionalProperties": false
     },
     "task_lock_recover": {
-      "$id": "urn:todoing:api:v1:operation:task.lock.recover",
       "title": "Todoing API v1 request: task.lock.recover",
       "type": "object",
       "required": [
@@ -4237,7 +4180,6 @@
       "additionalProperties": false
     },
     "task_external-ref_add": {
-      "$id": "urn:todoing:api:v1:operation:task.external-ref.add",
       "title": "Todoing API v1 request: task.external-ref.add",
       "type": "object",
       "required": [
@@ -4310,7 +4252,6 @@
       "additionalProperties": false
     },
     "task_external-ref_list": {
-      "$id": "urn:todoing:api:v1:operation:task.external-ref.list",
       "title": "Todoing API v1 request: task.external-ref.list",
       "type": "object",
       "required": [
@@ -4371,7 +4312,6 @@
       "additionalProperties": false
     },
     "task_external-ref_remove": {
-      "$id": "urn:todoing:api:v1:operation:task.external-ref.remove",
       "title": "Todoing API v1 request: task.external-ref.remove",
       "type": "object",
       "required": [
@@ -4433,7 +4373,6 @@
       "additionalProperties": false
     },
     "task_review_add": {
-      "$id": "urn:todoing:api:v1:operation:task.review.add",
       "title": "Todoing API v1 request: task.review.add",
       "type": "object",
       "required": [
@@ -4511,7 +4450,6 @@
       "additionalProperties": false
     },
     "task_review_list": {
-      "$id": "urn:todoing:api:v1:operation:task.review.list",
       "title": "Todoing API v1 request: task.review.list",
       "type": "object",
       "required": [
@@ -4582,7 +4520,6 @@
       "additionalProperties": false
     },
     "task_commit_finalize": {
-      "$id": "urn:todoing:api:v1:operation:task.commit.finalize",
       "title": "Todoing API v1 request: task.commit.finalize",
       "type": "object",
       "required": [
