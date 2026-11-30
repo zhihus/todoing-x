@@ -1,25 +1,31 @@
 ## 1. Tests first
 
-- [ ] Add configuration tests for absent setting (default 1), positive overrides, and invalid values.
-- [ ] Add trusted-actor tests proving Agent vs human role cannot be spoofed through JSON fields; fail closed for unknown roles.
-- [ ] Add capacity-query API contract tests, including empty and occupied stores, no reservation side effect, and secret redaction.
-- [ ] Add agent admission tests for available and exhausted capacity, including explicit `capacity_exceeded` details.
+- [ ] Inspect existing security/ACL implementation and tests; document the actual trust boundary before selecting an identity mechanism.
+- [ ] Add tests proving trusted CLI origin cannot be forged through request fields, environment variables, or CLI arguments.
+- [ ] Add tests distinguishing CLI origin from caller role (Agent versus human/operator).
+- [ ] Add tests proving unknown/unverifiable CLI roles fail closed for Agent-capable mutations.
+- [ ] Add tests proving a CLI caller cannot claim GUI origin or human role to evade Agent enforcement.
+- [ ] Add tests for default capacity 1, positive per-store overrides, and invalid values.
+- [ ] Add capacity-query API contract tests: empty/occupied stores, accurate remaining capacity, no reservation side effect, and secret redaction.
+- [ ] Add Agent admission tests for available/exhausted capacity and structured `capacity_exceeded` details.
 - [ ] Add multi-process race tests proving exactly one winner for the final slot.
-- [ ] Add tests proving every Agent task mutation path requires a valid execution lock/reservation, including when the task is otherwise unlocked.
-- [ ] Add tests proving human UI operations do not consume or get blocked by agent capacity while existing lock ownership remains enforced.
-- [ ] Add lease expiry, recovery grace, fencing, stale-owner, release, heartbeat, and crash/restart capacity-accounting tests.
-- [ ] Add API v1 request/response schema, stable error-code, CLI, and backward-compatibility tests.
+- [ ] Add tests proving every CLI Agent task mutation path requires a valid execution lock/reservation, including when the task is otherwise unlocked.
+- [ ] Add lease expiry, recovery grace, fencing, stale-owner, release, heartbeat, and crash/restart accounting tests.
+- [ ] Add API v1 schema, stable error-code, CLI output, and backward-compatibility tests.
 - [ ] Add SQLite migration and rollback tests preserving existing data and lock generations.
 - [ ] Add Linux and Windows security/ACL and multi-process integration tests.
+- [ ] Record GUI-origin integration as deferred; do not mark GUI authentication, GUI session, or GUI capacity-exemption tests as implemented in this phase.
 
 ## 2. Implementation
 
 - [ ] Resolve the open decisions in `design.md` before selecting public config/API names or recovery semantics.
-- [ ] Implement trusted caller-role propagation using the approved OS trust boundary; do not trust request-supplied role fields.
+- [ ] Implement a trusted client-origin foundation with distinct CLI and reserved GUI origin values; do not trust request-supplied origin/role fields.
+- [ ] Fully implement trusted CLI origin and Agent-versus-human/operator role propagation using a verified local trust boundary.
+- [ ] Keep GUI authentication/session issuance and GUI request integration explicitly out of scope; document the follow-up integration contract.
 - [ ] Add the per-store capacity setting with effective default 1 and validation.
 - [ ] Add the generic read-only capacity query to API v1 (or the explicitly approved API version).
-- [ ] Implement atomic Agent admission integrated with task-lock acquisition.
-- [ ] Require valid admitted execution ownership for all Agent task mutations across API and CLI.
+- [ ] Implement atomic CLI Agent admission integrated with task-lock acquisition.
+- [ ] Require valid admitted execution ownership for all CLI Agent task mutations across API and CLI.
 - [ ] Add the stable `capacity_exceeded` response and update all API/CLI contracts.
 - [ ] Add additive SQLite/config migration only if required by the selected representation; preserve all existing data and lock/fencing state.
 - [ ] Update user and consumer documentation without introducing Manifest-specific behavior into Todoing.
@@ -29,9 +35,19 @@
 - [ ] Run OpenSpec validation.
 - [ ] Run formatting, Clippy, and the complete Rust test suite.
 - [ ] Run Linux and Windows CI, including multi-process capacity races and lock recovery.
-- [ ] Verify the API capacity query is store-scoped and does not reserve capacity.
-- [ ] Verify direct JSON API and CLI calls cannot bypass Agent admission.
-- [ ] Verify human operations remain exempt.
+- [ ] Verify trusted CLI origin and caller role cannot be spoofed, including when GUI and CLI share an OS account.
+- [ ] Verify capacity query is store-scoped, informational, and does not reserve capacity.
+- [ ] Verify direct JSON API and CLI calls cannot bypass CLI Agent admission.
+- [ ] Verify default 1 and explicit per-store override.
 - [ ] Verify old stores without the setting use default 1 without data loss.
+- [ ] Verify GUI integration remains explicitly deferred and is not represented as delivered.
 - [ ] Synchronize main capability specs only after implementation and verification are complete.
 - [ ] Archive this change only after all implementation and verification tasks are complete.
+
+## 4. Deferred follow-up: GUI integration
+
+- [ ] Design and implement trusted GUI-origin authentication/session propagation, distinct from CLI even under the same OS account.
+- [ ] Connect GUI requests to the trusted origin model.
+- [ ] Ensure authenticated human GUI operations remain unrestricted by Agent capacity and do not consume Agent slots.
+- [ ] Preserve existing task-lock ownership and read/write isolation for GUI operations.
+- [ ] Add GUI security, impersonation, and multi-task human-work integration tests.
