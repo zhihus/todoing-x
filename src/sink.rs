@@ -854,8 +854,17 @@ mod tests {
         let (executable, args) = if cfg!(windows) {
             let system_root = std::env::var("SystemRoot").unwrap();
             (
-                PathBuf::from(system_root).join("System32").join("cmd.exe"),
-                vec!["/C".into(), "ping -n 4 127.0.0.1 > NUL".into()],
+                PathBuf::from(system_root)
+                    .join("System32")
+                    .join("WindowsPowerShell")
+                    .join("v1.0")
+                    .join("powershell.exe"),
+                vec![
+                    "-NoProfile".into(),
+                    "-NonInteractive".into(),
+                    "-Command".into(),
+                    "Start-Sleep -Seconds 3".into(),
+                ],
             )
         } else {
             let executable = ["/usr/bin/sleep", "/bin/sleep"]
