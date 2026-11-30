@@ -51,7 +51,7 @@ pub fn current_os_principal() -> Result<String, String> {
     }
     #[cfg(windows)]
     {
-        windows_current_sid()
+        current_windows_sid()
     }
     #[cfg(not(any(unix, windows)))]
     {

@@ -750,7 +750,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             return Err(ApiError { code: "auth.store_acl_invalid", message, retryable: false, details: json!({}) });
         }
         if let Err(message) = crate::security::authorize_operation(root, &request.operation) {
-            crate::security::record_denial(root, &request.operation, &message);
+            crate::security::record_denial(root, "api", &request.operation, &message);
             let code = if message.starts_with("auth.permission_denied") {
                 "auth.permission_denied"
             } else if message.starts_with("auth.operation_not_authorized") {
