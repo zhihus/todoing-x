@@ -231,12 +231,14 @@ struct AlarmWriteArgs {
     trigger_at: Option<String>,
     #[serde(default)]
     offset_seconds: Option<i64>,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_alarm_enabled")]
     enabled: bool,
     #[serde(default = "default_busy_policy")]
     busy_policy: String,
     recipients: Vec<AlarmRecipientInput>,
 }
+
+fn default_alarm_enabled() -> bool { true }
 
 fn default_busy_policy() -> String { "deliver".into() }
 
