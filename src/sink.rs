@@ -293,6 +293,20 @@ fn validate_webhook_config(
     for (name, value) in headers {
         HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| format!("invalid header name for sink {sink_id}"))?;
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "host"
+                | "content-type"
+                | "content-length"
+                | "transfer-encoding"
+                | "connection"
+                | "proxy-connection"
+                | "te"
+                | "trailer"
+                | "upgrade"
+        ) {
+            return Err(format!("header {name} is controlled by the webhook adapter"));
+        }
         if value.starts_with("env:") {
             if value.len() <= 4 {
                 return Err(format!("empty environment reference for sink {sink_id}"));
@@ -320,7 +334,10 @@ fn dispatch_exec(
     request: &SinkRequest,
 ) -> SinkOutcome {
     let payload = match serde_json::to_vec(request) {
-        Ok(payload) if payload.len() <= MAX_REQUEST_BYTES => payload,
+        Ok(mut payload) if payload.len() < MAX_REQUEST_BYTES => {
+            payload.push(b'\\n');
+            payload
+        },
         Ok(_) => return permanent("request_too_large", "sink request exceeds 64 KiB"),
         Err(_) => return permanent("request_serialization", "could not serialize sink request"),
     };
@@ -334,6 +351,11 @@ fn dispatch_exec(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if cfg!(windows) {
+        if let Ok(system_root) = std::env::var("SystemRoot") {
+            command.env("SystemRoot", system_root);
+        }
+    }
     for (key, reference) in environment {
         match resolve_env_reference(reference) {
             Ok(value) => {
@@ -489,7 +511,10 @@ fn dispatch_webhook(
     let port = parsed.port_or_known_default().unwrap_or(443);
     let addresses = match resolve_public_addresses(host, port) {
         Ok(addresses) => addresses,
-        Err(error) if error.starts_with("webhook DNS resolution failed") => {
+        Err(error)
+            if error.starts_with("webhook DNS resolution failed")
+                || error == "webhook host resolved to no addresses" =>
+        {
             return transient("webhook_dns", &error);
         }
         Err(error) => return permanent("webhook_address_rejected", &error),
@@ -613,6 +638,7 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
         || in_range([100, 64, 0, 0], 10)
         || in_range([192, 0, 0, 0], 24)
         || in_range([192, 0, 2, 0], 24)
+        || in_range([192, 88, 99, 0], 24)
         || in_range([198, 18, 0, 0], 15)
         || in_range([198, 51, 100, 0], 24)
         || in_range([203, 0, 113, 0], 24))
@@ -623,6 +649,9 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
         return is_public_ipv4(mapped);
     }
     let segments = ip.segments();
+    if (segments[0] & 0xe000) != 0x2000 {
+        return false;
+    }
     !(ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
@@ -764,6 +793,52 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn allowlisted_command_sink_executes_without_implicit_shell() {
+        if !cfg!(windows) && !cfg!(target_os = "linux") {
+            return;
+        }
+        let (executable, args) = if cfg!(windows) {
+            let system_root = std::env::var("SystemRoot").unwrap();
+            (
+                PathBuf::from(system_root).join("System32").join("cmd.exe"),
+                vec!["/C".into(), "set /p line= & exit /b 0".into()],
+            )
+        } else {
+            let executable = ["/usr/bin/dd", "/bin/dd"]
+                .iter()
+                .map(PathBuf::from)
+                .find(|path| path.is_file())
+                .unwrap();
+            (executable, vec!["of=/dev/null".into(), "status=none".into()])
+        };
+        let executable = executable.canonicalize().unwrap();
+        let registry = SinkRegistry {
+            version: 1,
+            allowed_executables: vec![executable.clone()],
+            sinks: vec![SinkConfig::Exec {
+                id: "local".into(),
+                executable,
+                args,
+                timeout_seconds: 10,
+                environment: BTreeMap::new(),
+                enabled: true,
+            }],
+        };
+        registry.validate().unwrap();
+        let request = SinkRequest {
+            protocol_version: 1,
+            delivery_id: "delivery-1".into(),
+            idempotency_key: "key-1".into(),
+            alarm_id: "alarm-1".into(),
+            occurrence_id: None,
+            recipient_key: "recipient-1".into(),
+            scheduled_at: "2026-01-01T10:00:00Z".into(),
+            recipient_snapshot: serde_json::json!({"sink_id":"local"}),
+        };
+        assert_eq!(registry.dispatch(&request), SinkOutcome::Success);
     }
 
     #[test]
