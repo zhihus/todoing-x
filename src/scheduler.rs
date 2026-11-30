@@ -37,9 +37,10 @@ pub fn run_tick(
     recovery_threshold: Duration,
     plan_only: bool,
 ) -> Result<TickReport, String> {
-    if limit == 0 || lease < Duration::from_secs(10) || lease > Duration::from_secs(600) {
+    if limit == 0 || lease < Duration::from_secs(10) || lease > Duration::from_secs(600)
+        || recovery_threshold.is_zero() || recovery_threshold > Duration::from_secs(604_800) {
         return Err(
-            "tick limit must be positive and lease must be between 10 and 600 seconds".into(),
+            "tick limit must be positive, lease must be 10..=600 seconds, and recovery threshold must be 1..=604800 seconds".into(),
         );
     }
     let timezone_id = read_project_timezone(project_root)

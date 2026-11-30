@@ -37,7 +37,7 @@ Each logical alarm-occurrence-recipient delivery MUST have a stable idempotency 
 
 ### Requirement: Process due reminders durably and safely
 
-The system MUST provide a tick operation that plans due occurrences, evaluates policies, claims due deliveries atomically, dispatches outside database write transactions and records results durably. Repeated or concurrent ticks MUST NOT create duplicate logical deliveries or allow stale claims to overwrite newer results.
+The system MUST provide a tick operation that plans due occurrences, evaluates policies, claims due deliveries atomically, dispatches outside database write transactions and records results durably. A configurable recovery threshold (CLI `--recovery-threshold-seconds`, default 600 seconds) distinguishes routine scheduling delay from downtime: gaps at or below the threshold MUST leave due deliveries eligible for normal individual dispatch; only gaps strictly greater than the threshold enter recovery-summary processing. Repeated or concurrent ticks MUST NOT create duplicate logical deliveries or allow stale claims to overwrite newer results.
 
 #### Scenario: Run tick after downtime
 
@@ -54,7 +54,7 @@ The system MUST provide a tick operation that plans due occurrences, evaluates p
 
 ### Requirement: Send a missed-reminder recovery summary
 
-After scheduler recovery from downtime, the system MUST send one separate summary message per affected recipient for missed reminders between the last successful tick and the current tick. The summary MUST state the number of missed reminders and their reasons. Individual missed reminder records MUST remain available in the audit log. The recovery summary MUST itself be durably tracked and idempotent; retries after an ambiguous or failed summary delivery MUST reuse the same logical summary identity.
+After scheduler recovery from downtime (a tick gap strictly greater than the configured recovery threshold), the system MUST send one separate summary message per affected recipient for missed reminders between the last successful tick and the current tick. The summary MUST state the number of missed reminders and their reasons. Individual missed reminder records MUST remain available in the audit log. The recovery summary MUST itself be durably tracked and idempotent; retries after an ambiguous or failed summary delivery MUST reuse the same logical summary identity.
 
 #### Scenario: Summarize missed reminders
 

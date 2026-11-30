@@ -160,30 +160,34 @@ mod tests {
         ).unwrap();
         connection.execute(
             r#"INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
-             VALUES ('a','r1','{"sink_id":"local"}',?1)"#,
+             VALUES ('a','r1','{"sink_id":"local"}',?1), ('a','r2','{"sink_id":"local"}',?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         connection.execute(
             r#"INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
              VALUES ('d1','a','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1),
                     ('d2','a','r1','{"sink_id":"local"}','k2','pending','2026-01-01T11:00:00Z','c2',0,?1,?1),
-                    ('d3','a','r1','{"sink_id":"local"}','k3','pending','2026-01-01T10:00:00Z','c3',0,?1,?1)"#,
+                    ('d3','a','r1','{"sink_id":"local"}','k3','pending','2026-01-01T10:00:00Z','c3',0,?1,?1),
+                    ('d4','a','r2','{"sink_id":"local"}','k4','pending','2026-01-01T10:45:00Z','c4',0,?1,?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         drop(connection);
 
         let result = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
         assert!(result.watermark_advanced);
-        assert_eq!(result.missed, 2);
-        assert_eq!(result.batches.len(), 1);
-        let summary: Value = serde_json::from_str(&result.batches[0].summary_json).unwrap();
-        assert_eq!(summary["count"], 2);
-        assert_eq!(summary["reasons"]["machine_unavailable"], 2);
+        assert_eq!(result.missed, 3);
+        assert_eq!(result.batches.len(), 2);
+        let summaries = result.batches.iter().map(|batch| {
+            let summary: Value = serde_json::from_str(&batch.summary_json).unwrap();
+            (batch.recipient_key.as_str(), summary["count"].as_u64().unwrap())
+        }).collect::<BTreeMap<_, _>>();
+        assert_eq!(summaries.get("r1"), Some(&2));
+        assert_eq!(summaries.get("r2"), Some(&1));
         let connection = store.connection().unwrap();
         let audited: i64 = connection.query_row("SELECT COUNT(*) FROM recovery_missed_deliveries", [], |row| row.get(0)).unwrap();
-        assert_eq!(audited, 2);
+        assert_eq!(audited, 3);
         let statuses: i64 = connection.query_row("SELECT COUNT(*) FROM deliveries WHERE status='cancelled' AND missed_at IS NOT NULL", [], |row| row.get(0)).unwrap();
-        assert_eq!(statuses, 2);
+        assert_eq!(statuses, 3);
     }
 
     #[test]
@@ -234,13 +238,39 @@ mod tests {
         let start = instant("2026-01-01T10:00:00Z");
         store.prepare_scheduler_tick(start).unwrap();
         store.commit_scheduler_tick(start, start).unwrap();
+
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events(event_id,title,description,start_at,end_at,timezone_id,status,created_at,updated_at)
+             VALUES ('e','E','','2026-01-01T12:00:00Z','2026-01-01T13:00:00Z','UTC','active',?1,?1)",
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO alarms(alarm_id,event_id,trigger_type,trigger_at,enabled,busy_policy,created_at,updated_at)
+             VALUES ('a','e','absolute','2026-01-01T10:30:00Z',1,'deliver',?1,?1)",
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            r#"INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
+             VALUES ('a','r1','{\"sink_id\":\"local\"}',?1)"#,
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            r#"INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
+             VALUES ('d1','a','r1','{\"sink_id\":\"local\"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1)"#,
+            [start.to_rfc3339()],
+        ).unwrap();
+        drop(connection);
+
         let end = instant("2026-01-01T11:00:00Z");
         let first = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
         assert!(first.watermark_advanced);
+        assert_eq!(first.missed, 1);
+        assert_eq!(first.batches.len(), 1);
         let retry = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
         assert!(!retry.watermark_advanced);
         assert!(retry.batches.is_empty());
         let count: i64 = store.connection().unwrap().query_row("SELECT COUNT(*) FROM recovery_batches", [], |row| row.get(0)).unwrap();
-        assert_eq!(count, 0);
+        assert_eq!(count, 1);
     }
 }

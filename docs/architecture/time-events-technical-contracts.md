@@ -309,3 +309,8 @@ Stable error codes for this change:
 Error envelope: `{"api_version":1,"request_id":"uuid","status":"error","error":{"code":"stable.code","message":"safe diagnostic","details":{},"retryable":false}}`. Details MUST be structured and secret-free. `retryable` describes whether repeating the same operation can succeed without changing its input; it does not replace delivery retry classification.
 
 Capability discovery MUST return supported API/schema versions, operations, recurrence grammar/version, configured project timezone, installed holiday dataset coverage/version, sink contract version, platform security status and configured limits. It MUST NOT expose secret values or allowlist paths to unprivileged clients.
+
+
+## 7. Recovery after scheduler downtime
+
+`todoing tick` is one-shot. The caller (cron, service manager, CI runner or another supervisor) owns its cadence. `--recovery-threshold-seconds` controls misfire classification (default 600; valid range 1–604800). Gaps at or below the threshold are routine delay: pending reminders stay eligible for normal dispatch. Only a strictly larger gap is treated as downtime and converts due pending reminders in `(last_successful_tick_at, current_tick_at]` into audited missed records and recipient summaries. Set the threshold above the normal tick cadence and expected jitter. Recovery audit, summary outbox rows and watermark are committed atomically; external sink calls occur only after commit.

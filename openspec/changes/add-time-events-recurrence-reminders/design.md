@@ -179,3 +179,8 @@ Series-level edits use a two-step operation. Preview is read-only; commit is the
 - Commit updates only the series definition and its updated timestamp; it does not update occurrence rows, overrides, EXDATE rows, alarms, deliveries or history rows. The series-definition change itself is recorded in the operation audit in the same transaction.
 - All-day series use local ISO dates and exclusive end dates. Timed series use the original IANA timezone and local wall-clock DTSTART; DST resolution remains the existing gap-forward/first-overlap policy.
 - Every preview and commit is bounded by an explicit half-open date/time window and maximum occurrence count. Commit MUST fail closed if the complete affected set cannot be evaluated within those bounds.
+
+
+## Scheduler recovery policy
+
+`todoing tick` is a one-shot command and does not assume a resident scheduler process. The recovery threshold is explicit and configurable through `--recovery-threshold-seconds`; the default is 600 seconds and accepted values are 1–604800 seconds. A gap at or below the threshold is routine scheduling delay: overdue deliveries remain pending and are eligible for ordinary per-delivery dispatch. A gap strictly greater than the threshold is treated as scheduler downtime: pending deliveries scheduled in the half-open recovery window `(last_successful_tick_at, current_tick_at]` are audited and summarized per recipient instead of being sent individually. The threshold must be adjusted to the deployment's actual tick cadence; the default is a conservative starting policy, not an inferred schedule.
