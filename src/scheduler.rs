@@ -1,12 +1,12 @@
 use crate::sink::{SinkFailureClass, SinkOutcome, SinkRegistry, SinkRequest};
-use todoing::{
-    storage::{DeliveryFailureClassification, Store},
-    timezone::{detect_system_timezone, read_project_timezone},
-};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use std::{path::Path, time::Duration};
+use todoing::{
+    storage::{DeliveryFailureClassification, Store},
+    timezone::{detect_system_timezone, read_project_timezone},
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct TickReport {
@@ -35,7 +35,9 @@ pub fn run_tick(
     plan_only: bool,
 ) -> Result<TickReport, String> {
     if limit == 0 || lease < Duration::from_secs(10) || lease > Duration::from_secs(600) {
-        return Err("tick limit must be positive and lease must be between 10 and 600 seconds".into());
+        return Err(
+            "tick limit must be positive and lease must be between 10 and 600 seconds".into(),
+        );
     }
     let timezone_id = read_project_timezone(project_root)
         .map_err(|error| error.to_string())?
@@ -160,8 +162,8 @@ pub fn run_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use todoing::domain::ProjectId;
     use tempfile::tempdir;
+    use todoing::domain::ProjectId;
 
     #[test]
     fn plan_only_tick_persists_planned_deliveries_and_advances_watermark() {
@@ -188,22 +190,19 @@ mod tests {
         let now = DateTime::parse_from_rfc3339("2026-01-01T09:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        let report = run_tick(
-            &store,
-            root.path(),
-            now,
-            10,
-            Duration::from_secs(120),
-            true,
-        )
-        .unwrap();
+        let report =
+            run_tick(&store, root.path(), now, 10, Duration::from_secs(120), true).unwrap();
         assert_eq!(report.planned_created, 1);
         assert!(report.watermark_advanced);
         assert_eq!(report.claimed, 0);
         let pending: i64 = store
             .connection()
             .unwrap()
-            .query_row("SELECT COUNT(*) FROM deliveries WHERE status='pending'", [], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM deliveries WHERE status='pending'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(pending, 1);
     }

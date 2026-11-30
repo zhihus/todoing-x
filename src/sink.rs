@@ -1,8 +1,8 @@
 use reqwest::{
-    blocking::Client,
-    header::{HeaderName, HeaderValue, CONTENT_TYPE},
-    redirect::Policy,
     Url,
+    blocking::Client,
+    header::{CONTENT_TYPE, HeaderName, HeaderValue},
+    redirect::Policy,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -112,7 +112,10 @@ impl SinkRegistry {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
-            return Err(format!("unsupported sink registry version: {}", self.version));
+            return Err(format!(
+                "unsupported sink registry version: {}",
+                self.version
+            ));
         }
         let mut ids = HashSet::new();
         let allowed = self
@@ -170,7 +173,10 @@ impl SinkRegistry {
             return permanent("missing_sink_id", "recipient snapshot has no sink_id");
         };
         let Some(sink) = self.sinks.iter().find(|sink| sink.id() == sink_id) else {
-            return permanent("unknown_sink", "sink_id is not present in the local allowlist");
+            return permanent(
+                "unknown_sink",
+                "sink_id is not present in the local allowlist",
+            );
         };
         if !sink.enabled() {
             return permanent("sink_disabled", "configured sink is disabled");
@@ -182,26 +188,14 @@ impl SinkRegistry {
                 timeout_seconds,
                 environment,
                 ..
-            } => dispatch_exec(
-                executable,
-                args,
-                *timeout_seconds,
-                environment,
-                request,
-            ),
+            } => dispatch_exec(executable, args, *timeout_seconds, environment, request),
             SinkConfig::Webhook {
                 url,
                 allowed_hosts,
                 timeout_seconds,
                 headers,
                 ..
-            } => dispatch_webhook(
-                url,
-                allowed_hosts,
-                *timeout_seconds,
-                headers,
-                request,
-            ),
+            } => dispatch_webhook(url, allowed_hosts, *timeout_seconds, headers, request),
         }
     }
 }
@@ -230,7 +224,10 @@ fn default_true() -> bool {
 
 fn canonical_executable(path: &Path) -> Result<PathBuf, String> {
     if !path.is_absolute() {
-        return Err(format!("executable path must be absolute: {}", path.display()));
+        return Err(format!(
+            "executable path must be absolute: {}",
+            path.display()
+        ));
     }
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("cannot inspect executable {}: {error}", path.display()))?;
@@ -289,7 +286,9 @@ fn validate_webhook_config(
             .iter()
             .any(|allowed| allowed.to_ascii_lowercase() == host)
     {
-        return Err(format!("webhook host for sink {sink_id} is not allowlisted"));
+        return Err(format!(
+            "webhook host for sink {sink_id} is not allowlisted"
+        ));
     }
     for (name, value) in headers {
         HeaderName::from_bytes(name.as_bytes())
@@ -384,8 +383,16 @@ fn dispatch_exec(
         }
     };
     let stdin_written = stdin_writer.join().ok().and_then(Result::ok).is_some();
-    let stdout = stdout_reader.join().ok().and_then(Result::ok).unwrap_or_default();
-    let _stderr = stderr_reader.join().ok().and_then(Result::ok).unwrap_or_default();
+    let stdout = stdout_reader
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    let _stderr = stderr_reader
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
     if timed_out {
         return transient("sink_timeout", "configured sink exceeded its timeout");
     }
@@ -401,9 +408,15 @@ fn dispatch_exec(
     if !status.success() {
         let code = status.code().unwrap_or(-1);
         return if (64..=69).contains(&code) {
-            permanent("sink_rejected", &format!("sink exited with permanent code {code}"))
+            permanent(
+                "sink_rejected",
+                &format!("sink exited with permanent code {code}"),
+            )
         } else {
-            transient("sink_process_failed", &format!("sink exited with code {code}"))
+            transient(
+                "sink_process_failed",
+                &format!("sink exited with code {code}"),
+            )
         };
     }
     if stdout.is_empty() {
@@ -416,12 +429,24 @@ fn dispatch_exec(
     match response.outcome.as_str() {
         "success" => SinkOutcome::Success,
         "transient_failure" => transient(
-            response.error_code.as_deref().unwrap_or("sink_transient_failure"),
-            response.diagnostic.as_deref().unwrap_or("sink reported a transient failure"),
+            response
+                .error_code
+                .as_deref()
+                .unwrap_or("sink_transient_failure"),
+            response
+                .diagnostic
+                .as_deref()
+                .unwrap_or("sink reported a transient failure"),
         ),
         "permanent_failure" => permanent(
-            response.error_code.as_deref().unwrap_or("sink_permanent_failure"),
-            response.diagnostic.as_deref().unwrap_or("sink rejected the delivery"),
+            response
+                .error_code
+                .as_deref()
+                .unwrap_or("sink_permanent_failure"),
+            response
+                .diagnostic
+                .as_deref()
+                .unwrap_or("sink rejected the delivery"),
         ),
         _ => permanent("invalid_sink_outcome", "sink returned an unknown outcome"),
     }
@@ -456,7 +481,10 @@ fn dispatch_webhook(
         .iter()
         .any(|allowed| allowed.eq_ignore_ascii_case(host))
     {
-        return permanent("webhook_host_not_allowlisted", "webhook host is not allowlisted");
+        return permanent(
+            "webhook_host_not_allowlisted",
+            "webhook host is not allowlisted",
+        );
     }
     let port = parsed.port_or_known_default().unwrap_or(443);
     let addresses = match resolve_public_addresses(host, port) {
@@ -474,11 +502,14 @@ fn dispatch_webhook(
         .build()
     {
         Ok(client) => client,
-        Err(_) => return permanent("webhook_client_config", "could not configure webhook client"),
+        Err(_) => {
+            return permanent(
+                "webhook_client_config",
+                "could not configure webhook client",
+            );
+        }
     };
-    let mut builder = client
-        .post(parsed)
-        .header(CONTENT_TYPE, "application/json");
+    let mut builder = client.post(parsed).header(CONTENT_TYPE, "application/json");
     for (name, value) in headers {
         let value = match resolve_header_value(value) {
             Ok(value) => value,
@@ -490,7 +521,12 @@ fn dispatch_webhook(
         };
         let value = match HeaderValue::from_str(&value) {
             Ok(value) => value,
-            Err(_) => return permanent("invalid_header", "configured webhook header value is invalid"),
+            Err(_) => {
+                return permanent(
+                    "invalid_header",
+                    "configured webhook header value is invalid",
+                );
+            }
         };
         builder = builder.header(name, value);
     }
@@ -510,7 +546,10 @@ fn dispatch_webhook(
         .is_err()
         || body.len() > MAX_RESPONSE_BYTES
     {
-        return transient("webhook_response_read", "webhook response could not be read safely");
+        return transient(
+            "webhook_response_read",
+            "webhook response could not be read safely",
+        );
     }
     if status.is_success() {
         SinkOutcome::Success
@@ -664,7 +703,10 @@ mod tests {
             "2001:db8::1",
             "2002::1",
         ] {
-            assert!(!is_public_ip(value.parse().unwrap()), "{value} must be blocked");
+            assert!(
+                !is_public_ip(value.parse().unwrap()),
+                "{value} must be blocked"
+            );
         }
         assert!(is_public_ip("1.1.1.1".parse().unwrap()));
         assert!(is_public_ip("2606:4700:4700::1111".parse().unwrap()));
