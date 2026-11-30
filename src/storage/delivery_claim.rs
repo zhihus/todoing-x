@@ -96,7 +96,18 @@ impl Store {
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
-        for (delivery_id, cycle_id, attempt_count, started_at, delivery_kind, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json) in &expired_claims {
+        for (
+            delivery_id,
+            cycle_id,
+            attempt_count,
+            started_at,
+            delivery_kind,
+            alarm_id,
+            occurrence_id,
+            recipient_key,
+            recipient_snapshot_json,
+        ) in &expired_claims
+        {
             if *attempt_count > 0 {
                 transaction.execute(
                     "INSERT OR IGNORE INTO delivery_attempts(
@@ -492,7 +503,6 @@ fn enqueue_fallback_delivery(
     Ok(())
 }
 
-
 fn retry_at_after_failure(attempt_count: i64, failed_at: DateTime<Utc>) -> Option<String> {
     let delay = RETRY_BACKOFF_MINUTES.get(usize::try_from(attempt_count - 1).ok()?)?;
     Some(
@@ -858,7 +868,9 @@ mod tests {
             )
             .unwrap();
         let attempts: i64 = connection
-            .query_row("SELECT COUNT(*) FROM delivery_attempts", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM delivery_attempts", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(total, 2);
         assert_eq!(fallback_count, 1);
