@@ -1154,12 +1154,13 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "holiday_coverage": holiday_coverage,
                 "sink_contract": {"version": null, "status": "not_implemented"},
                 "platform_security": {
-                    "actor_identity": "request_body_untrusted",
+                    "idempotency_actor_identity": "os_process_identity",
+                    "audit_actor_identity": "request_body_untrusted",
                     "os_acl": "not_enforced"
                 },
                 "features": {
                     "request_idempotency": true,
-                    "idempotency_scope": "project_actor_operation_request_id",
+                    "idempotency_scope": "project_os_actor_operation_request_id",
                     "delivery_history": true,
                     "manual_delivery_retry": true,
                     "structured_needs_input": false,
