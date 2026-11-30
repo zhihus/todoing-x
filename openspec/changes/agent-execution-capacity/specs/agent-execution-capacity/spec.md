@@ -113,11 +113,18 @@ A successful capacity query MUST NOT be treated as an admission grant.
 
 ### Requirement: No agent mutation bypass
 
-An Agent MUST NOT mutate a task unless it owns a valid, unexpired execution lock/reservation for that task.
+An Agent MUST NOT mutate an existing task unless it owns a valid, unexpired execution lock/reservation for that task. Creating a task record is not itself execution and does not consume capacity; an Agent MUST acquire an execution lock before doing work on the created task. A workflow status label alone MUST NOT be treated as an execution reservation.
 
 This requirement MUST apply to every task mutation path exposed through the JSON API and CLI, including status changes, completion, cancellation, labels, dependencies, references, reviews, commits, archive, and restore where applicable.
 
 Read-only operations MUST NOT consume capacity, subject to existing task-lock read exclusion.
+
+#### Scenario: Agent creates a task record without starting execution
+
+- **WHEN** an Agent creates a task record without acquiring an execution lock
+- **THEN** the task is created according to normal task-creation rules
+- **AND** no agent execution slot is consumed
+- **AND** the Agent cannot perform subsequent task-scoped work mutations until it acquires an execution lock
 
 #### Scenario: Agent tries to mutate an unlocked task
 
