@@ -23,7 +23,7 @@ For initialized stores, mutating requests with a `request_id` are scoped by `pro
 
 The processing claim is deliberately fail-closed. If the operation returns an error, or the process terminates after the claim is committed but before a final response is stored, the same request ID remains blocked with `request_in_progress`; the system will not blindly repeat a possibly completed mutation. This state requires operator investigation. The original error is returned to the first caller but is not cached for replay.
 
-`store.init` is the one-time bootstrap operation and is not recorded in the request ledger because the ledger is created with the store itself. It remains protected by the store's atomic create/no-overwrite behavior.
+`store.init` and `store.migrate` are bootstrap operations and are not recorded in the request ledger: `store.init` creates the ledger, while `store.migrate` can run before an initialized store exists. Both rely on their own atomic initialization/migration and backup protections.
 
 ## Capability discovery
 
