@@ -289,29 +289,34 @@ fn schema_v13_persists_immutable_delivery_recipient_snapshot() {
     assert_eq!(store.verify().unwrap().schema_version, 15);
 }
 
-
 #[test]
 fn schema_v15_supports_explicit_fallback_delivery_identity() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
     let connection = store.connection().unwrap();
-    let kind: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='delivery_kind'",
-        [],
-        |row| row.get(0),
-    ).unwrap();
-    let parent: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='parent_delivery_id'",
-        [],
-        |row| row.get(0),
-    ).unwrap();
+    let kind: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='delivery_kind'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let parent: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='parent_delivery_id'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(kind, 1);
     assert_eq!(parent, 1);
-    let fallback_index: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_deliveries_fallback_parent'",
-        [],
-        |row| row.get(0),
-    ).unwrap();
+    let fallback_index: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_deliveries_fallback_parent'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(fallback_index, 1);
     assert_eq!(store.verify().unwrap().schema_version, 15);
 }
