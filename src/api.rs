@@ -734,6 +734,98 @@ fn valid_mutation_request_id(value: &str) -> bool {
         && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
 }
 
+#[cfg(unix)]
+fn os_actor_identity() -> Result<String, &'static str> {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    Ok(format!("uid:{}", unsafe { geteuid() }))
+}
+
+#[cfg(windows)]
+fn os_actor_identity() -> Result<String, &'static str> {
+    use std::{ffi::c_void, mem::size_of, ptr, slice};
+
+    #[repr(C)]
+    struct SidAndAttributes {
+        sid: *mut c_void,
+        attributes: u32,
+    }
+    #[repr(C)]
+    struct TokenUser {
+        user: SidAndAttributes,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(
+            token: *mut c_void,
+            information_class: i32,
+            information: *mut c_void,
+            information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+        fn ConvertSidToStringSidW(sid: *mut c_void, string_sid: *mut *mut u16) -> i32;
+    }
+
+    let mut token = ptr::null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), 0x0008, &mut token) } == 0 {
+        return Err("OpenProcessToken failed");
+    }
+    let result = (|| {
+        let mut required = 0u32;
+        unsafe {
+            GetTokenInformation(token, 1, ptr::null_mut(), 0, &mut required);
+        }
+        if required == 0 {
+            return Err("GetTokenInformation returned an empty token");
+        }
+        let mut buffer = vec![0u64; (required as usize).div_ceil(size_of::<u64>())];
+        if unsafe {
+            GetTokenInformation(
+                token,
+                1,
+                buffer.as_mut_ptr().cast(),
+                required,
+                &mut required,
+            )
+        } == 0
+        {
+            return Err("GetTokenInformation failed");
+        }
+        let token_user = unsafe { &*buffer.as_ptr().cast::<TokenUser>() };
+        let mut sid_text = ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(token_user.user.sid, &mut sid_text) } == 0 {
+            return Err("ConvertSidToStringSidW failed");
+        }
+        let mut length = 0usize;
+        while unsafe { *sid_text.add(length) } != 0 {
+            length += 1;
+        }
+        let sid = String::from_utf16_lossy(unsafe { slice::from_raw_parts(sid_text, length) });
+        unsafe {
+            LocalFree(sid_text.cast());
+        }
+        Ok(format!("sid:{sid}"))
+    })();
+    unsafe {
+        CloseHandle(token);
+    }
+    result
+}
+
+#[cfg(not(any(unix, windows)))]
+fn os_actor_identity() -> Result<String, &'static str> {
+    Err("OS actor identity is unsupported on this platform")
+}
+
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         && !request
@@ -770,12 +862,16 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let request_id = request.request_id.clone().unwrap_or_default();
-    let actor_id = request.actor_id.clone();
+    let actor_id = os_actor_identity().map_err(|message| ApiError {
+        code: "actor_identity_unavailable",
+        message: message.into(),
+        retryable: false,
+        details: json!({}),
+    })?;
     let operation = request.operation.clone();
     let canonical_request = serde_json::to_vec(&json!({
         "api_version": request.api_version,
         "project_id": request.project_id,
-        "actor_id": request.actor_id,
         "operation": request.operation,
         "args": request.args,
         "lock_token": request.lock_token
@@ -794,11 +890,28 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| store_error(error.into()))?;
+        let legacy_started_at: Option<String> = transaction
+            .query_row(
+                "SELECT started_at FROM api_requests_legacy_v16
+                 WHERE project_id=?1 AND request_id=?2 LIMIT 1",
+                rusqlite::params![request.project_id, request_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| store_error(error.into()))?;
+        if let Some(started_at) = legacy_started_at {
+            return Err(ApiError {
+                code: "idempotency_key_legacy_scope",
+                message: "request_id was used before operation-scoped idempotency; use a new UUID".into(),
+                retryable: false,
+                details: json!({"started_at": started_at, "migration": "v16_to_v17"}),
+            });
+        }
         let existing: Option<(String, String, Option<String>, String)> = transaction
             .query_row(
                 "SELECT request_hash,state,response_json,started_at
                  FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
-                rusqlite::params![request.project_id, request.actor_id, request.operation, request_id],
+                rusqlite::params![request.project_id, actor_id, request.operation, request_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
@@ -840,7 +953,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                  VALUES (?1,?2,?3,?4,?5,'processing',?6)",
                 rusqlite::params![
                     request.project_id,
-                    request.actor_id,
+                    actor_id,
                     request.operation,
                     request_id,
                     request_hash,
