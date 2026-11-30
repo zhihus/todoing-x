@@ -48,7 +48,7 @@ Until GUI integration is implemented, Todoing MUST NOT grant an unrestricted hum
 
 Todoing MUST expose a generic read-only API operation reporting Agent execution capacity for the store identified by the request's existing project scope. It MUST NOT depend on Manifest-specific identifiers or configuration.
 
-The response MUST report the effective maximum, current admitted Agent execution count, remaining capacity, and enough non-secret information about admitted executions for a consumer to explain occupied capacity. It MUST NOT expose lock tokens or secrets.
+The response MUST report the effective store-wide maximum, current admitted CLI execution count across all agents, remaining capacity, and enough non-secret information about admitted executions for a consumer to explain occupied capacity. It MUST NOT expose lock tokens or secrets.
 
 The operation MUST be informational only and MUST NOT reserve capacity.
 
@@ -68,9 +68,9 @@ The operation MUST be informational only and MUST NOT reserve capacity.
 
 ## Requirement: Default and configurable per-store limit
 
-Todoing MUST apply a default maximum of **1** concurrent Agent task execution when the store has no explicit setting.
+Todoing MUST apply a default maximum of **1** concurrent CLI-origin task execution across all CLI agents using the store when the store has no explicit setting.
 
-A user MUST be able to override the default with a positive integer in that store's configuration. Existing configuration files without the setting MUST remain valid and MUST use the default without requiring a rewrite.
+A user MUST be able to override the default with a positive integer in that store's configuration. The value is the aggregate store-wide ceiling shared by all agents, not a per-agent quota. Existing configuration files without the setting MUST remain valid and MUST use the default without requiring a rewrite.
 
 Zero, negative, non-integer, and malformed values MUST be rejected. Zero MUST NOT mean unlimited.
 
