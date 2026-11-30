@@ -1,5 +1,16 @@
 -- Durable scheduler claims, fencing and delivery lifecycle metadata.
 ALTER TABLE deliveries ADD COLUMN recipient_snapshot_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(recipient_snapshot_json));
+UPDATE deliveries
+SET recipient_snapshot_json = COALESCE(
+  (SELECT recipient_snapshot_json FROM alarm_recipients
+   WHERE alarm_recipients.alarm_id = deliveries.alarm_id
+     AND alarm_recipients.recipient_key = deliveries.recipient_key),
+  json_object('recipient_key', deliveries.recipient_key)
+);
+CREATE TRIGGER deliveries_recipient_snapshot_immutable
+BEFORE UPDATE OF recipient_snapshot_json ON deliveries
+WHEN OLD.recipient_snapshot_json <> NEW.recipient_snapshot_json
+BEGIN SELECT RAISE(ABORT, 'delivery recipient snapshot is immutable'); END;
 ALTER TABLE deliveries ADD COLUMN claim_token TEXT;
 ALTER TABLE deliveries ADD COLUMN lease_until TEXT;
 ALTER TABLE deliveries ADD COLUMN fencing_generation INTEGER NOT NULL DEFAULT 0 CHECK(fencing_generation >= 0);
