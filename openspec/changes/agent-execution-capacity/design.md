@@ -137,11 +137,11 @@ Rules:
 
 A lower limit never cancels admitted work. Existing reservations remain active; new admissions are refused until occupancy is below the new limit.
 
-Configuration changes must have a defined serialization point with admission. Add store.execution-config.set as the supported update operation. It acquires the same SQLite write boundary as admission, validates the positive integer, and atomically publishes the effective value to .todoing/config.toml before commit. Admission reads the setting only after acquiring that write boundary. External edits to this setting are not silently adopted: a mismatch is reported as config_invalid until reconciled through the supported update operation.
+Configuration changes must have a defined serialization point with admission. Add store.execution-config.set as the supported update operation. It acquires the same SQLite write boundary as admission, validates the positive integer, writes and fsyncs a temporary TOML file, atomically renames it over .todoing/config.toml, updates the effective value and canonical config fingerprint in SQLite, and commits. Admission reads the effective value from SQLite only after acquiring that same write boundary. External edits to this setting are not silently adopted: a fingerprint mismatch is reported as config_invalid until reconciled through the supported update operation. If the process crashes between file replacement and SQLite commit, the mismatch fails closed and can be reconciled by rerunning the setter.
 
 ## 6. Persistence and migration
 
-Add a dedicated execution-reservation table. Do not infer reservations from task status or count generic task locks. The execution secret hash is shared by the reservation and its execution-purpose task-lock record; the raw secret is never persisted.
+Add a dedicated execution-reservation table and a small execution-config table containing the effective maximum and canonical config fingerprint. Do not infer reservations from task status or count generic task locks. The execution secret hash is shared by the reservation and its execution-purpose task-lock record; the raw secret is never persisted.
 
 The reservation must include at least:
 
@@ -153,7 +153,7 @@ The reservation must include at least:
 - fencing generation;
 - the associated task-lock identity.
 
-Add a lock-purpose discriminator to task_locks (edit or execution). Existing rows migrate as edit. Enforce that an active execution-purpose lock has exactly one active reservation, and that an active reservation references exactly one execution-purpose lock. Enforce uniqueness and referential integrity in SQLite. Capacity occupancy is derived from reservation state, not a separately maintained counter.
+Add a lock-purpose discriminator to task_locks (edit or execution). Existing rows migrate as edit. Enforce that an active execution-purpose lock has exactly one active reservation, and that an active reservation references exactly one execution-purpose lock. Enforce uniqueness and referential integrity in SQLite. The execution-config row is a consistency mirror for the canonical TOML setting, not a second independently editable source of truth. Capacity occupancy is derived from reservation state, not a separately maintained counter.
 
 Migration is additive and non-destructive. Preserve tasks, versions, history, existing locks, fencing generations, and project identity. Existing generic locks must not be reclassified as executions. Old stores without a capacity setting use default 1. Use the repository's existing backup, migration, and rollback conventions.
 
