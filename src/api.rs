@@ -3746,6 +3746,32 @@ mod tests {
     }
 
     #[test]
+    fn mutating_api_requests_require_valid_uuid_v4_or_v7_before_mutation() {
+        let root = setup_project();
+        for request_id in [None, Some("not-a-uuid"), Some("00000000-0000-4000-7000-000000000001".into()), Some("00000000-0000-5000-8000-000000000001".into())] {
+            let mut mutation = request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"must not be created"}),
+            );
+            mutation.request_id = request_id.map(str::to_owned);
+            let error = execute(mutation, root.path()).unwrap_err();
+            assert_eq!(error.code, "invalid_request");
+        }
+        let count: i64 = Store::open(root.path(), None)
+            .unwrap()
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='must not be created'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
     fn request_idempotency_fails_closed_for_an_interrupted_request() {
         let root = setup_project();
         let request = request(
