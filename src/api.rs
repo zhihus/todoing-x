@@ -1182,7 +1182,11 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             Ok(json!({
                 "api_version": 1,
                 "schema_version": schema_version,
-                "schema_versions": {"request": 1, "response": 1},
+                "schema_versions": {"request": 1, "response": 1, "operations": 1},
+                "operation_schemas": {
+                    "version": 1,
+                    "index": "docs/api/v1/operations.schema.json"
+                },
                 "operations": API_OPERATIONS,
                 "limits": {
                     "request_id_max_length": 128,
@@ -3983,6 +3987,7 @@ mod tests {
         .unwrap();
         assert_eq!(capabilities["api_version"], 1);
         assert_eq!(capabilities["schema_version"], 17);
+        assert_eq!(capabilities["operation_schemas"]["version"], 1);
         assert_eq!(capabilities["features"]["request_idempotency"], true);
         assert_eq!(
             capabilities["features"]["idempotency_scope"],
@@ -4002,6 +4007,28 @@ mod tests {
                 .iter()
                 .any(|value| value == "api.capabilities")
         );
+    }
+
+    #[test]
+    fn per_operation_request_schemas_cover_the_complete_api_registry() {
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../docs/api/v1/operations.schema.json"
+        ))
+        .unwrap();
+        assert_eq!(schema["oneOf"].as_array().unwrap().len(), API_OPERATIONS.len());
+        for operation in API_OPERATIONS {
+            let key = operation.replace('.', "_");
+            let definition = &schema["$defs"][key];
+            assert_eq!(definition["properties"]["operation"]["const"], *operation);
+            let required = definition["required"].as_array().unwrap();
+            assert!(required.iter().any(|field| field == "args"));
+            assert_eq!(
+                required.iter().any(|field| field == "request_id"),
+                API_IDEMPOTENT_WRITE_OPERATIONS.contains(operation)
+            );
+            assert_eq!(definition["properties"]["args"]["type"], "object");
+            assert_eq!(definition["properties"]["args"]["additionalProperties"], false);
+        }
     }
 
     #[test]
