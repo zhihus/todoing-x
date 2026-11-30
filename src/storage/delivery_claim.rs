@@ -198,28 +198,35 @@ impl Store {
                    AND attempt_count < ?5
                    AND julianday(scheduled_at)<=julianday(?3)
                    AND (next_attempt_at IS NULL OR julianday(next_attempt_at)<=julianday(?3))
-                   AND EXISTS (
-                       SELECT 1 FROM alarms a
-                       WHERE a.alarm_id=deliveries.alarm_id AND a.enabled=1
-                         AND (a.task_id IS NULL OR EXISTS (
-                             SELECT 1 FROM tasks t
-                             WHERE t.task_id=a.task_id AND t.outcome IS NULL AND t.archived_at IS NULL
-                         ))
-                         AND (a.event_id IS NULL OR EXISTS (
-                             SELECT 1 FROM calendar_events e
-                             WHERE e.event_id=a.event_id AND e.status='active'
-                         ))
-                         AND (a.occurrence_id IS NULL OR EXISTS (
-                             SELECT 1 FROM occurrences o
-                             WHERE o.occurrence_id=a.occurrence_id
-                               AND o.status NOT IN ('cancelled','skipped')
-                         ))
+                   AND (
+                       deliveries.delivery_kind='fallback_notice'
+                       OR EXISTS (
+                           SELECT 1 FROM alarms a
+                           WHERE a.alarm_id=deliveries.alarm_id AND a.enabled=1
+                             AND (a.task_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM tasks t
+                                 WHERE t.task_id=a.task_id AND t.outcome IS NULL AND t.archived_at IS NULL
+                             ))
+                             AND (a.event_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM calendar_events e
+                                 WHERE e.event_id=a.event_id AND e.status='active'
+                             ))
+                             AND (a.occurrence_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM occurrences o
+                                 WHERE o.occurrence_id=a.occurrence_id
+                                   AND o.status NOT IN ('cancelled','skipped')
+                             ))
+                       )
                    )
-                   AND (deliveries.occurrence_id IS NULL OR EXISTS (
-                       SELECT 1 FROM occurrences o
-                       WHERE o.occurrence_id=deliveries.occurrence_id
-                         AND o.status NOT IN ('cancelled','skipped')
-                   ))",
+                   AND (
+                       deliveries.delivery_kind='fallback_notice'
+                       OR deliveries.occurrence_id IS NULL
+                       OR EXISTS (
+                           SELECT 1 FROM occurrences o
+                           WHERE o.occurrence_id=deliveries.occurrence_id
+                             AND o.status NOT IN ('cancelled','skipped')
+                       )
+                   )",
                 params![token, expires_text, now_text, delivery_id, MAX_ATTEMPTS_PER_CYCLE],
             )?;
             if changed == 1 {

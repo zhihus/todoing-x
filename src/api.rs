@@ -209,9 +209,6 @@ struct EventWriteArgs {
 struct EventIdArgs {
     event_id: String,
 }
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-
 fn valid_fallback_snapshot(snapshot: &Value) -> bool {
     let Some(fallback) = snapshot.get("fallback") else {
         return true;
@@ -233,6 +230,8 @@ fn valid_fallback_snapshot(snapshot: &Value) -> bool {
         && fallback_snapshot.get("fallback").is_none()
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AlarmRecipientInput {
     recipient_key: String,
     recipient_snapshot: Value,
