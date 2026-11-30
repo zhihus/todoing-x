@@ -118,8 +118,9 @@ impl Store {
             for (recipient_key, snapshot, count) in groups {
                 let count = usize::try_from(count)
                     .map_err(|_| StoreError::InvalidMetadata("recovery_missed.count".into()))?;
-                missed = missed.checked_add(count)
-                    .ok_or_else(|| StoreError::InvalidMetadata("recovery_missed.count_overflow".into()))?;
+                missed = missed.checked_add(count).ok_or_else(|| {
+                    StoreError::InvalidMetadata("recovery_missed.count_overflow".into())
+                })?;
                 let identity = format!(
                     "{}|{}|{}|{}",
                     self.project_id().as_str(),
@@ -206,7 +207,7 @@ impl Store {
         transaction.commit()?;
         Ok(RecoveryCommitResult {
             watermark_advanced: true,
-            missed: rows.len(),
+            missed,
             batches,
         })
     }
