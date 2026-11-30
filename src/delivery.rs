@@ -16,6 +16,7 @@ pub struct DeliveryClaim {
     pub alarm_id: String,
     pub occurrence_id: Option<String>,
     pub recipient_key: String,
+    pub recipient_snapshot_json: String,
     pub idempotency_key: String,
     pub scheduled_at: String,
     pub attempt_number: u32,
@@ -58,8 +59,9 @@ pub fn claim_due(
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
             row.get::<_, String>(5)?,
-            row.get::<_, i64>(6)?,
+            row.get::<_, String>(6)?,
             row.get::<_, i64>(7)?,
+            row.get::<_, i64>(8)?,
         ))
     })?;
     let mut candidates = Vec::new();
@@ -67,7 +69,7 @@ pub fn claim_due(
     drop(statement);
 
     let mut claims = Vec::with_capacity(candidates.len());
-    for (delivery_id, alarm_id, occurrence_id, recipient_key, idempotency_key,
+    for (delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key,
          scheduled_at, attempt_count, generation) in candidates {
         let next_generation = generation.checked_add(1)
             .ok_or_else(|| StoreError::InvalidTask("delivery_fencing_exhausted".into()))?;
@@ -79,7 +81,7 @@ pub fn claim_due(
         )?;
         if changed == 1 {
             claims.push(DeliveryClaim {
-                delivery_id, alarm_id, occurrence_id, recipient_key, idempotency_key,
+                delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key,
                 scheduled_at, attempt_number: (attempt_count + 1) as u32,
                 claim_token: token, fencing_generation: next_generation as u64,
                 lease_until: lease_until.clone(), claimed_at: now_text.clone(),
@@ -154,7 +156,7 @@ mod tests {
         let store = Store::initialize(&root, ProjectId::new("delivery-test").unwrap()).unwrap();
         let connection = store.connection().unwrap();
         connection.execute(
-            "INSERT INTO deliveries(delivery_id,alarm_id,occurrence_id,recipient_key,idempotency_key,status,scheduled_at,next_attempt_at,cycle_id,created_at,updated_at)              VALUES('d1','a1',NULL,'recipient-1','idem-1','pending','2026-01-01T00:00:00Z',NULL,'cycle-1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            "INSERT INTO deliveries(delivery_id,alarm_id,occurrence_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,next_attempt_at,cycle_id,created_at,updated_at)              VALUES('d1','a1',NULL,'recipient-1','{}','idem-1','pending','2026-01-01T00:00:00Z',NULL,'cycle-1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
             [],
         ).unwrap();
         store
