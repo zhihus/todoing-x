@@ -214,3 +214,40 @@ Capability discovery MUST report supported operations and schema versions, recur
 - **WHEN** a client requests API capabilities
 - **THEN** the response reports supported operations, versions, limits and relevant feature flags
 - **AND** omits secret values and privileged configuration details
+
+
+### Requirement: Enforce complete API v1 request identity and atomic idempotency
+
+Every mutating API v1 operation except the explicit bootstrap exceptions `store.init` and `store.migrate` MUST require a UUIDv4 or UUIDv7 `request_id`. Validate it before reserving an idempotency record. Scope the key by (project_id, OS-authenticated actor identity, operation, request_id). Hash normalized mutation arguments and all mutation-relevant context. The idempotency claim, domain mutation, audit record and cached final response MUST commit in one SQLite transaction. A crash MUST leave either all committed or none committed. Concurrent same-key requests MUST serialize. Same key and payload replays the logical result; same key and different payload returns `idempotency.key_reused` without mutation. Read-only operations MUST NOT reserve mutation keys. Bootstrap exceptions MUST remain documented and tested.
+
+#### Scenario: Mutation omits or malforms request identity
+- **WHEN** a mutating operation omits request_id or supplies a value other than UUIDv4/UUIDv7
+- **THEN** the API rejects it before writing an idempotency row or domain mutation
+
+#### Scenario: Same UUID is used for different operations
+- **WHEN** the same project and OS actor use one UUID for two different mutations
+- **THEN** the operations have independent idempotency scopes
+
+#### Scenario: Process crashes during a mutation
+- **WHEN** the process terminates before the transaction commits
+- **THEN** no domain mutation, audit record or idempotency completion is visible
+- **AND** retrying the same request can safely execute once
+
+### Requirement: Publish operation-specific API contracts and explicit clarification responses
+
+Request and response JSON Schemas MUST define each registered operation's exact arguments, required fields, types, bounds and response data shape; unknown fields MUST be rejected. Capability discovery MUST publish API and response schema versions, operation registry, per-operation limits, recurrence grammar version, project timezone, holiday coverage/version, sink contract version and platform security status, without secrets or privileged filesystem paths.
+
+A clarification response MUST use top-level `status: "needs_input"` and include `api_version`, `request_id`, stable `code`, safe `message`, relevant `context`, explicit `options` (stable IDs and labels), and `mutation_applied: false`. It MUST NOT be nested as a successful domain result under `data`. The chosen resolution MUST be submitted as a new mutation with a new UUID request_id.
+
+#### Scenario: Validate an operation-specific request
+- **WHEN** a client supplies missing, mistyped, out-of-range or unknown operation arguments
+- **THEN** validation rejects the request before mutation
+
+#### Scenario: Receive a clarification response
+- **WHEN** a mutation requires a user decision
+- **THEN** the response uses the top-level needs_input contract with explicit options and context
+- **AND** no mutation or idempotency completion is committed
+
+#### Scenario: Discover complete capabilities
+- **WHEN** a client invokes api.capabilities
+- **THEN** the response includes required schema, security, version and limit metadata without secrets or privileged paths
