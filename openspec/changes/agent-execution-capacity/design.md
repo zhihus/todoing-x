@@ -40,12 +40,12 @@ The trusted origin/role context must be created or validated by Todoing-controll
 This change implements the CLI side fully:
 
 1. Establish a trusted `cli` origin for requests entering through the supported Todoing CLI/API launcher path.
-2. Establish the caller's trusted role (Agent versus human/operator) independently of untrusted request fields.
-3. Enforce capacity admission and execution ownership for CLI Agent operations.
-4. Ensure direct JSON API invocation cannot self-assert a human/GUI identity to evade Agent admission.
-5. Apply the same enforcement to every supported CLI/API route that can start or mutate Agent work.
+2. Apply capacity admission to every CLI-origin task execution, without inferring whether a human or agent initiated the CLI command.
+3. Keep authorization role (operation permissions) separate from client origin (capacity policy).
+4. Treat direct JSON API requests without trusted GUI context as restricted; they cannot self-assert GUI origin.
+5. Enforce the policy at the shared service/domain layer so every CLI/API route uses the same admission check.
 
-The precise credential, local IPC, launcher attestation, or session mechanism is not selected in this document. It must be chosen only after inspecting the current security implementation and tests. The selected mechanism must withstand a caller running under the same OS account and must not be forgeable merely by changing request arguments or environment variables.
+The precise trusted-origin mechanism is not selected until the actual CLI/API launch architecture and platform security facilities are inspected. The design must state its threat model and prove how GUI is distinguished from CLI under the same OS account. A caller-controlled field, environment variable, command-line argument, process name, or token readable by every process under that account is not sufficient against a malicious same-user process. If current architecture cannot provide that guarantee, specify a trusted broker/IPC or OS-isolation boundary; do not claim secure distinction without it.
 
 ### 2.3 GUI is explicitly deferred
 
@@ -102,7 +102,7 @@ Creating a task record is not itself execution and does not consume capacity. An
 
 Read-only operations do not consume capacity, subject to existing lock read-exclusion rules. A task locked by another owner remains protected.
 
-Human/operator CLI operations are not automatically exempt merely because they are CLI; their role and permitted actions must be established by the trusted authorization model. The product exemption already accepted here is for human work through the GUI, whose implementation is deferred. Do not broaden exemptions without an explicit decision.
+All CLI-origin task execution is capacity-limited, regardless of whether a human or agent initiated the CLI command. Authorization roles independently determine permitted operations but do not create a capacity exemption. Only authenticated human GUI-origin operations receive the future GUI exemption.
 
 ## 4. Capacity accounting and lifecycle
 
@@ -172,7 +172,18 @@ TEST FIRST:
 - API schemas, stable errors, CLI output, backward compatibility, SQLite migration/rollback;
 - Linux and Windows multi-process/security integration tests.
 
-## 9. Decisions still required
+## 9. Reliability and operational requirements
+
+- Admission is one durable transaction covering the capacity decision and execution-lock/reservation creation. No dispatch or external side effect occurs before commit.
+- Serialize admissions per store before reading occupancy. Verify SQLite transaction mode and busy handling; a busy/timeout result is distinct from capacity exhaustion.
+- A lost response followed by a retry must not create a second execution. Define an idempotency key scoped to authenticated caller, store, and task, and return the original result for a replay within the documented retention period.
+- Capacity query fields (limit, occupancy, free count, active executions) come from one consistent database snapshot. Derive free capacity as `max(0, limit - occupied)`; do not store it separately.
+- Query authorization is enforced server-side and returned task metadata is minimized. Never expose lock tokens, fencing secrets, credentials, or unrelated task content.
+- Config changes and admission must have a defined consistency boundary. Lowering the limit below current occupancy does not revoke existing work; it blocks new admissions until occupancy is below the new limit.
+- Define bounded busy timeout/retry behavior and a distinct transient store-busy error. Never queue or wait indefinitely.
+- Audit admission granted/denied, release, recovery, origin-classification failure, and config changes without logging secrets.
+
+## 10. Decisions still required
 
 Do not implement assumptions for:
 1. aggregate store-wide limit versus per-agent limit;
