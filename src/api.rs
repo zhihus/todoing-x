@@ -1321,14 +1321,13 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             }
             let digest = hex::encode(Sha256::digest(format!("{}|{}|{}",args.delivery_id,old_cycle,now).as_bytes()));
             let new_cycle = format!("manual-{}", &digest[..32]);
-            let new_key = format!("todoing:manual-retry:v1:{digest}");
             let changed = tx.execute(
                 "UPDATE deliveries
-                 SET status='pending',cycle_id=?1,idempotency_key=?2,attempt_count=0,
-                     next_attempt_at=?3,completed_at=NULL,error_classification=NULL,
-                     failure_reason=NULL,claim_token=NULL,claim_expires_at=NULL,updated_at=?3
-                 WHERE delivery_id=?4 AND status IN ('failed','dead_letter')",
-                rusqlite::params![new_cycle,new_key,now,args.delivery_id]
+                 SET status='pending',cycle_id=?1,attempt_count=0,
+                     next_attempt_at=?2,completed_at=NULL,error_classification=NULL,
+                     failure_reason=NULL,claim_token=NULL,claim_expires_at=NULL,updated_at=?2
+                 WHERE delivery_id=?3 AND status IN ('failed','dead_letter')",
+                rusqlite::params![new_cycle,now,args.delivery_id]
             ).map_err(|error| store_error(error.into()))?;
             if changed != 1 {
                 return Err(ApiError { code: "delivery_not_retryable", message: "Delivery state changed before retry".into(), retryable: true, details: json!({}) });
@@ -3804,7 +3803,7 @@ mod tests {
     }
 
     #[test]
-    fn delivery_history_and_manual_retry_preserve_attempt_audit_and_rotate_cycle_identity() {
+    fn delivery_history_and_manual_retry_preserve_key_and_rotate_cycle_identity() {
         let root = setup_project();
         let event = execute(
             request(
@@ -3903,7 +3902,7 @@ mod tests {
             .unwrap();
         assert_eq!(row.0, "pending");
         assert_eq!(row.1, retried["cycle_id"]);
-        assert_ne!(row.2, "old-key");
+        assert_eq!(row.2, "old-key");
         assert_eq!(row.3, 0);
 
         let repeated = execute(
