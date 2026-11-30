@@ -851,7 +851,6 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             .as_ref()
             .is_some_and(|value| value.is_empty() || value.chars().count() > 128)
         || ProjectId::new(request.project_id.clone()).is_err()
-        || ActorId::new(request.actor_id.clone()).is_err()
     {
         return execute_once(request, root);
     }
@@ -861,6 +860,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         message: error.to_string(),
         retryable: false,
         details: json!({}),
+    })?;
+    ActorId::new(request.actor_id.clone()).map_err(|error| ApiError {
+        code: "invalid_request",
+        message: error.to_string(),
+        retryable: false,
+        details: json!({"field": "actor_id"}),
     })?;
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let request_id = request.request_id.clone().unwrap_or_default();
