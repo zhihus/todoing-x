@@ -17,6 +17,8 @@ pub struct TickReport {
     pub planned_rescheduled: usize,
     pub planned_cancelled: usize,
     pub watermark_advanced: bool,
+    pub missed_recovered: usize,
+    pub recovery_summaries_created: usize,
     pub reclaimed_expired: usize,
     pub claimed: usize,
     pub delivered: usize,
@@ -51,8 +53,8 @@ pub fn run_tick(
     let planned = store
         .plan_alarm_deliveries(now, &timezone_id)
         .map_err(|error| error.to_string())?;
-    let watermark_advanced = store
-        .commit_scheduler_tick(window.window_start, now)
+    let recovery = store
+        .commit_scheduler_tick_with_recovery(window.window_start, now)
         .map_err(|error| error.to_string())?;
 
     let mut report = TickReport {
@@ -62,7 +64,9 @@ pub fn run_tick(
         planned_created: planned.created,
         planned_rescheduled: planned.rescheduled,
         planned_cancelled: planned.cancelled,
-        watermark_advanced,
+        watermark_advanced: recovery.watermark_advanced,
+        missed_recovered: recovery.missed,
+        recovery_summaries_created: recovery.batches.len(),
         ..TickReport::default()
     };
     if plan_only {
