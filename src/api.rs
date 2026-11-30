@@ -720,7 +720,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         || request.operation == "store.init"
         || !API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         || request.api_version != 1
-        || request.request_id.as_ref().is_some_and(|value| value.is_empty() || value.len() > 128)
+        || request.request_id.as_ref().is_some_and(|value| value.is_empty() || value.chars().count() > 128)
         || ProjectId::new(request.project_id.clone()).is_err()
         || ActorId::new(request.actor_id.clone()).is_err()
     {
@@ -840,7 +840,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
     if request
         .request_id
         .as_ref()
-        .is_some_and(|value| value.is_empty() || value.len() > 128)
+        .is_some_and(|value| value.is_empty() || value.chars().count() > 128)
     {
         return Err(ApiError {
             code: "invalid_request",
