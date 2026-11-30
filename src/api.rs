@@ -290,6 +290,22 @@ struct AlarmQueryArgs {
     occurrence_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveryHistoryArgs {
+    delivery_id: String,
+    #[serde(default)]
+    before_attempt_number: Option<i64>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveryRetryArgs {
+    delivery_id: String,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RecurrenceSeriesEditArgs {
@@ -628,6 +644,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "alarm.update",
         "alarm.get",
         "alarm.list",
+        "delivery.history.list",
+        "delivery.retry",
         "calendar.event.create",
         "calendar.event.update",
         "calendar.event.get",
@@ -1029,6 +1047,102 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 return Err(ApiError { code: "alarm_not_found", message: "Alarm not found".into(), retryable: false, details: json!({}) });
             }
             if request.operation == "alarm.get" { Ok(alarms.remove(0)) } else { Ok(json!({"alarms":alarms})) }
+        }
+        "delivery.history.list" => {
+            let args: DeliveryHistoryArgs = parse_args(request.args).map_err(invalid)?;
+            if args.delivery_id.trim().is_empty() || args.delivery_id.len() > 128 {
+                return Err(invalid("delivery_id must contain 1 to 128 characters".into()));
+            }
+            let limit = args.limit.unwrap_or(100).clamp(1, 500);
+            if args.before_attempt_number.is_some_and(|value| value < 1) {
+                return Err(invalid("before_attempt_number must be positive".into()));
+            }
+            let connection = store.connection().map_err(store_error)?;
+            let exists: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM deliveries WHERE delivery_id=?1)",
+                [&args.delivery_id],
+                |row| row.get(0),
+            ).map_err(|error| store_error(error.into()))?;
+            if !exists {
+                return Err(ApiError { code: "delivery_not_found", message: "Delivery not found".into(), retryable: false, details: json!({}) });
+            }
+            let mut statement = connection.prepare(
+                "SELECT cycle_id,attempt_number,started_at,completed_at,outcome,error_code
+                 FROM delivery_attempts
+                 WHERE delivery_id=?1 AND (?2 IS NULL OR attempt_number<?2)
+                 ORDER BY attempt_number DESC LIMIT ?3"
+            ).map_err(|error| store_error(error.into()))?;
+            let rows = statement.query_map(
+                rusqlite::params![args.delivery_id,args.before_attempt_number,i64::try_from(limit).unwrap_or(500)],
+                |row| Ok(json!({
+                    "cycle_id":row.get::<_,String>(0)?,
+                    "attempt_number":row.get::<_,i64>(1)?,
+                    "started_at":row.get::<_,String>(2)?,
+                    "completed_at":row.get::<_,Option<String>>(3)?,
+                    "outcome":row.get::<_,String>(4)?,
+                    "error_code":row.get::<_,Option<String>>(5)?
+                }))
+            ).map_err(|error| store_error(error.into()))?;
+            let attempts = rows.collect::<Result<Vec<_>,_>>().map_err(|error| store_error(error.into()))?;
+            let delivery = connection.query_row(
+                "SELECT status,delivery_kind,scheduled_at,next_attempt_at,attempt_count,
+                        error_classification,failure_reason,parent_delivery_id
+                 FROM deliveries WHERE delivery_id=?1",
+                [&args.delivery_id],
+                |row| Ok(json!({
+                    "status":row.get::<_,String>(0)?,
+                    "delivery_kind":row.get::<_,String>(1)?,
+                    "scheduled_at":row.get::<_,String>(2)?,
+                    "next_attempt_at":row.get::<_,Option<String>>(3)?,
+                    "attempt_count":row.get::<_,i64>(4)?,
+                    "error_classification":row.get::<_,Option<String>>(5)?,
+                    "failure_reason":row.get::<_,Option<String>>(6)?,
+                    "parent_delivery_id":row.get::<_,Option<String>>(7)?
+                }))
+            ).map_err(|error| store_error(error.into()))?;
+            Ok(json!({"delivery_id":args.delivery_id,"delivery":delivery,"attempts":attempts}))
+        }
+        "delivery.retry" => {
+            let args: DeliveryRetryArgs = parse_args(request.args).map_err(invalid)?;
+            if args.delivery_id.trim().is_empty() || args.delivery_id.len() > 128 {
+                return Err(invalid("delivery_id must contain 1 to 128 characters".into()));
+            }
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+            let mut connection = store.connection().map_err(store_error)?;
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(error.into()))?;
+            let current: Option<(String,String,String)> = tx.query_row(
+                "SELECT status,cycle_id,idempotency_key FROM deliveries WHERE delivery_id=?1",
+                [&args.delivery_id],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
+            ).optional().map_err(|error| store_error(error.into()))?;
+            let Some((status,old_cycle,old_key)) = current else {
+                return Err(ApiError { code: "delivery_not_found", message: "Delivery not found".into(), retryable: false, details: json!({}) });
+            };
+            if !matches!(status.as_str(), "failed" | "dead_letter") {
+                return Err(ApiError { code: "delivery_not_retryable", message: "Only failed or dead-letter deliveries can be retried".into(), retryable: false, details: json!({"status":status}) });
+            }
+            let digest = hex::encode(Sha256::digest(format!("{}|{}|{}",args.delivery_id,old_cycle,now).as_bytes()));
+            let new_cycle = format!("manual-{}", &digest[..32]);
+            let new_key = format!("todoing:manual-retry:v1:{digest}");
+            let changed = tx.execute(
+                "UPDATE deliveries
+                 SET status='pending',cycle_id=?1,idempotency_key=?2,attempt_count=0,
+                     next_attempt_at=?3,completed_at=NULL,error_classification=NULL,
+                     failure_reason=NULL,claim_token=NULL,claim_expires_at=NULL,updated_at=?3
+                 WHERE delivery_id=?4 AND status IN ('failed','dead_letter')",
+                rusqlite::params![new_cycle,new_key,now,args.delivery_id]
+            ).map_err(|error| store_error(error.into()))?;
+            if changed != 1 {
+                return Err(ApiError { code: "delivery_not_retryable", message: "Delivery state changed before retry".into(), retryable: true, details: json!({}) });
+            }
+            tx.execute(
+                "UPDATE deliveries SET status='cancelled',failure_reason='parent_manual_retry',updated_at=?1
+                 WHERE parent_delivery_id=?2 AND delivery_kind='fallback_notice' AND status='pending'",
+                rusqlite::params![now,args.delivery_id]
+            ).map_err(|error| store_error(error.into()))?;
+            tx.commit().map_err(|error| store_error(error.into()))?;
+            Ok(json!({"delivery_id":args.delivery_id,"status":"pending","cycle_id":new_cycle,"idempotency_key":new_key,"previous_cycle_id":old_cycle,"previous_idempotency_key":old_key,"next_attempt_at":now}))
         }
         "calendar.event.create" | "calendar.event.update" => {
             let args: EventWriteArgs = parse_args(request.args).map_err(invalid)?;
