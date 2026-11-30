@@ -102,17 +102,33 @@ impl Store {
                 let exclusion = crate::schedule_queries::Exclusion {
                     task_id: alarm.task_id,
                     event_id: alarm.event_id.clone(),
-                    occurrence_id: source.occurrence_id.clone().or_else(|| alarm.occurrence_id.clone()),
+                    occurrence_id: source
+                        .occurrence_id
+                        .clone()
+                        .or_else(|| alarm.occurrence_id.clone()),
                 };
                 let busy_end = if original_scheduled_at <= now && alarm.busy_policy != "deliver" {
-                    crate::schedule_queries::continuous_busy_end(&transaction, original_scheduled_at, &exclusion)
-                        .map_err(|error| StoreError::InvalidConfig(format!("cannot evaluate alarm busy policy: {error}")))?
-                } else { None };
+                    crate::schedule_queries::continuous_busy_end(
+                        &transaction,
+                        original_scheduled_at,
+                        &exclusion,
+                    )
+                    .map_err(|error| {
+                        StoreError::InvalidConfig(format!(
+                            "cannot evaluate alarm busy policy: {error}"
+                        ))
+                    })?
+                } else {
+                    None
+                };
                 let skipped_busy = alarm.busy_policy == "skip" && busy_end.is_some();
                 let effective_scheduled_at = if alarm.busy_policy == "defer" {
                     busy_end.unwrap_or(original_scheduled_at)
-                } else { original_scheduled_at };
-                let scheduled_text = effective_scheduled_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+                } else {
+                    original_scheduled_at
+                };
+                let scheduled_text =
+                    effective_scheduled_at.to_rfc3339_opts(SecondsFormat::Micros, true);
                 for (recipient_key, recipient_snapshot_json) in &recipients {
                     let identity = format!(
                         "{}|{}|{}",
@@ -150,7 +166,9 @@ impl Store {
                     )?;
                     if inserted == 1 {
                         result.created += 1;
-                        if skipped_busy { result.skipped_busy += 1; }
+                        if skipped_busy {
+                            result.skipped_busy += 1;
+                        }
                     } else if skipped_busy {
                         let changed = transaction.execute(
                             "UPDATE deliveries SET status='cancelled',failure_reason='busy_policy',skipped_at=?1,updated_at=?1
@@ -729,25 +747,45 @@ mod tests {
         let store = store();
         let connection = store.connection().unwrap();
         for (id, title, start, end) in [
-            ("busy-a", "Busy A", "2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z"),
-            ("busy-b", "Busy B", "2026-01-01T11:00:00Z", "2026-01-01T12:00:00Z"),
-            ("remind-defer", "Deferred reminder source", "2026-01-01T08:00:00Z", "2026-01-01T08:30:00Z"),
-            ("remind-skip", "Skipped reminder source", "2026-01-01T08:00:00Z", "2026-01-01T08:30:00Z"),
+            (
+                "busy-a",
+                "Busy A",
+                "2026-01-01T10:00:00Z",
+                "2026-01-01T11:00:00Z",
+            ),
+            (
+                "busy-b",
+                "Busy B",
+                "2026-01-01T11:00:00Z",
+                "2026-01-01T12:00:00Z",
+            ),
+            (
+                "remind-defer",
+                "Deferred reminder source",
+                "2026-01-01T08:00:00Z",
+                "2026-01-01T08:30:00Z",
+            ),
+            (
+                "remind-skip",
+                "Skipped reminder source",
+                "2026-01-01T08:00:00Z",
+                "2026-01-01T08:30:00Z",
+            ),
         ] {
             connection.execute(
                 "INSERT INTO calendar_events(event_id,title,timezone_id,start_at,end_at,status,created_at,updated_at)
                  VALUES (?1,?2,'UTC',?3,?4,'active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
-                params![id,title,start,end],
+                params![id, title, start, end],
             ).unwrap();
         }
-        for (alarm_id,event_id,policy) in [
-            ("alarm-defer","remind-defer","defer"),
-            ("alarm-skip","remind-skip","skip"),
+        for (alarm_id, event_id, policy) in [
+            ("alarm-defer", "remind-defer", "defer"),
+            ("alarm-skip", "remind-skip", "skip"),
         ] {
             connection.execute(
                 "INSERT INTO alarms(alarm_id,event_id,trigger_type,trigger_at,enabled,busy_policy,created_at,updated_at)
                  VALUES (?1,?2,'absolute','2026-01-01T10:30:00Z',1,?3,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
-                params![alarm_id,event_id,policy],
+                params![alarm_id, event_id, policy],
             ).unwrap();
             connection.execute(
                 "INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
@@ -763,12 +801,17 @@ mod tests {
         assert_eq!(result.skipped_busy, 1);
 
         let connection = store.connection().unwrap();
-        let deferred: String = connection.query_row(
-            "SELECT scheduled_at FROM deliveries WHERE alarm_id='alarm-defer'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        assert_eq!(parse_instant(&deferred), Ok(instant("2026-01-01T12:00:00Z")));
+        let deferred: String = connection
+            .query_row(
+                "SELECT scheduled_at FROM deliveries WHERE alarm_id='alarm-defer'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            parse_instant(&deferred),
+            Ok(instant("2026-01-01T12:00:00Z"))
+        );
         let skipped: (String, Option<String>, Option<String>) = connection.query_row(
             "SELECT status,skipped_at,failure_reason FROM deliveries WHERE alarm_id='alarm-skip'",
             [],
@@ -778,5 +821,4 @@ mod tests {
         assert!(skipped.1.is_some());
         assert_eq!(skipped.2.as_deref(), Some("busy_policy"));
     }
-
 }

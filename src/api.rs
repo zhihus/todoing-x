@@ -1690,7 +1690,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                         .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")));
                 }
             }
-            let preview = recurrence_series_edit_preview(&transaction, &args)?;
+            let preview = recurrence_series_edit_preview(&transaction, root, &args)?;
             if preview["status"] == "needs_input" {
                 return Ok(preview);
             }
