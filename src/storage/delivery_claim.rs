@@ -63,7 +63,6 @@ impl Store {
                 StoreError::InvalidConfig(format!("invalid delivery lease: {error}"))
             })?;
         let expires_text = expires.to_rfc3339_opts(SecondsFormat::Micros, true);
-        let token = claim_token()?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
@@ -155,6 +154,7 @@ impl Store {
 
         let mut claimed = Vec::with_capacity(ids.len());
         for delivery_id in ids {
+            let token = claim_token()?;
             let changed = transaction.execute(
                 "UPDATE deliveries
                  SET status='sending', claim_token=?1, claim_expires_at=?2,
@@ -487,25 +487,34 @@ mod tests {
             )
             .unwrap();
 
-        let reclaimed = store
+        let recovered = store
             .claim_due_deliveries(
                 now + chrono::Duration::seconds(3),
                 1,
                 Duration::from_secs(60),
             )
             .unwrap();
-        assert_eq!(reclaimed.reclaimed_expired, 1);
-        assert_eq!(reclaimed.claimed.len(), 1);
-        assert_eq!(reclaimed.claimed[0].attempt_count, 2);
-        assert!(reclaimed.claimed[0].claim_generation > first.claimed[0].claim_generation);
+        assert_eq!(recovered.reclaimed_expired, 1);
+        assert!(recovered.claimed.is_empty());
         assert!(
             !store
                 .complete_delivery_claim(&first.claimed[0], now + chrono::Duration::seconds(4))
                 .unwrap()
         );
+
+        let reclaimed = store
+            .claim_due_deliveries(
+                now + chrono::Duration::seconds(63),
+                1,
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        assert_eq!(reclaimed.claimed.len(), 1);
+        assert_eq!(reclaimed.claimed[0].attempt_count, 2);
+        assert!(reclaimed.claimed[0].claim_generation > first.claimed[0].claim_generation);
         assert!(
             store
-                .complete_delivery_claim(&reclaimed.claimed[0], now + chrono::Duration::seconds(4))
+                .complete_delivery_claim(&reclaimed.claimed[0], now + chrono::Duration::seconds(64))
                 .unwrap()
         );
         let abandoned_attempts: i64 = store
