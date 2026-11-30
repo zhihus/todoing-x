@@ -22,6 +22,7 @@ pub struct DeliveryClaim {
     pub claim_token: String,
     pub fencing_generation: u64,
     pub lease_until: String,
+    pub claimed_at: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +82,7 @@ pub fn claim_due(
                 delivery_id, alarm_id, occurrence_id, recipient_key, idempotency_key,
                 scheduled_at, attempt_number: (attempt_count + 1) as u32,
                 claim_token: token, fencing_generation: next_generation as u64,
-                lease_until: lease_until.clone(),
+                lease_until: lease_until.clone(), claimed_at: now_text.clone(),
             });
         }
     }
@@ -129,7 +130,7 @@ pub fn finish_claim(
     tx.execute(
         "INSERT INTO delivery_attempts(delivery_id,cycle_id,attempt_number,started_at,completed_at,outcome,error_code,diagnostic)          VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
         params![claim.delivery_id, claim.delivery_id, attempt_number,
-            claim.lease_until.clone(), now_text, attempt_outcome, error_code, diagnostic],
+            claim.claimed_at.clone(), now_text, attempt_outcome, error_code, diagnostic],
     )?;
     tx.execute(
         "UPDATE deliveries SET status=?1, next_attempt_at=?2, claim_token=NULL, lease_until=NULL,          last_error_code=?3, last_error_diagnostic=?4,          completed_at=CASE WHEN ?1 IN ('delivered','failed') THEN ?5 ELSE NULL END, updated_at=?5          WHERE delivery_id=?6 AND claim_token=?7 AND fencing_generation=?8",
