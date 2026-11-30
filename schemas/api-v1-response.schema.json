@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://todoing.dev/schemas/api-v1-response.schema.json",
   "title": "Todoing JSON API v1 response",
   "oneOf": [
     {
