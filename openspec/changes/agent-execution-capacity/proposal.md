@@ -21,7 +21,7 @@ Todoing must also distinguish requests originating from its command-line interfa
 ## Accepted product decisions
 
 - Todoing owns the capacity setting, trusted client-origin classification, and enforcement.
-- Capacity is scoped to the specific project-local Todoing store.
+- Capacity is one aggregate limit shared by all agents using the specific project-local Todoing store.
 - Default capacity is 1 concurrent agent task; a user may override it with a positive integer.
 - In phase 1, CLI-origin task execution is capacity-limited. In the later GUI phase, authenticated human GUI work is exempt.
 - The generic capacity-query API may be used by Manifest and any other consumer; it contains no Manifest-specific policy.
