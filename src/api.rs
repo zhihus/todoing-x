@@ -3480,7 +3480,7 @@ pub fn run() {
         });
     let (request_id, response) = match result {
         Ok(request) => {
-            let request_id = request.request_id.clone();
+            let request_id = request.request_id.clone().filter(|value| !value.is_empty() && value.chars().count() <= 128);
             let response = execute(request, Path::new("."));
             (request_id, response)
         }
@@ -3540,7 +3540,8 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
                 | "version_not_found"
                 | "dependency_not_found"
                 | "external_ref_not_found"
-                | "review_version_not_found" => 404,
+                | "review_version_not_found"
+                | "delivery_not_found" => 404,
                 "task_terminal"
                 | "task_archived"
                 | "task_locked"
@@ -3549,7 +3550,10 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
                 | "invalid_status_transition"
                 | "dependency_cycle"
                 | "external_ref_conflict"
-                | "review_id_conflict" => 409,
+                | "review_id_conflict"
+                | "delivery_not_retryable"
+                | "idempotency_key_reused"
+                | "request_in_progress" => 409,
                 _ => 500,
             };
             (status, json!({ "error": error.message }))
