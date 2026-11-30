@@ -579,7 +579,7 @@ mod tests {
     #[test]
     fn multi_recipient_planning_is_idempotent_and_partial_success_is_isolated() {
         use crate::storage::DeliveryFailureClassification;
-        use std::time::Duration;
+        use std::time::Duration as StdDuration;
 
         let store = store();
         insert_event_and_alarm(
@@ -634,7 +634,7 @@ mod tests {
 
         let dispatch_time = instant("2026-01-01T09:00:00Z");
         let claims = store
-            .claim_due_deliveries(dispatch_time, 2, Duration::from_secs(60))
+            .claim_due_deliveries(dispatch_time, 2, StdDuration::from_secs(60))
             .unwrap()
             .claimed;
         assert_eq!(claims.len(), 2);
@@ -647,7 +647,7 @@ mod tests {
             .find(|claim| claim.recipient_key == "recipient-2")
             .unwrap();
         assert!(store
-            .complete_delivery_claim(successful, dispatch_time + Duration::seconds(1))
+            .complete_delivery_claim(successful, dispatch_time + chrono::Duration::seconds(1))
             .unwrap());
         let failure = store
             .fail_delivery_claim(
