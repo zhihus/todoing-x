@@ -522,7 +522,7 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         if fields.len() != 6 || fields[0] != "A" || fields[2] != "FA" {
             return Err("DACL contains an unexpected ACE type or permission".into());
         }
-        if fields[1].contains('I') {
+        if fields[1].contains("ID") {
             return Err("DACL contains an inherited ACE".into());
         }
         if fields[3].len() != 0 || fields[4].len() != 0 {
