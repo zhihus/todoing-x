@@ -33,7 +33,7 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - [x] Add SQLite v3-to-v4 migration test with backup-gate and existing-data preservation. Windows/Linux CI Run #752 passed.
 - [ ] Add migration failure/restart and checksum-mismatch recovery tests.
 - [x] Add a representative schema-v3 database migration test with tasks, labels, commit refs, versions, external references, reviews and operation history; verify v3→v4→v5→v6→v7 backups and an unchanged independent source copy.
-- [x] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry. Added a 62-operation request-schema registry, top-level `needs_input` contract, OS-scoped idempotency tests and v16→v17 migration coverage; latest CI validation is pending.
+- [x] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry. Added a 62-operation request-schema registry, top-level `needs_input` contract, OS-scoped idempotency tests and v16→v17 migration coverage; CI Run #46469554754 on commit `43f02e1` passed OpenSpec, JSON Schema, SQLite locking, Rust formatting, Clippy, full Linux/Windows tests, release packaging and installed-binary smoke tests.
 - [x] Add a legacy API v1 compatibility fixture covering the pre-existing store/task request envelope and response fields; the repository had no prior API contract fixture (the only existing fixture was unrelated Python index data).
 - [ ] Add authorization, OS actor identity, ACL and secret-redaction tests.
 - [ ] Add Windows and Linux integration tests for filesystem permissions, process locking and scheduler behavior.
