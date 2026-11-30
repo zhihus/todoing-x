@@ -127,6 +127,7 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("trigger", "task_reviews_no_delete"),
     ("trigger", "calendar_event_history_no_update"),
     ("trigger", "calendar_event_history_no_delete"),
+    ("trigger", "deliveries_recipient_snapshot_immutable"),
     ("trigger", "delivery_attempts_no_update"),
     ("trigger", "delivery_attempts_no_delete"),
 ];
