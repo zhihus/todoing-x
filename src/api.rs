@@ -889,11 +889,11 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|error| store_error(error.into()))?;
             let source_exists: bool = if let Some(task_id) = args.task_id {
-                tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id=?1)", [task_id], |row| row.get(0))
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id=?1 AND outcome IS NULL AND archived_at IS NULL)", [task_id], |row| row.get(0))
             } else if let Some(event_id) = args.event_id.as_deref() {
                 tx.query_row("SELECT EXISTS(SELECT 1 FROM calendar_events WHERE event_id=?1 AND status='active')", [event_id], |row| row.get(0))
             } else {
-                tx.query_row("SELECT EXISTS(SELECT 1 FROM occurrences WHERE occurrence_id=?1 AND status NOT IN ('cancelled','skipped'))", [args.occurrence_id.as_deref().unwrap()], |row| row.get(0))
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM occurrences WHERE occurrence_id=?1 AND status NOT IN ('cancelled','skipped','completed'))", [args.occurrence_id.as_deref().unwrap()], |row| row.get(0))
             }.map_err(|error| store_error(error.into()))?;
             if !source_exists {
                 return Err(invalid("Alarm source entity does not exist or is inactive".into()));
@@ -928,7 +928,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             if !args.enabled {
                 tx.execute(
                     "UPDATE deliveries
-                     SET status='cancelled', skipped_at=?1, failure_reason='alarm_disabled', updated_at=?1
+                     SET status='cancelled', failure_reason='alarm_disabled', updated_at=?1
                      WHERE alarm_id=?2 AND status='pending'",
                     rusqlite::params![now, args.alarm_id],
                 ).map_err(|error| store_error(error.into()))?;

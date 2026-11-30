@@ -134,7 +134,7 @@ impl Store {
                          AND (a.occurrence_id IS NULL OR EXISTS (
                              SELECT 1 FROM occurrences o
                              WHERE o.occurrence_id=a.occurrence_id
-                               AND o.status NOT IN ('cancelled','skipped')
+                               AND o.status NOT IN ('cancelled','skipped','completed')
                          ))
                    )
                    AND (deliveries.occurrence_id IS NULL OR EXISTS (
@@ -146,7 +146,11 @@ impl Store {
                  LIMIT ?2",
             )?;
             let rows = statement.query_map(
-                params![now_text, i64::try_from(limit).unwrap_or(i64::MAX), MAX_ATTEMPTS_PER_CYCLE],
+                params![
+                    now_text,
+                    i64::try_from(limit).unwrap_or(i64::MAX),
+                    MAX_ATTEMPTS_PER_CYCLE
+                ],
                 |row| row.get::<_, String>(0),
             )?;
             rows.collect::<Result<Vec<_>, _>>()?
