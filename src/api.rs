@@ -756,12 +756,14 @@ fn os_actor_identity() -> Result<String, &'static str> {
         user: SidAndAttributes,
     }
 
+    #[allow(non_snake_case)]
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut c_void;
         fn CloseHandle(handle: *mut c_void) -> i32;
         fn LocalFree(memory: *mut c_void) -> *mut c_void;
     }
+    #[allow(non_snake_case)]
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
