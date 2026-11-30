@@ -3860,7 +3860,7 @@ mod contract_tests {
         let store = Store::open(root.path(), Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
         let connection = store.connection().unwrap();
         connection.execute(
-            "INSERT INTO deliveries(
+            r#"INSERT INTO deliveries(
                 delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,
                 status,scheduled_at,cycle_id,attempt_count,error_classification,failure_reason,
                 created_at,updated_at
@@ -3868,7 +3868,7 @@ mod contract_tests {
                 'delivery-retry','delivery-alarm','user-1','{"channel":"local"}','old-key',
                 'dead_letter','2026-01-01T09:00:00Z','old-cycle',10,'transient','max_attempts',
                 '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'
-             )",
+             )"#,
             [],
         ).unwrap();
         connection.execute(
