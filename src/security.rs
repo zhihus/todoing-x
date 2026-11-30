@@ -298,9 +298,18 @@ fn secure_tree(directory: &Path) -> Result<(), String> {
     }
     let user_grant = format!("*{sid}:(OI)(CI)F");
     let system_grant = "*S-1-5-18:(OI)(CI)F";
-    let output = Command::new(&icacls).arg(directory)
-        .args(["/inheritance:r", "/grant:r", &user_grant, system_grant, "/T", "/C"])
-        .output().map_err(|error| format!("cannot apply owner-only Windows ACL: {error}"))?;
+    let output = Command::new(&icacls)
+        .arg(directory)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            &user_grant,
+            system_grant,
+            "/T",
+            "/C",
+        ])
+        .output()
+        .map_err(|error| format!("cannot apply owner-only Windows ACL: {error}"))?;
     if !output.status.success() {
         return Err("cannot apply owner-only Windows ACL to private store".into());
     }
@@ -321,7 +330,10 @@ fn reject_reparse_tree(path: &Path) -> Result<(), String> {
             reject_reparse_tree(&entry.map_err(|error| error.to_string())?.path())?;
         }
     } else if !metadata.is_file() {
-        return Err(format!("unsupported filesystem object in private store: {}", path.display()));
+        return Err(format!(
+            "unsupported filesystem object in private store: {}",
+            path.display()
+        ));
     }
     Ok(())
 }

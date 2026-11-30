@@ -119,24 +119,49 @@ struct SinkResponse {
 fn parse_sink_response(bytes: &[u8]) -> SinkOutcome {
     let response: SinkResponse = match serde_json::from_slice(bytes) {
         Ok(response) => response,
-        Err(_) => return permanent("sink_protocol_error", "sink returned a malformed versioned response"),
+        Err(_) => {
+            return permanent(
+                "sink_protocol_error",
+                "sink returned a malformed versioned response",
+            );
+        }
     };
     if response.schema != "todoing.sink.v1" {
-        return permanent("sink_protocol_error", "sink response schema is not todoing.sink.v1");
+        return permanent(
+            "sink_protocol_error",
+            "sink response schema is not todoing.sink.v1",
+        );
     }
     if response.accepted && response.classification == "success" {
         return SinkOutcome::Success;
     }
-    let Some(error_code) = response.error_code.as_deref().filter(|value| !value.trim().is_empty()) else {
-        return permanent("sink_protocol_error", "rejected sink response has no stable error_code");
+    let Some(error_code) = response
+        .error_code
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return permanent(
+            "sink_protocol_error",
+            "rejected sink response has no stable error_code",
+        );
     };
-    let Some(message) = response.message.as_deref().filter(|value| !value.trim().is_empty()) else {
-        return permanent("sink_protocol_error", "rejected sink response has no safe message");
+    let Some(message) = response
+        .message
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return permanent(
+            "sink_protocol_error",
+            "rejected sink response has no safe message",
+        );
     };
     match (response.accepted, response.classification.as_str()) {
         (false, "transient") => transient(error_code, message),
         (false, "permanent") => permanent(error_code, message),
-        _ => permanent("sink_protocol_error", "sink response accepted/classification fields are inconsistent"),
+        _ => permanent(
+            "sink_protocol_error",
+            "sink response accepted/classification fields are inconsistent",
+        ),
     }
 }
 
@@ -258,9 +283,13 @@ impl SinkConfig {
     }
 }
 
-fn default_exec_timeout_seconds() -> u64 { 30 }
+fn default_exec_timeout_seconds() -> u64 {
+    30
+}
 
-fn default_webhook_timeout_seconds() -> u64 { 15 }
+fn default_webhook_timeout_seconds() -> u64 {
+    15
+}
 
 fn default_true() -> bool {
     true
@@ -1036,7 +1065,9 @@ mod tests {
     #[test]
     fn sink_response_requires_versioned_success_and_classified_failures() {
         assert_eq!(
-            parse_sink_response(br#"{ "schema":"todoing.sink.v1","accepted":true,"classification":"success" }"#),
+            parse_sink_response(
+                br#"{ "schema":"todoing.sink.v1","accepted":true,"classification":"success" }"#
+            ),
             SinkOutcome::Success
         );
         assert!(matches!(
@@ -1045,12 +1076,15 @@ mod tests {
         ));
         assert!(matches!(
             parse_sink_response(br#"{ "schema":"todoing.sink.v1","accepted":true,"classification":"success","secret":"leak" }"#),
-            SinkOutcome::Failure { classification: SinkFailureClass::Permanent, error_code, .. } if error_code == "sink_protocol_error"
+            SinkOutcome::Failure {
+                classification: SinkFailureClass::Permanent,
+                error_code,
+                ..
+            } if error_code == "sink_protocol_error"
         ));
         assert!(matches!(
             parse_sink_response(br#"{ "protocol_version":1,"outcome":"success" }"#),
             SinkOutcome::Failure { classification: SinkFailureClass::Permanent, error_code, .. } if error_code == "sink_protocol_error"
         ));
     }
-
 }

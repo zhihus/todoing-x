@@ -158,7 +158,10 @@ pub fn run_tick(
             occurrence_id: None,
             scheduled_at: claim.window_end.clone(),
             timezone_id: timezone_id.clone(),
-            text: format!("Missed reminders: {}", payload["count"].as_u64().unwrap_or(0)),
+            text: format!(
+                "Missed reminders: {}",
+                payload["count"].as_u64().unwrap_or(0)
+            ),
             recipient_key: claim.recipient_key.clone(),
             recipient_snapshot,
             created_at: claim.claim_started_at.clone(),
