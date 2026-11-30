@@ -15,8 +15,10 @@
       "const": 1
     },
     "request_id": {
-      "type": "string",
-      "minLength": 1,
+      "type": [
+        "string",
+        "null"
+      ],
       "maxLength": 128
     },
     "project_id": {
@@ -98,8 +100,7 @@
         "string",
         "null"
       ],
-      "minLength": 1,
-      "maxLength": 256
+      "maxLength": 128
     }
   },
   "additionalProperties": false,
