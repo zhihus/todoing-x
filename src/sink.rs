@@ -335,7 +335,7 @@ fn dispatch_exec(
 ) -> SinkOutcome {
     let payload = match serde_json::to_vec(request) {
         Ok(mut payload) if payload.len() < MAX_REQUEST_BYTES => {
-            payload.push(b'\\n');
+            payload.push(b'\n');
             payload
         },
         Ok(_) => return permanent("request_too_large", "sink request exceeds 64 KiB"),
