@@ -206,7 +206,7 @@ mod tests {
             [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
         ).unwrap();
         assert_eq!(status, "pending");
-        assert_eq!(next, "2026-01-01T00:01:00.000000+00:00");
+        assert_eq!(next, "2026-01-01T00:01:00.000000Z");
         assert_eq!(key, "idem-1");
     }
 }
