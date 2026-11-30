@@ -1,7 +1,7 @@
 # Технические контракты расписания и напоминаний
 
-**Дата:** 2026-11-29  
-**Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy и редактирование recurrence series реализованы. Schema v10 добавляет lineage сегментов; schema v11 — их activation state. API preview/commit поддерживает оба scope, повторные split latest active segment и whole-series supersession без удаления occurrences. CI Run #46307350324 прошёл OpenSpec validation, formatting, Clippy, полный Rust test suite, SQLite locking и Linux/Windows release packaging/smoke tests.  
+**Дата:** 2026-11-30  
+**Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy, редактирование recurrence series и базовая persistence-модель recovery реализованы. Schema v10 добавляет lineage сегментов; schema v11 — activation state; schema v14 — missed-delivery audit, recipient-specific recovery outbox и журнал попыток. Recovery использует configurable misfire threshold, атомарно фиксирует missed rows, per-recipient summaries и watermark. Отправка и retry recovery summaries остаются открытыми. CI Run #1427 прошёл OpenSpec validation, formatting, Clippy, полный Rust test suite, SQLite locking и Linux/Windows release packaging/smoke tests.  
 **Изменение OpenSpec:** `add-time-events-recurrence-reminders`
 
 **API-контракт:** `docs/api/v1/recurrence-series-edit.md`
