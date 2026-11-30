@@ -85,7 +85,7 @@ impl Store {
             let mut statement = transaction.prepare(
                 "SELECT d.delivery_id,d.recipient_key,d.recipient_snapshot_json,d.scheduled_at
                  FROM deliveries d
-                 WHERE d.status='pending' AND d.delivery_kind='reminder'
+                 WHERE d.status='pending' AND d.delivery_kind='reminder' AND d.attempt_count=0
                    AND julianday(d.scheduled_at)>julianday(?1)
                    AND julianday(d.scheduled_at)<=julianday(?2)
                  ORDER BY d.recipient_key,julianday(d.scheduled_at),d.delivery_id",
@@ -664,7 +664,8 @@ mod tests {
              VALUES ('a1','e','absolute','2026-01-01T10:30:00Z',1,'deliver',?1,?1),
                     ('a2','e','absolute','2026-01-01T11:00:00Z',1,'deliver',?1,?1),
                     ('a3','e','absolute','2026-01-01T10:00:00Z',1,'deliver',?1,?1),
-                    ('a4','e','absolute','2026-01-01T10:45:00Z',1,'deliver',?1,?1)",
+                    ('a4','e','absolute','2026-01-01T10:45:00Z',1,'deliver',?1,?1),
+                    ('a5','e','absolute','2026-01-01T10:50:00Z',1,'deliver',?1,?1)",
             [start.to_rfc3339()],
         ).unwrap();
         connection.execute(
@@ -672,7 +673,8 @@ mod tests {
              VALUES ('a1','r1','{"sink_id":"local"}',?1),
                     ('a2','r1','{"sink_id":"local-new"}',?1),
                     ('a3','r1','{"sink_id":"local"}',?1),
-                    ('a4','r2','{"sink_id":"local"}',?1)"#,
+                    ('a4','r2','{"sink_id":"local"}',?1),
+                    ('a5','r2','{"sink_id":"local"}',?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         connection.execute(
@@ -680,7 +682,8 @@ mod tests {
              VALUES ('d1','a1','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1),
                     ('d2','a2','r1','{"sink_id":"local-new"}','k2','pending','2026-01-01T11:00:00Z','c2',0,?1,?1),
                     ('d3','a3','r1','{"sink_id":"local"}','k3','pending','2026-01-01T10:00:00Z','c3',0,?1,?1),
-                    ('d4','a4','r2','{"sink_id":"local"}','k4','pending','2026-01-01T10:45:00Z','c4',0,?1,?1)"#,
+                    ('d4','a4','r2','{"sink_id":"local"}','k4','pending','2026-01-01T10:45:00Z','c4',0,?1,?1),
+                    ('d5','a5','r2','{"sink_id":"local"}','k5','pending','2026-01-01T10:50:00Z','c5',1,?1,?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         drop(connection);
@@ -730,6 +733,14 @@ mod tests {
             )
             .unwrap();
         assert_eq!(statuses, 3);
+        let retry_status: String = connection
+            .query_row(
+                "SELECT status FROM deliveries WHERE delivery_id='d5'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retry_status, "pending");
     }
 
     #[test]

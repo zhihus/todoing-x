@@ -412,9 +412,15 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let first = run_tick(
-            &store, root.path(), first_time, 10,
-            Duration::from_secs(120), Duration::from_secs(600), true,
-        ).unwrap();
+            &store,
+            root.path(),
+            first_time,
+            10,
+            Duration::from_secs(120),
+            Duration::from_secs(600),
+            true,
+        )
+        .unwrap();
         assert_eq!(first.planned_created, 1);
 
         let recovery_time = DateTime::parse_from_rfc3339("2026-01-01T11:00:00Z")
@@ -430,29 +436,59 @@ mod tests {
             handles.push(std::thread::spawn(move || {
                 barrier.wait();
                 run_tick(
-                    &store, &root_path, recovery_time, 10,
-                    Duration::from_secs(120), Duration::from_secs(600), true,
-                ).unwrap()
+                    &store,
+                    &root_path,
+                    recovery_time,
+                    10,
+                    Duration::from_secs(120),
+                    Duration::from_secs(600),
+                    true,
+                )
+                .unwrap()
             }));
         }
         barrier.wait();
-        let reports = handles.into_iter().map(|handle| handle.join().unwrap()).collect::<Vec<_>>();
-        let recovered: usize = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM recovery_missed_deliveries", [], |row| row.get(0)
-        ).unwrap();
-        let summaries: usize = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM recovery_batches", [], |row| row.get(0)
-        ).unwrap();
+        let reports = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>();
+        let recovered: usize = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM recovery_missed_deliveries",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let summaries: usize = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM recovery_batches", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(recovered, 1);
         assert_eq!(summaries, 1);
-        assert_eq!(reports.iter().map(|r| r.recovery_summaries_created).sum::<usize>(), 1);
+        assert_eq!(
+            reports
+                .iter()
+                .map(|r| r.recovery_summaries_created)
+                .sum::<usize>(),
+            1
+        );
 
         let repeated = run_tick(
-            &store, root.path(), recovery_time, 10,
-            Duration::from_secs(120), Duration::from_secs(600), true,
-        ).unwrap();
+            &store,
+            root.path(),
+            recovery_time,
+            10,
+            Duration::from_secs(120),
+            Duration::from_secs(600),
+            true,
+        )
+        .unwrap();
         assert_eq!(repeated.recovery_summaries_created, 0);
         assert_eq!(repeated.missed_recovered, 0);
     }
-
 }

@@ -728,7 +728,6 @@ fn truncate(value: &str, max_bytes: usize) -> String {
 mod tests {
     use super::*;
 
-
     #[test]
     fn recovery_summary_payload_is_serialized_separately_from_recipient_snapshot() {
         let request = SinkRequest {
