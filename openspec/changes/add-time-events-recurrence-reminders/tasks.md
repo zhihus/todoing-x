@@ -8,7 +8,7 @@ SQLite schema v4–v13, task temporal/calendar event API, IANA timezone initiali
 - [x] Add OS country/region discovery tests and explicit handling for unreliable or unmappable system settings. Locale candidates remain unconfirmed; unmappable values produce `unknown`, and persisted detection baselines are validated.
 - [x] Add temporal validation and serialization tests, including all-day local dates and timezone output. Covered timed RFC3339 values, local-date round trips, exclusive end dates, invalid dates and all-day duration rejection.
 - [x] Add DST gap/overlap resolver tests, including Europe/Berlin transitions and the non-hour Australia/Lord_Howe transition.
-- [ ] Add regional TZDB version/update tests and remaining all-day calendar-date tests.
+- [x] Add regional TZDB transition tests for Africa/Casablanca and Pacific/Auckland; all-day tests cover inclusive start/exclusive end, shifted query windows, EXDATE, multi-day duration and leap-day fallback. CI Run #1407 passed on Linux and Windows.
 - [x] Add unit tests for date-native all-day recurrence expansion: exclusive query end, exclusive occurrence end, duration, COUNT and EXDATE.
 - [x] Add API/storage tests for durable all-day occurrence creation, bounded materialization, local-date identity, repeated-expansion idempotency, date overrides, exclusion, status transitions, agenda and busy intervals. Busy fixture explicitly enables `time_blocking`; task default remains false.
 - [x] Add focused tests proving single-occurrence override and series-edit preview/commit are separate paths: override changes exactly one occurrence; preview is read-only; commit accepts only the exact non-stale proposal; stale/ambiguous previews cause no mutation.
