@@ -149,12 +149,7 @@ impl Store {
              WHERE delivery_id=?2 AND status='sending'
                AND claim_token=?3 AND claim_generation=?4
                AND claim_expires_at>?1",
-            params![
-                timestamp,
-                claim.delivery_id,
-                claim.claim_token,
-                generation
-            ],
+            params![timestamp, claim.delivery_id, claim.claim_token, generation],
         )?;
         Ok(changed == 1)
     }
