@@ -1535,7 +1535,7 @@ fn json_api_transport_covers_migration_snapshot_response_and_exit_contract() {
 
     let snapshot_request = serde_json::json!({
         "api_version": 1,
-        "request_id": "snapshot",
+        "request_id": "00000000-0000-4000-8000-000000000401",
         "project_id": "api-transport-project",
         "actor_id": "integration-test",
         "operation": "store.snapshot",
