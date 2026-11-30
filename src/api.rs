@@ -222,7 +222,9 @@ fn valid_fallback_snapshot(snapshot: &Value) -> bool {
     let Some(fallback_snapshot) = fallback.get("recipient_snapshot") else {
         return false;
     };
-    !fallback_sink_id.trim().is_empty()
+    !primary_sink_id.trim().is_empty()
+        && primary_sink_id.len() <= 128
+        && !fallback_sink_id.trim().is_empty()
         && fallback_sink_id.len() <= 128
         && fallback_sink_id != primary_sink_id
         && fallback_snapshot.is_object()
