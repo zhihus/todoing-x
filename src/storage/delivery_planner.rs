@@ -652,7 +652,7 @@ mod tests {
         let failure = store
             .fail_delivery_claim(
                 retrying,
-                dispatch_time + Duration::seconds(1),
+                dispatch_time + chrono::Duration::seconds(1),
                 DeliveryFailureClassification::Transient,
                 "temporary_failure",
                 "recipient endpoint unavailable",
