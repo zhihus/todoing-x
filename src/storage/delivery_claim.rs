@@ -10,6 +10,7 @@ pub struct DeliveryClaim {
     pub alarm_id: String,
     pub occurrence_id: Option<String>,
     pub recipient_key: String,
+    pub recipient_snapshot_json: String,
     pub idempotency_key: String,
     pub scheduled_at: String,
     pub cycle_id: String,
@@ -77,7 +78,7 @@ impl Store {
             if changed == 1 {
                 let row = transaction.query_row(
                     "SELECT delivery_id, alarm_id, occurrence_id, recipient_key,
-                            idempotency_key, scheduled_at, cycle_id, attempt_count,
+                            idempotency_key, recipient_snapshot_json, scheduled_at, cycle_id, attempt_count,
                             claim_generation
                      FROM deliveries WHERE delivery_id=?1 AND claim_token=?2",
                     params![delivery_id, token],
@@ -85,15 +86,15 @@ impl Store {
                         row.get::<_, String>(0)?, row.get::<_, String>(1)?,
                         row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?,
                         row.get::<_, String>(4)?, row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?, row.get::<_, u32>(7)?,
-                        row.get::<_, u64>(8)?,
+                        row.get::<_, String>(6)?, row.get::<_, String>(7)?,
+                        row.get::<_, u32>(8)?, row.get::<_, u64>(9)?,
                     )),
                 )?;
                 claimed.push(DeliveryClaim {
                     delivery_id: row.0, alarm_id: row.1, occurrence_id: row.2,
-                    recipient_key: row.3, idempotency_key: row.4, scheduled_at: row.5,
-                    cycle_id: row.6, attempt_count: row.7, claim_token: token.clone(),
-                    claim_generation: row.8, claim_expires_at: expires_text.clone(),
+                    recipient_key: row.3, idempotency_key: row.4, recipient_snapshot_json: row.5,
+                    scheduled_at: row.6, cycle_id: row.7, attempt_count: row.8, claim_token: token.clone(),
+                    claim_generation: row.9, claim_expires_at: expires_text.clone(),
                 });
             }
         }
