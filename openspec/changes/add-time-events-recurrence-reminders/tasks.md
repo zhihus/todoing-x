@@ -65,7 +65,7 @@ SQLite schema v4–v16, task temporal/calendar event API, IANA timezone initiali
 - [ ] Implement the `todoing.sink.v1` command/webhook adapters and their execution, network and secret-handling protections.
 - [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
 - [ ] Implement trusted local actor context, role permissions, OS ACL enforcement and mutation audit.
-- [ ] Implement request-level idempotency and the complete non-interactive CLI/JSON API v1, including capability discovery and structured `needs_input`. Partial: durable idempotency for mutating API operations, capability discovery and delivery history/retry are implemented; `store.init` remains the one-time bootstrap exception, and full CLI/API conformance still requires validation.
+- [ ] Implement request-level idempotency and the complete non-interactive CLI/JSON API v1, including capability discovery and structured `needs_input`. Partial: durable idempotency for mutating API operations, capability discovery and delivery history/retry are implemented; `store.init` and `store.migrate` remain bootstrap exceptions, and full CLI/API conformance still requires validation.
 - [ ] Finish user-facing documentation and migration/recovery guidance. API and architecture documentation now cover series preview/commit, schema v10/v11 segment behavior and the `time_blocking` prerequisite.
 
 ### 3. Verification and completion
