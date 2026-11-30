@@ -847,6 +847,62 @@ mod tests {
     }
 
     #[test]
+    fn executable_sink_timeout_is_classified_as_transient() {
+        if !cfg!(windows) && !cfg!(target_os = "linux") {
+            return;
+        }
+        let (executable, args) = if cfg!(windows) {
+            let system_root = std::env::var("SystemRoot").unwrap();
+            (
+                PathBuf::from(system_root).join("System32").join("cmd.exe"),
+                vec![
+                    "/C".into(),
+                    "ping -n 4 127.0.0.1 > NUL".into(),
+                ],
+            )
+        } else {
+            let executable = ["/usr/bin/sleep", "/bin/sleep"]
+                .iter()
+                .map(PathBuf::from)
+                .find(|path| path.is_file())
+                .unwrap();
+            (executable, vec!["3".into()])
+        };
+        let executable = executable.canonicalize().unwrap();
+        let registry = SinkRegistry {
+            version: 1,
+            allowed_executables: vec![executable.clone()],
+            sinks: vec![SinkConfig::Exec {
+                id: "slow".into(),
+                executable,
+                args,
+                timeout_seconds: 1,
+                environment: BTreeMap::new(),
+                enabled: true,
+            }],
+        };
+        registry.validate().unwrap();
+        let request = SinkRequest {
+            protocol_version: 1,
+            delivery_id: "delivery-timeout".into(),
+            idempotency_key: "key-timeout".into(),
+            alarm_id: "alarm-timeout".into(),
+            occurrence_id: None,
+            recipient_key: "recipient-timeout".into(),
+            scheduled_at: "2026-01-01T10:00:00Z".into(),
+            recipient_snapshot: serde_json::json!({"sink_id":"slow"}),
+        };
+        assert!(matches!(
+            registry.dispatch(&request),
+            SinkOutcome::Failure {
+                classification: SinkFailureClass::Transient,
+                error_code,
+                ..
+            } if error_code == "sink_timeout"
+        ));
+    }
+
+    #[test]
     fn unknown_sink_id_is_permanent_and_does_not_fall_back_to_a_command() {
         let registry = SinkRegistry {
             version: 1,

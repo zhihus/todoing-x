@@ -542,6 +542,80 @@ mod tests {
     }
 
     #[test]
+    fn claimed_delivery_and_attempt_audit_survive_process_restart() {
+        let store = store_with_deliveries(1);
+        let root = store.root().to_path_buf();
+        let project_id = store.project_id().clone();
+        let now = instant("2026-01-01T10:00:00Z");
+        let first = store
+            .claim_due_deliveries(now, 1, Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(first.claimed.len(), 1);
+        let delivery_id = first.claimed[0].delivery_id.clone();
+        let idempotency_key = first.claimed[0].idempotency_key.clone();
+        drop(store);
+
+        let reopened = Store::open(root, Some(&project_id)).unwrap();
+        let expired = reopened
+            .claim_due_deliveries(
+                now + chrono::Duration::seconds(3),
+                1,
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        assert_eq!(expired.reclaimed_expired, 1);
+        assert!(expired.claimed.is_empty());
+
+        let retry = reopened
+            .claim_due_deliveries(
+                now + chrono::Duration::seconds(63),
+                1,
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        assert_eq!(retry.claimed.len(), 1);
+        assert_eq!(retry.claimed[0].delivery_id, delivery_id);
+        assert_eq!(retry.claimed[0].idempotency_key, idempotency_key);
+        assert_eq!(retry.claimed[0].attempt_count, 2);
+        assert!(
+            !reopened
+                .complete_delivery_claim(
+                    &first.claimed[0],
+                    now + chrono::Duration::seconds(64),
+                )
+                .unwrap()
+        );
+        assert!(
+            reopened
+                .complete_delivery_claim(
+                    &retry.claimed[0],
+                    now + chrono::Duration::seconds(64),
+                )
+                .unwrap()
+        );
+
+        let connection = reopened.connection().unwrap();
+        let attempts: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM delivery_attempts WHERE delivery_id=?1",
+                [&delivery_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let expired_attempts: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM delivery_attempts
+                 WHERE delivery_id=?1 AND error_code='claim_expired'
+                   AND outcome='transient_failure'",
+                [&delivery_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(expired_attempts, 1);
+    }
+
+    #[test]
     fn transient_failures_follow_approved_backoff_and_preserve_identity() {
         let store = store_with_deliveries(1);
         let mut now = instant("2026-01-01T10:00:00Z");
