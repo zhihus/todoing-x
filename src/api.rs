@@ -610,6 +610,7 @@ fn store_error(error: StoreError) -> ApiError {
 }
 
 const API_OPERATIONS: &[&str] = &[
+    "api.capabilities",
     "store.init",
     "store.info",
     "store.verify",
@@ -956,6 +957,23 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
     }
 
     match request.operation.as_str() {
+        "api.capabilities" => {
+            parse_args::<EmptyArgs>(request.args).map_err(invalid)?;
+            let schema_version = store.verify().map_err(store_error)?.schema_version;
+            Ok(json!({
+                "api_version": 1,
+                "schema_version": schema_version,
+                "operations": API_OPERATIONS,
+                "features": {
+                    "request_idempotency": true,
+                    "idempotency_scope": "mutating_operations",
+                    "delivery_history": true,
+                    "manual_delivery_retry": true,
+                    "structured_needs_input": true,
+                    "response_replay": true
+                }
+            }))
+        }
         "store.info" => {
             parse_args::<EmptyArgs>(request.args).map_err(|error| invalid(error.to_string()))?;
             let connection = store.connection().map_err(store_error)?;
@@ -3600,6 +3618,21 @@ mod tests {
             args,
             lock_token: None,
         }
+    }
+
+    #[test]
+    fn api_capabilities_advertise_the_active_contract_and_delivery_features() {
+        let root = setup_project();
+        let capabilities = execute(
+            request("api-test-project","api.capabilities",json!({})),
+            root.path(),
+        ).unwrap();
+        assert_eq!(capabilities["api_version"],1);
+        assert_eq!(capabilities["schema_version"],16);
+        assert_eq!(capabilities["features"]["request_idempotency"],true);
+        assert_eq!(capabilities["features"]["delivery_history"],true);
+        assert_eq!(capabilities["features"]["manual_delivery_retry"],true);
+        assert!(capabilities["operations"].as_array().unwrap().iter().any(|value| value=="api.capabilities"));
     }
 
     #[test]
