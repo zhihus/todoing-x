@@ -6,7 +6,7 @@ Todoing MUST define distinct trusted client-origin values for at least CLI and G
 
 Todoing MUST NOT accept request-supplied `actor_id`, `actor_type`, `client_type`, `is_agent`, or equivalent fields as proof of origin or authorization role. Environment variables, command-line arguments, or process names MUST NOT be treated as trusted proof unless the implementation demonstrates that they cannot be forged by the caller within the supported threat model.
 
-Origin (CLI/GUI) and caller role (Agent/human/operator) MUST be represented as separate concepts.
+Origin determines the capacity policy; authorization role independently determines which operations the caller may perform. CLI-origin task execution is capacity-limited regardless of caller role. Only authenticated human GUI-origin operations receive the future GUI exemption.
 
 #### Scenario: CLI and GUI share an OS account
 
@@ -22,7 +22,7 @@ Origin (CLI/GUI) and caller role (Agent/human/operator) MUST be represented as s
 
 ## Requirement: Phase 1 implements trusted CLI; GUI integration is deferred
 
-This change MUST fully implement the trusted CLI origin and the trusted caller role needed for Agent admission and enforcement.
+This change MUST fully implement trusted CLI-origin classification and enforce capacity for every CLI-origin task execution. Authorization roles remain separate and MUST NOT exempt CLI execution from capacity.
 
 This change MUST NOT implement GUI authentication, GUI session issuance, GUI request propagation, or GUI integration with the capacity mechanism.
 
@@ -164,7 +164,7 @@ Creating a task record is not itself execution and does not consume a slot. An A
 
 Read-only operations MUST NOT consume capacity, subject to existing task-lock read exclusion. A task locked by another owner remains protected.
 
-Human/operator CLI operations MUST follow the trusted role/authorization policy. CLI origin alone MUST NOT automatically imply Agent or human exemption.
+CLI origin alone MUST NOT grant authorization, but it always selects the capacity-limited execution policy.
 
 #### Scenario: Agent creates a task record without starting execution
 
@@ -209,6 +209,35 @@ Heartbeat MUST renew the existing lease without consuming another slot. Release 
 - **GIVEN** an expired execution has been recovered and its fencing generation incremented
 - **WHEN** the former owner attempts heartbeat or task mutation
 - **THEN** Todoing rejects the stale operation
+
+## Requirement: Idempotent admission retry
+
+Admission MUST be safe when a client loses the response after Todoing commits the lock/reservation and retries the same logical request. Todoing MUST provide an idempotent retry contract so the same logical admission cannot create another execution or consume another slot. The idempotency identity MUST be scoped to authenticated caller, store, and target task; replay behavior and retention MUST be documented.
+
+#### Scenario: Admission response is lost
+
+- **GIVEN** Todoing committed an admission but the client did not receive the response
+- **WHEN** the client retries the same logical request with the same idempotency identity
+- **THEN** Todoing returns the original admission outcome
+- **AND** does not create another lock or consume another slot
+
+## Requirement: Consistent capacity snapshots and transient contention
+
+The capacity query MUST return maximum, occupancy, remaining capacity, and active execution details from one consistent store snapshot. Remaining capacity MUST be derived as `max(0, limit - occupied)`.
+
+Concurrent admission MUST serialize before occupancy is read and before the decision is made. SQLite busy/timeout conditions MUST return a distinct transient error and MUST NOT be reported as `capacity_exceeded`. Retries MUST be bounded; Todoing MUST NOT wait indefinitely or silently queue.
+
+#### Scenario: Store writer contention
+
+- **WHEN** admission cannot acquire the store write transaction within the bounded wait
+- **THEN** Todoing returns a transient store-busy error
+- **AND** creates no lock or reservation
+- **AND** does not report capacity exhaustion
+
+#### Scenario: Capacity response is consistent
+
+- **WHEN** a consumer queries capacity while executions change
+- **THEN** all capacity fields and active execution details describe one consistent database snapshot
 
 ## Requirement: Explicit capacity refusal
 
