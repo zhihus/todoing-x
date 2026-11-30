@@ -29,6 +29,7 @@ impl Store {
         &self,
         expected_window_start: DateTime<Utc>,
         completed_at: DateTime<Utc>,
+        recovery_threshold: std::time::Duration,
     ) -> Result<RecoveryCommitResult, StoreError> {
         let start = expected_window_start.to_rfc3339_opts(SecondsFormat::Micros, true);
         let end = completed_at.to_rfc3339_opts(SecondsFormat::Micros, true);
@@ -45,7 +46,9 @@ impl Store {
             return Ok(RecoveryCommitResult { watermark_advanced: false, missed: 0, batches: Vec::new() });
         }
 
-        let rows = {
+        let downtime = completed_at.signed_duration_since(expected_window_start)
+            .to_std().map(|elapsed| elapsed > recovery_threshold).unwrap_or(false);
+        let rows = if downtime {
             let mut statement = transaction.prepare(
                 "SELECT d.delivery_id,d.recipient_key,d.recipient_snapshot_json,d.scheduled_at
                  FROM deliveries d
@@ -58,6 +61,8 @@ impl Store {
                 Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?))
             })?;
             mapped.collect::<Result<Vec<_>,_>>()?
+        } else {
+            Vec::new()
         };
 
         let mut grouped: BTreeMap<(String,String), Vec<(String,String)>> = BTreeMap::new();
@@ -154,20 +159,20 @@ mod tests {
             [start.to_rfc3339()],
         ).unwrap();
         connection.execute(
-            "INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
-             VALUES ('a','r1','{"sink_id":"local"}',?1)",
+            r#"INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
+             VALUES ('a','r1','{"sink_id":"local"}',?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         connection.execute(
-            "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
+            r#"INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
              VALUES ('d1','a','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1),
                     ('d2','a','r1','{"sink_id":"local"}','k2','pending','2026-01-01T11:00:00Z','c2',0,?1,?1),
-                    ('d3','a','r1','{"sink_id":"local"}','k3','pending','2026-01-01T10:00:00Z','c3',0,?1,?1)",
+                    ('d3','a','r1','{"sink_id":"local"}','k3','pending','2026-01-01T10:00:00Z','c3',0,?1,?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         drop(connection);
 
-        let result = store.commit_scheduler_tick_with_recovery(start, end).unwrap();
+        let result = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
         assert!(result.watermark_advanced);
         assert_eq!(result.missed, 2);
         assert_eq!(result.batches.len(), 1);
@@ -182,15 +187,57 @@ mod tests {
     }
 
     #[test]
+    fn normal_tick_delay_does_not_create_recovery_summary_or_cancel_pending_delivery() {
+        let store = store();
+        let start = instant("2026-01-01T10:00:00Z");
+        store.prepare_scheduler_tick(start).unwrap();
+        store.commit_scheduler_tick(start, start).unwrap();
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events(event_id,title,description,start_at,end_at,timezone_id,status,created_at,updated_at)
+             VALUES ('e','E','','2026-01-01T12:00:00Z','2026-01-01T13:00:00Z','UTC','active',?1,?1)",
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO alarms(alarm_id,event_id,trigger_type,trigger_at,enabled,busy_policy,created_at,updated_at)
+             VALUES ('a','e','absolute','2026-01-01T10:02:00Z',1,'deliver',?1,?1)",
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            r#"INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
+             VALUES ('a','r1','{"sink_id":"local"}',?1)"#,
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            r#"INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
+             VALUES ('d1','a','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:02:00Z','c1',0,?1,?1)"#,
+            [start.to_rfc3339()],
+        ).unwrap();
+        drop(connection);
+
+        let result = store.commit_scheduler_tick_with_recovery(
+            start, instant("2026-01-01T10:05:00Z"), std::time::Duration::from_secs(600)
+        ).unwrap();
+        assert!(result.watermark_advanced);
+        assert_eq!(result.missed, 0);
+        assert!(result.batches.is_empty());
+        let connection = store.connection().unwrap();
+        let status: String = connection.query_row(
+            "SELECT status FROM deliveries WHERE delivery_id='d1'", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(status, "pending");
+    }
+
+    #[test]
     fn repeated_or_stale_tick_cannot_create_duplicate_summary_or_advance_watermark() {
         let store = store();
         let start = instant("2026-01-01T10:00:00Z");
         store.prepare_scheduler_tick(start).unwrap();
         store.commit_scheduler_tick(start, start).unwrap();
         let end = instant("2026-01-01T11:00:00Z");
-        let first = store.commit_scheduler_tick_with_recovery(start, end).unwrap();
+        let first = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
         assert!(first.watermark_advanced);
-        let retry = store.commit_scheduler_tick_with_recovery(start, end).unwrap();
+        let retry = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
         assert!(!retry.watermark_advanced);
         assert!(retry.batches.is_empty());
         let count: i64 = store.connection().unwrap().query_row("SELECT COUNT(*) FROM recovery_batches", [], |row| row.get(0)).unwrap();

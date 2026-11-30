@@ -34,6 +34,7 @@ pub fn run_tick(
     now: DateTime<Utc>,
     limit: usize,
     lease: Duration,
+    recovery_threshold: Duration,
     plan_only: bool,
 ) -> Result<TickReport, String> {
     if limit == 0 || lease < Duration::from_secs(10) || lease > Duration::from_secs(600) {
@@ -54,7 +55,7 @@ pub fn run_tick(
         .plan_alarm_deliveries(now, &timezone_id)
         .map_err(|error| error.to_string())?;
     let recovery = store
-        .commit_scheduler_tick_with_recovery(window.window_start, now)
+        .commit_scheduler_tick_with_recovery(window.window_start, now, recovery_threshold)
         .map_err(|error| error.to_string())?;
 
     let mut report = TickReport {
@@ -217,7 +218,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let report =
-            run_tick(&store, root.path(), now, 10, Duration::from_secs(120), true).unwrap();
+            run_tick(&store, root.path(), now, 10, Duration::from_secs(120), Duration::from_secs(600), true).unwrap();
         assert_eq!(report.planned_created, 1);
         assert!(report.watermark_advanced);
         assert_eq!(report.claimed, 0);

@@ -142,6 +142,12 @@ struct TickArgs {
         help = "Delivery claim lease duration"
     )]
     lease_seconds: u64,
+    #[arg(
+        long = "recovery-threshold-seconds",
+        default_value_t = 600,
+        help = "Treat a tick gap longer than this as downtime and summarize missed reminders"
+    )]
+    recovery_threshold_seconds: u64,
     #[arg(long, help = "Plan and persist deliveries without dispatching them")]
     plan_only: bool,
 }
@@ -2040,6 +2046,7 @@ fn run_sqlite(cli: Cli) {
                 chrono::Utc::now(),
                 args.limit,
                 std::time::Duration::from_secs(args.lease_seconds),
+                std::time::Duration::from_secs(args.recovery_threshold_seconds),
                 args.plan_only,
             )
             .unwrap_or_else(|error| cli_failure(json_output, "tick_failed", 70, error, true));
@@ -2323,6 +2330,7 @@ mod sqlite_cli_tests {
             Some(Commands::Tick(TickArgs {
                 limit: 25,
                 lease_seconds: 90,
+                recovery_threshold_seconds: 600,
                 plan_only: true
             }))
         ));
