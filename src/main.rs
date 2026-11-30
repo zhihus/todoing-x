@@ -1125,9 +1125,17 @@ fn parse_cli_task_id(raw: &str, json_output: bool) -> TaskId {
 
 fn open_sqlite_context(
     root: &std::path::Path,
-    actor_raw: &str,
+    _actor_raw: &str,
     json_output: bool,
+    required_operation: &str,
 ) -> SqliteContext {
+    let store = SqliteStore::open(root, None)
+        .unwrap_or_else(|error| fail_store(json_output, error));
+    if let Err(message) = todoing::security::authorize_operation(root, required_operation) {
+        todoing::security::record_denial(root, required_operation, &message);
+        let code = if message.starts_with("auth.permission_denied") { "auth.permission_denied" } else { "auth.store_acl_invalid" };
+        cli_failure(json_output, code, 4, message, false);
+    }
     let config_path = root.join(".todoing").join("config.toml");
     let config_text = fs::read_to_string(&config_path).unwrap_or_else(|error| {
         cli_failure(
@@ -1141,11 +1149,11 @@ fn open_sqlite_context(
     let config = ProjectConfig::from_toml(&config_text).unwrap_or_else(|error| {
         cli_failure(json_output, "config_invalid", 2, error.to_string(), false)
     });
-    let actor_id = ActorId::new(actor_raw.to_owned()).unwrap_or_else(|error| {
-        cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
+    let actor_id = ActorId::new(todoing::security::actor_key("cli").unwrap_or_else(|message| {
+        cli_failure(json_output, "auth.store_acl_invalid", 2, message, false)
+    })).unwrap_or_else(|error| {
+        cli_failure(json_output, "auth.store_acl_invalid", 2, error.to_string(), false)
     });
-    let store =
-        SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
     if let Ok(Some(status)) = todoing::timezone::project_timezone_status(root)
         && let Some(warning) = status.warning
     {
@@ -1463,7 +1471,17 @@ fn run_sqlite(cli: Cli) {
         return;
     }
 
-    let context = open_sqlite_context(&root, &actor_raw, json_output);
+    let required_operation = match cli.command.as_ref() {
+        Some(Commands::Ls(_)) | Some(Commands::See(_)) | Some(Commands::History(_))
+        | Some(Commands::Version(_)) | Some(Commands::Config) | Some(Commands::Verify) => "task.list",
+        Some(Commands::Holidays(_)) => "holidays.refresh",
+        Some(Commands::Region(_)) => "region.set",
+        Some(Commands::SnapshotRestore(_)) => "store.snapshot.restore",
+        Some(Commands::Snapshot(_)) | Some(Commands::SnapshotVerify(_)) => "store.snapshot",
+        Some(Commands::Hooks(_)) => "security.role.set",
+        _ => "task.create",
+    };
+    let context = open_sqlite_context(&root, &actor_raw, json_output, required_operation);
     match cli.command {
         Some(Commands::Add(args)) => {
             let status_id = StatusId::new(args.status).unwrap_or_else(|error| {

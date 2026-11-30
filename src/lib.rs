@@ -9,6 +9,7 @@ pub mod migration;
 pub mod recurrence;
 pub mod region;
 pub mod schedule_queries;
+pub mod security;
 pub mod storage;
 pub mod timezone;
 pub mod ui_server;

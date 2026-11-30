@@ -735,6 +735,22 @@ fn valid_mutation_request_id(value: &str) -> bool {
 }
 
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
+    if request.operation != "store.init" {
+        let secured = if request.operation == "store.migrate" {
+            crate::security::prepare_project_store(root)
+        } else {
+            crate::security::secure_project_store(root)
+        };
+        if let Err(message) = secured {
+            crate::security::record_denial(root, &request.operation, &message);
+            return Err(ApiError { code: "auth.store_acl_invalid", message, retryable: false, details: json!({}) });
+        }
+        if let Err(message) = crate::security::authorize_operation(root, &request.operation) {
+            crate::security::record_denial(root, &request.operation, &message);
+            let code = if message.starts_with("auth.permission_denied") { "auth.permission_denied" } else { "auth.store_acl_invalid" };
+            return Err(ApiError { code, message, retryable: false, details: json!({}) });
+        }
+    }
     if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         && !request
             .request_id
@@ -770,7 +786,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let request_id = request.request_id.clone().unwrap_or_default();
-    let actor_id = request.actor_id.clone();
+    let actor_id = crate::security::actor_key("api").map_err(|message| ApiError {
+        code: "auth.store_acl_invalid",
+        message,
+        retryable: false,
+        details: json!({}),
+    })?;
     let canonical_request = serde_json::to_vec(&json!({
         "api_version": request.api_version,
         "project_id": request.project_id,
@@ -797,7 +818,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             .query_row(
                 "SELECT request_hash,state,response_json,started_at
                  FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3",
-                rusqlite::params![request.project_id, request.actor_id, request_id],
+                rusqlite::params![request.project_id, actor_id, request_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
@@ -839,7 +860,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                  VALUES (?1,?2,?3,?4,'processing',?5)",
                 rusqlite::params![
                     request.project_id,
-                    request.actor_id,
+                    actor_id,
                     request_id,
                     request_hash,
                     now
@@ -925,9 +946,16 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
         retryable: false,
         details: json!({}),
     })?;
-    let actor_id = ActorId::new(request.actor_id).map_err(|e| ApiError {
-        code: "invalid_request",
-        message: e.to_string(),
+    // The request actor_id is an untrusted client label. Audit attribution and
+    // authorization use the OS principal established by the local execution boundary.
+    let actor_id = ActorId::new(crate::security::actor_key("api").map_err(|message| ApiError {
+        code: "auth.store_acl_invalid",
+        message,
+        retryable: false,
+        details: json!({}),
+    })?).map_err(|error| ApiError {
+        code: "auth.store_acl_invalid",
+        message: error.to_string(),
         retryable: false,
         details: json!({}),
     })?;

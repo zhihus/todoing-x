@@ -189,8 +189,8 @@ pub struct Store {
 impl Store {
     pub fn initialize(root: impl AsRef<Path>, project_id: ProjectId) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
+        crate::security::prepare_project_store(&root).map_err(StoreError::InvalidConfig)?;
         let todoing_dir = root.join(".todoing");
-        fs::create_dir_all(&todoing_dir)?;
 
         let database_path = todoing_dir.join("todoing.db");
         if database_path.exists() {
@@ -387,6 +387,7 @@ impl Store {
         expected_project_id: Option<&ProjectId>,
     ) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
+        crate::security::secure_project_store(&root).map_err(StoreError::InvalidConfig)?;
         let todoing_dir = root.join(".todoing");
         let database_path = todoing_dir.join("todoing.db");
         if !database_path.is_file() {
