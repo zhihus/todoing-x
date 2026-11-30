@@ -110,10 +110,6 @@ struct SinkResponse {
     error_code: Option<String>,
     #[serde(default)]
     message: Option<String>,
-    #[serde(default)]
-    retry_after_seconds: Option<u64>,
-    #[serde(default)]
-    provider_receipt: Option<Value>,
 }
 
 fn parse_sink_response(bytes: &[u8]) -> SinkOutcome {
@@ -942,7 +938,10 @@ mod tests {
         };
         registry.validate().unwrap();
         let request = SinkRequest {
-            protocol_version: 1,
+            schema: "todoing.sink.v1".into(),
+            project_id: "test-project".into(),
+            attempt_number: 1,
+            cycle_id: "test-cycle".into(),
             kind: "reminder".into(),
             parent_delivery_id: None,
             failure_code: None,
@@ -1005,7 +1004,10 @@ mod tests {
         };
         registry.validate().unwrap();
         let request = SinkRequest {
-            protocol_version: 1,
+            schema: "todoing.sink.v1".into(),
+            project_id: "test-project".into(),
+            attempt_number: 1,
+            cycle_id: "test-cycle".into(),
             kind: "reminder".into(),
             parent_delivery_id: None,
             failure_code: None,
@@ -1040,17 +1042,24 @@ mod tests {
             sinks: Vec::new(),
         };
         let request = SinkRequest {
-            protocol_version: 1,
+            schema: "todoing.sink.v1".into(),
+            project_id: "test-project".into(),
+            attempt_number: 1,
+            cycle_id: "test-cycle".into(),
             kind: "reminder".into(),
             parent_delivery_id: None,
             failure_code: None,
             delivery_id: "delivery-1".into(),
             idempotency_key: "key-1".into(),
             alarm_id: "alarm-1".into(),
+            entity_id: "event-1".into(),
             occurrence_id: None,
-            recipient_key: "recipient-1".into(),
             scheduled_at: "2026-01-01T10:00:00Z".into(),
+            timezone_id: "UTC".into(),
+            text: "Reminder".into(),
+            recipient_key: "recipient-1".into(),
             recipient_snapshot: serde_json::json!({"sink_id":"not-configured"}),
+            created_at: "2026-01-01T10:00:00Z".into(),
             payload: None,
         };
         assert!(matches!(
