@@ -23,9 +23,9 @@ struct Alarm {
     enabled: bool,
 }
 
-#[derive(Clone, Debug)]
 type ResolvedBounds = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
+#[derive(Clone, Debug)]
 struct SourceTimes {
     occurrence_id: Option<String>,
     start: Option<DateTime<Utc>>,
