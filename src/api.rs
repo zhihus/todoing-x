@@ -5000,7 +5000,10 @@ mod tests {
         .unwrap();
         assert_eq!(archived["no_op"], false);
         assert!(archived["task"]["archived_at"].is_string());
-        assert_eq!(archived["task"]["archived_by"], "api-test-agent");
+        assert_eq!(
+            archived["task"]["archived_by"],
+            crate::security::actor_key("api").unwrap()
+        );
 
         let active = execute(
             request("api-test-project", "task.list", json!({})),
