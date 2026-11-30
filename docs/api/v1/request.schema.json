@@ -103,10 +103,5 @@
     }
   },
   "additionalProperties": false,
-  "allOf": [
-    {
-      "$ref": "./operations.schema.json"
-    }
-  ],
-  "description": "Each operation is additionally validated against its dedicated schema in operations.schema.json."
+  "description": "Each operation is additionally validated against its dedicated schema in operations.schema.json. Operation-specific request schemas are published in operations.schema.json and advertised by api.capabilities."
 }
