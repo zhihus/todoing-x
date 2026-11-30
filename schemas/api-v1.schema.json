@@ -104,5 +104,5 @@
       "maxLength": 256
     }
   },
-  "description": "The operation-specific args are validated by the Rust API handler. Reusing request_id with an identical request replays the stored successful response; reusing it with a different payload is rejected. store.init is a one-time bootstrap operation and is not stored in the request ledger."
+  "description": "API v1 request envelope. Operation-specific args are validated by the strict Rust API handler. For initialized stores, request_id enables durable replay protection for mutating operations; read-only operations use it only for correlation. store.init is a one-time bootstrap operation and is not stored in the request ledger."
 }
