@@ -19,9 +19,9 @@ For initialized stores, mutating requests with a `request_id` are scoped by `pro
 - A completed request with the same canonical payload replays its stored successful response.
 - Reusing the key with a different payload returns `idempotency_key_reused`.
 - A duplicate while the original request is processing returns retryable `request_in_progress`.
-- Failed API operations remove the processing claim so the caller can correct and retry.
+- A request that returns an error keeps its processing claim. A corrected or deliberately retried operation must use a new request ID after the caller has checked whether the original attempt produced side effects.
 
-The processing claim is deliberately fail-closed. If the process terminates after the claim is committed but before a final response is stored, the same request ID remains blocked with `request_in_progress`; the system will not blindly repeat a possibly completed mutation. This state requires operator investigation.
+The processing claim is deliberately fail-closed. If the operation returns an error, or the process terminates after the claim is committed but before a final response is stored, the same request ID remains blocked with `request_in_progress`; the system will not blindly repeat a possibly completed mutation. This state requires operator investigation. The original error is returned to the first caller but is not cached for replay.
 
 `store.init` is the one-time bootstrap operation and is not recorded in the request ledger because the ledger is created with the store itself. It remains protected by the store's atomic create/no-overwrite behavior.
 
