@@ -1,3 +1,4 @@
+mod delivery_claim;
 mod error;
 mod lock;
 mod store;
@@ -16,6 +17,7 @@ mod task_repository_tests;
 #[cfg(test)]
 mod tests;
 
+pub use delivery_claim::{DeliveryClaim, DeliveryClaimResult};
 pub use error::StoreError;
 pub use lock::{Clock, LockGrant, SystemClock, TaskLockService};
 pub use store::{
