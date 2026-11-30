@@ -536,8 +536,17 @@ mod tests {
             )
             .unwrap();
         assert_eq!(reclaimed.reclaimed_expired, 1);
-        assert_eq!(reclaimed.claimed.len(), 1);
-        let second = reclaimed.claimed[0].clone();
+        assert!(reclaimed.claimed.is_empty());
+
+        let retried = store
+            .claim_recovery_batches(
+                end + chrono::Duration::seconds(152),
+                10,
+                Duration::from_secs(30),
+            )
+            .unwrap();
+        assert_eq!(retried.claimed.len(), 1);
+        let second = retried.claimed[0].clone();
         assert_eq!(second.batch_id, first_claim.batch_id);
         assert_eq!(second.idempotency_key, first_claim.idempotency_key);
         assert_ne!(second.claim_token, first_claim.claim_token);
@@ -548,7 +557,7 @@ mod tests {
         );
         assert!(
             store
-                .complete_recovery_batch_claim(&second, end + chrono::Duration::seconds(93))
+                .complete_recovery_batch_claim(&second, end + chrono::Duration::seconds(153))
                 .unwrap()
         );
         let status: String = store
