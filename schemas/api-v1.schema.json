@@ -27,7 +27,8 @@
     "actor_id": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "description": "Untrusted client-supplied audit label. It is not used as the idempotency actor; the API derives that identity from the operating-system process token or effective UID."
     },
     "operation": {
       "type": "string",
