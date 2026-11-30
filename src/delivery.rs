@@ -157,11 +157,9 @@ mod tests {
     use crate::domain::ProjectId;
     use tempfile::tempdir;
 
-    fn store_with_delivery() -> Store {
+    fn store_with_delivery() -> (tempfile::TempDir, Store) {
         let dir = tempdir().unwrap();
-        // Keep the temporary directory alive for the lifetime of the test store.
-        let root = dir.keep();
-        let store = Store::initialize(&root, ProjectId::new("delivery-test").unwrap()).unwrap();
+        let store = Store::initialize(dir.path(), ProjectId::new("delivery-test").unwrap()).unwrap();
         let connection = store.connection().unwrap();
         connection.execute(
             "INSERT INTO calendar_events(event_id,title,description,start_at,end_at,start_date,end_date,timezone_id,status,created_at,updated_at) \
@@ -177,12 +175,12 @@ mod tests {
             "INSERT INTO deliveries(delivery_id,alarm_id,occurrence_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,next_attempt_at,cycle_id,created_at,updated_at)              VALUES('d1','a1',NULL,'recipient-1','{}','idem-1','pending','2026-01-01T00:00:00Z',NULL,'cycle-1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
             [],
         ).unwrap();
-        store
+        (dir, store)
     }
 
     #[test]
     fn only_one_live_claim_is_issued_and_stale_claim_is_fenced() {
-        let store = store_with_delivery();
+        let (_dir, store) = store_with_delivery();
         let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap().with_timezone(&Utc);
         let first = claim_due(&store, now, 30, 10).unwrap().pop().unwrap();
         assert!(claim_due(&store, now, 30, 10).unwrap().is_empty());
