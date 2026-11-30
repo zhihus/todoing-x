@@ -1,62 +1,58 @@
-# Agent execution capacity and trusted client origin
+# Store-scoped CLI execution capacity
 
 ## Why
 
-Todoing needs a store-scoped limit for concurrent agent task execution. A consumer-side capacity query is useful for planning but cannot enforce the limit: admission must be atomic and enforced by Todoing on every agent execution path.
+Todoing needs a hard limit on concurrent task execution through its CLI. A capacity query alone cannot enforce this because concurrent clients can observe the same free slot. Admission must be atomic and enforced by Todoing.
 
-Todoing must also distinguish requests originating from its command-line interface (CLI) from requests originating from its graphical user interface (GUI). This distinction must be trustworthy and must not depend on the operating-system account: GUI and CLI may run under the same OS account. The first implementation phase fully enables the identity boundary and capacity enforcement for CLI. GUI integration is explicitly deferred to a later change; GUI human work remains unrestricted and must not accidentally be classified as CLI agent work.
+The limit belongs to a Todoing store, not to an OS account, individual agent, or Manifest. The default is one concurrent execution; the store owner may raise it.
+
+The GUI must remain usable for ordinary human task work, including work with multiple tasks. Task administration is not execution and must not consume execution capacity.
 
 ## What changes
 
-- Establish trusted client origins `cli` and `gui`; origin is established by Todoing, never by a request field.
-- Enforce capacity for every CLI-origin task execution in this change. Authorization roles are separate from client origin and do not exempt CLI execution.
-- Reserve `gui`, but defer GUI authentication/session integration and GUI exemption to a later change. Until then, unverified/non-GUI execution paths remain restricted.
-- Add a configurable maximum number of concurrent agent task executions per Todoing store. The default is **1** when the setting is absent; a user may override it with a positive integer.
-- Add a generic read-only API operation that reports the capacity of the current Todoing store, identified by the existing `project_id`. It is not Manifest-specific.
-- Enforce admission atomically inside Todoing whenever CLI-origin execution starts. The capacity query is informational and does not reserve a slot.
-- Return a stable structured `capacity_exceeded` refusal when no slot is available.
-- Prevent every alternate CLI/API execution-start path from bypassing admission; ordinary task administration does not consume execution capacity.
-- Preserve existing task-lock lease, recovery, fencing, history, and store isolation behavior.
+- Add a store-wide maximum concurrent CLI execution setting, defaulting to 1.
+- Add a generic capacity query for the current Todoing store.
+- Add one canonical atomic execution-admission operation. It reserves capacity and obtains the task execution lock before execution may start.
+- Keep execution reservations distinct from ordinary task edit locks.
+- Make all execution lifecycle paths preserve reservation, lease, and fencing invariants.
+- Establish request origin internally at Todoing entry points. Never trust caller-supplied origin or role fields.
+- Treat the current unauthenticated loopback UI as untrusted for execution admission until a later GUI-authentication change. Ordinary GUI task administration remains unrestricted because it does not consume capacity.
+- Return a stable capacity_exceeded error without silently queuing or waiting.
 
-## Accepted product decisions
+## Accepted decisions
 
-- Todoing owns the capacity setting, trusted client-origin classification, and enforcement.
-- Capacity is one aggregate limit shared by all agents using the specific project-local Todoing store.
-- Default capacity is 1 concurrent agent task; a user may override it with a positive integer.
-- In phase 1, CLI-origin task execution is capacity-limited. In the later GUI phase, authenticated human GUI work is exempt.
-- The generic capacity-query API may be used by Manifest and any other consumer; it contains no Manifest-specific policy.
-- Consumers may query capacity for planning, but only a successful atomic admission grants permission to start.
-- Todoing explicitly refuses admission when capacity is exhausted; it does not silently wait, queue, or retry.
-- Phase 1 fully implements CLI identity and enforcement. GUI identity/integration is a later phase and is not part of this change.
+- Todoing owns configuration, capacity accounting, admission, and enforcement.
+- Capacity is aggregated across every CLI execution using the same project-local store, regardless of agent identity or OS account.
+- Missing configuration means a maximum of 1. The override is a positive integer in .todoing/config.toml at [execution].max_concurrent.
+- Capacity applies to explicit task execution admission, not task status changes, task creation, editing, reading, metadata, or ordinary task locks.
+- task.status.set (including a transition to in_progress) is workflow metadata, not proof that execution has started.
+- task.lock.acquire remains an ordinary edit lock and does not consume capacity. Execution admission is a separate operation that atomically acquires the required task lock and a durable execution reservation.
+- todoing api is a CLI entry point and receives trusted cli origin internally. Direct JSON requests cannot claim GUI origin.
+- The current todoing ui server is loopback-only but has no browser-session authentication; its requests are untrusted_local, not trusted human GUI requests. Current UI operations are ordinary task administration and remain unrestricted.
+- A future GUI integration must authenticate its browser session and establish GUI origin internally before any GUI execution capability is introduced. It must not rely on OS username, request headers, process names, or caller-supplied fields.
+- Authorization remains separate. No new Agent/human role system is required for capacity: every CLI-origin execution is subject to the same store-wide limit.
+- Lowering the configured limit does not terminate admitted executions; it blocks new admissions until occupancy falls below the new limit.
+- Capacity query is informational. Only successful atomic admission grants permission to start.
+- API v1 is extended additively with new operations and stable error codes; existing operations and response envelopes remain compatible.
 
 ## Explicit non-goals
 
-- Implementing or connecting the Todoing GUI to the new trusted-client identity model in this phase.
-- Applying the agent capacity limit to human GUI operations.
-- Agent registration, dispatch, scheduling, supervision, model/role selection, or orchestration.
-- Manifest-specific API operations or workflow policy.
-- A queue or automatic wait/retry mechanism.
+- GUI authentication/session implementation or GUI execution admission.
+- Limiting ordinary human GUI task administration.
+- Per-agent quotas, OS-account quotas, scheduling, dispatch, or automatic queuing.
+- Treating task status or generic task locks as execution evidence.
 - Replacing the existing task-lock lease/fencing protocol.
+- Manifest-specific API behavior.
 
-## Existing contracts and dependencies
+## Verified implementation constraints
 
-- JSON API v1 is one request per `todoing api` process and is project-scoped.
-- `actor_id` is audit attribution, not authentication.
-- Existing lock operations are `task.lock.acquire`, `task.lock.heartbeat`, `task.lock.release`, and `task.lock.recover`.
-- Existing lock acquisition uses a SQLite EXCLUSIVE transaction; expired locks remain blocking until explicit recovery, and fencing generations prevent stale owners from acting.
-- The existing security contract describes OS-derived actor identity and client role at the CLI/API launcher boundary, but implementation and ACL tests are incomplete. OS account identity alone cannot distinguish GUI and CLI when both run under the same account.
-- This change must establish a trusted CLI origin/role context without trusting request-supplied fields. The concrete mechanism must be selected from verified repository capabilities; do not assume that a CLI process name, environment variable, or caller-provided token is trustworthy without proving its integrity.
-- Existing task operations allow some mutations without a lock when no active lock exists. Enforce admission on execution-start transitions, not indiscriminately on metadata administration.
+- Each project has its own .todoing/todoing.db and .todoing/config.toml.
+- JSON API v1 is one request per todoing api process; project_id scopes the store but is not authentication.
+- actor_id is audit attribution only. ActorContext currently contains only ActorId; it does not establish a trusted role.
+- The embedded UI calls the API handler in-process from an unauthenticated loopback HTTP server. Loopback binding alone does not authenticate a human browser.
+- Existing task locks are lease-based and fenced. They protect exclusive task access and must not be counted as execution reservations.
+- Existing status transitions and ordinary task mutations are not execution admission.
 
-## Open questions — resolve before implementation
+## Scope boundary
 
-1. Is the configured limit aggregate across all agents in one store, or independently applied per authenticated agent?
-2. Which existing trusted local boundary can distinguish CLI from GUI when both run under the same OS account? If none exists, what minimal trusted launcher/session mechanism is required?
-4. Should an Operator/Owner recovering an expired agent lock take over the task as a human operation or preserve the agent reservation?
-5. If the limit is lowered below current occupancy, should existing executions continue while new admissions are refused? Safe provisional behavior: leave existing work untouched and block new admissions.
-6. What exact TOML key should hold the setting?
-7. Which non-secret task/owner metadata should the capacity response expose?
-8. Is additive API v1 operation/error expansion acceptable, given the fixed current error-code schema?
-9. What exact trusted GUI integration contract will be used in the later GUI phase? This is intentionally not implemented or finalized here.
-
-Do not silently invent answers to these questions. The GUI phase must be documented as deferred, not treated as completed by the CLI foundation.
+Phase 1 implements trusted CLI-origin admission and the full capacity lifecycle. The existing UI remains usable for ordinary task work, but cannot obtain an execution exemption or start execution. Trusted GUI-origin authentication and GUI execution integration are a separate future change.
