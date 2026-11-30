@@ -35,6 +35,16 @@ Each logical alarm-occurrence-recipient delivery MUST have a stable idempotency 
 - **THEN** Todoing retries using the same idempotency key
 - **AND** the sink recognizes the retry as the same logical delivery and does not send a duplicate
 
+### Requirement: Fence delivery workers with expiring claims
+
+A delivery claim MUST have a unique token, an expiry timestamp and a monotonically increasing fencing generation. Claim acquisition MUST be atomic. Reclaiming an expired lease MUST increment the generation. A worker MUST NOT commit a result unless its token and generation still match the current delivery record.
+
+#### Scenario: Recover an expired worker claim
+
+- **WHEN** a worker's delivery lease expires and another tick reclaims the delivery
+- **THEN** the new claim has a higher fencing generation
+- **AND** a result from the previous worker is rejected without changing delivery state
+
 ### Requirement: Process due reminders durably and safely
 
 The system MUST provide a tick operation that plans due occurrences, evaluates policies, claims due deliveries atomically, dispatches outside database write transactions and records results durably. Repeated or concurrent ticks MUST NOT create duplicate logical deliveries or allow stale claims to overwrite newer results.
