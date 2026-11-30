@@ -575,4 +575,127 @@ mod tests {
             .unwrap();
         assert_eq!(count, 2);
     }
+
+    #[test]
+    fn multi_recipient_planning_is_idempotent_and_partial_success_is_isolated() {
+        use crate::storage::DeliveryFailureClassification;
+        use std::time::Duration;
+
+        let store = store();
+        insert_event_and_alarm(
+            &store,
+            "absolute",
+            Some("2026-01-01T10:00:00+02:00"),
+            None,
+        );
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
+                 VALUES ('alarm-1','recipient-2','{\"channel\":\"local\",\"route\":\"two\"}','2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+        let planning_time = instant("2026-01-01T00:00:00Z");
+        let first_plan = store
+            .plan_alarm_deliveries(planning_time, "UTC")
+            .unwrap();
+        assert_eq!(first_plan.created, 2);
+
+        let planned: Vec<(String, String, String, String)> = {
+            let connection = store.connection().unwrap();
+            let mut statement = connection
+                .prepare(
+                    "SELECT recipient_key,delivery_id,idempotency_key,recipient_snapshot_json
+                     FROM deliveries ORDER BY recipient_key",
+                )
+                .unwrap();
+            statement
+                .query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(planned.len(), 2);
+        assert_ne!(planned[0].1, planned[1].1);
+        assert_ne!(planned[0].2, planned[1].2);
+        assert!(planned[0].3.contains("one"));
+        assert!(planned[1].3.contains("two"));
+
+        let repeated_plan = store
+            .plan_alarm_deliveries(planning_time, "UTC")
+            .unwrap();
+        assert_eq!(repeated_plan.created, 0);
+        assert_eq!(repeated_plan.rescheduled, 0);
+
+        let dispatch_time = instant("2026-01-01T09:00:00Z");
+        let claims = store
+            .claim_due_deliveries(dispatch_time, 2, Duration::from_secs(60))
+            .unwrap()
+            .claimed;
+        assert_eq!(claims.len(), 2);
+        let successful = claims
+            .iter()
+            .find(|claim| claim.recipient_key == "recipient-1")
+            .unwrap();
+        let retrying = claims
+            .iter()
+            .find(|claim| claim.recipient_key == "recipient-2")
+            .unwrap();
+        assert!(store
+            .complete_delivery_claim(successful, dispatch_time + Duration::seconds(1))
+            .unwrap());
+        let failure = store
+            .fail_delivery_claim(
+                retrying,
+                dispatch_time + Duration::seconds(1),
+                DeliveryFailureClassification::Transient,
+                "temporary_failure",
+                "recipient endpoint unavailable",
+            )
+            .unwrap();
+        assert!(failure.accepted);
+        assert_eq!(failure.status.as_deref(), Some("pending"));
+
+        let statuses: Vec<(String, String)> = {
+            let connection = store.connection().unwrap();
+            let mut statement = connection
+                .prepare("SELECT recipient_key,status FROM deliveries ORDER BY recipient_key")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            statuses,
+            vec![
+                ("recipient-1".into(), "delivered".into()),
+                ("recipient-2".into(), "pending".into())
+            ]
+        );
+
+        let after_dispatch: Vec<(String, String, String, String)> = {
+            let connection = store.connection().unwrap();
+            let mut statement = connection
+                .prepare(
+                    "SELECT recipient_key,delivery_id,idempotency_key,recipient_snapshot_json
+                     FROM deliveries ORDER BY recipient_key",
+                )
+                .unwrap();
+            statement
+                .query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(after_dispatch, planned);
+    }
 }
