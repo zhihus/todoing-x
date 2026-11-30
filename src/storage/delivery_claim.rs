@@ -842,6 +842,9 @@ mod tests {
         assert_eq!(fallback_snapshot["chat_id"], "room-42");
         assert!(fallback_snapshot.get("fallback").is_none());
         assert!(fallback.idempotency_key.starts_with("todoing:fallback:v1:"));
+        assert_ne!(fallback.delivery_id, primary.delivery_id);
+        assert_ne!(fallback.idempotency_key, primary.idempotency_key);
+        assert_ne!(fallback.cycle_id, primary.cycle_id);
 
         let stale_primary = store
             .fail_delivery_claim(
@@ -883,6 +886,22 @@ mod tests {
         assert_eq!(total, 2);
         assert_eq!(fallback_count, 1);
         assert_eq!(attempts, 3);
+        let primary_attempts: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM delivery_attempts WHERE delivery_id=?1",
+                [&primary.delivery_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let fallback_attempts: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM delivery_attempts WHERE delivery_id=?1",
+                [&fallback.delivery_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(primary_attempts, 2);
+        assert_eq!(fallback_attempts, 1);
     }
 
     #[test]
