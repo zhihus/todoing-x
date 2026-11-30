@@ -123,7 +123,7 @@ fn schema_v12_adds_fenced_delivery_claims_and_scheduler_watermark() {
         [], |row| row.get(0)
     ).unwrap();
     assert_eq!(scheduler_table, 1);
-    assert_eq!(store.verify().unwrap().schema_version, 12);
+    assert_eq!(store.verify().unwrap().schema_version, 13);
 }
 
 #[test]
@@ -155,13 +155,31 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
     drop(connection);
 
     let migrated = Store::open(root.path(), None).unwrap();
-    assert_eq!(migrated.verify().unwrap().schema_version, 12);
+    assert_eq!(migrated.verify().unwrap().schema_version, 13);
     let backup_dir = root.path().join(".todoing").join("backups");
     let manifests = std::fs::read_dir(backup_dir).unwrap()
         .filter_map(Result::ok).map(|entry| entry.path())
         .filter(|path| path.file_name().unwrap().to_string_lossy().contains("pre-upgrade-v11-to-v12"))
         .collect::<Vec<_>>();
-    assert_eq!(manifests.len(), 2, "backup database and manifest must both exist");
+    assert_eq!(manifests.len(), 4, "both schema upgrades must have database and manifest backups");
+}
+
+#[test]
+fn schema_v13_persists_immutable_delivery_recipient_snapshot() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    let column: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='recipient_snapshot_json'",
+        [], |row| row.get(0)
+    ).unwrap();
+    assert_eq!(column, 1);
+    let default_value: String = connection.query_row(
+        "SELECT dflt_value FROM pragma_table_info('deliveries') WHERE name='recipient_snapshot_json'",
+        [], |row| row.get(0)
+    ).unwrap();
+    assert_eq!(default_value, "'{}'");
+    assert_eq!(store.verify().unwrap().schema_version, 13);
 }
 
 #[test]
