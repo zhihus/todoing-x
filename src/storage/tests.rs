@@ -955,6 +955,8 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     ));
     assert!(manifests.iter().any(
         |manifest| manifest["from_schema_version"] == 10 && manifest["to_schema_version"] == 11
+    ));
+    assert!(manifests.iter().any(
         |manifest| manifest["from_schema_version"] == 11 && manifest["to_schema_version"] == 12
     ));
 
