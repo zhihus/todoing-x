@@ -3560,6 +3560,39 @@ mod tests {
     }
 
     #[test]
+    fn request_idempotency_fails_closed_for_an_interrupted_request() {
+        let root = setup_project();
+        let request = request("api-test-project","task.create",json!({
+            "title":"must not run twice","body":"interrupted request"
+        }));
+        let request = Request { request_id: Some("interrupted-1".into()), ..request };
+        let canonical_request = serde_json::to_vec(&json!({
+            "api_version": request.api_version,
+            "project_id": request.project_id,
+            "actor_id": request.actor_id,
+            "operation": request.operation,
+            "args": request.args,
+            "lock_token": request.lock_token
+        })).unwrap();
+        let request_hash = hex::encode(Sha256::digest(&canonical_request));
+        let store = Store::open(root.path(),Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
+        store.connection().unwrap().execute(
+            "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
+             VALUES ('api-test-project','contract-test-agent','interrupted-1',?1,'processing','2026-01-01T00:00:00Z')",
+            [request_hash],
+        ).unwrap();
+
+        let error = execute(request,root.path()).unwrap_err();
+        assert_eq!(error.code,"request_in_progress");
+        let count: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM tasks WHERE title='must not run twice'",
+            [],
+            |row| row.get(0)
+        ).unwrap();
+        assert_eq!(count,0);
+    }
+
+    #[test]
     fn request_idempotency_replays_success_and_rejects_payload_reuse() {
         let root = setup_project();
         let mut first = request("api-test-project","task.create",json!({
