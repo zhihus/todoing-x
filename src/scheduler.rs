@@ -1,5 +1,5 @@
-use crate::{
-    sink::{SinkFailureClass, SinkOutcome, SinkRegistry, SinkRequest},
+use crate::sink::{SinkFailureClass, SinkOutcome, SinkRegistry, SinkRequest};
+use todoing::{
     storage::{DeliveryFailureClassification, Store},
     timezone::{detect_system_timezone, read_project_timezone},
 };
@@ -160,7 +160,7 @@ pub fn run_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ProjectId;
+    use todoing::domain::ProjectId;
     use tempfile::tempdir;
 
     #[test]
