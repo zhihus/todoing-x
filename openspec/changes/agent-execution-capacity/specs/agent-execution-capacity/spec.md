@@ -1,46 +1,88 @@
-# Agent execution capacity
+# Agent execution capacity and trusted client origin
 
-## Requirements
+## Requirement: Trusted client-origin foundation
 
-### Requirement: Store-scoped capacity discovery
+Todoing MUST define distinct trusted client-origin values for at least CLI and GUI. Client origin MUST be established by a Todoing-controlled trust boundary and MUST NOT be inferred from the operating-system account alone.
 
-Todoing MUST expose a generic read-only API operation that reports agent execution capacity for the store identified by the request's existing project scope. The operation MUST NOT depend on Manifest-specific identifiers or configuration.
+Todoing MUST NOT accept request-supplied `actor_id`, `actor_type`, `client_type`, `is_agent`, or equivalent fields as proof of origin or authorization role. Environment variables, command-line arguments, or process names MUST NOT be treated as trusted proof unless the implementation demonstrates that they cannot be forged by the caller within the supported threat model.
 
-The response MUST report the effective maximum, current admitted agent execution count, remaining capacity, and enough information about admitted executions for a consumer to explain occupied capacity. It MUST NOT expose lock tokens or secret values.
+Origin (CLI/GUI) and caller role (Agent/human/operator) MUST be represented as separate concepts.
+
+#### Scenario: CLI and GUI share an OS account
+
+- **WHEN** Todoing receives requests from CLI and GUI processes running under the same OS account
+- **THEN** the architecture provides a trusted way to distinguish their origins
+- **AND** does not treat the shared OS account as sufficient proof that they are the same client type
+
+#### Scenario: Caller attempts to spoof origin or role
+
+- **WHEN** a caller supplies request fields claiming GUI origin or human role
+- **THEN** Todoing ignores those fields for authorization
+- **AND** derives origin and role only from trusted local context
+
+## Requirement: Phase 1 implements trusted CLI; GUI integration is deferred
+
+This change MUST fully implement the trusted CLI origin and the trusted caller role needed for Agent admission and enforcement.
+
+This change MUST NOT implement GUI authentication, GUI session issuance, GUI request propagation, or GUI integration with the capacity mechanism.
+
+The architecture MUST reserve a distinct GUI origin so that a later change can integrate the graphical interface without redesigning the client-origin model.
+
+A later GUI change MUST establish trusted GUI origin independently from CLI, including when both run under the same OS account, and MUST ensure that human GUI task work is not subject to Agent capacity limits.
+
+Until GUI integration is implemented, Todoing MUST NOT grant an unrestricted human exemption to an unverifiable caller merely because it claims GUI origin. Unknown/unverifiable callers MUST fail closed for operations capable of starting or mutating Agent work.
+
+#### Scenario: CLI Agent starts work in phase 1
+
+- **WHEN** a trusted CLI Agent attempts to start a task
+- **THEN** Todoing applies capacity admission and execution ownership rules
+
+#### Scenario: GUI integration has not yet been delivered
+
+- **WHEN** this change is complete but the later GUI integration has not been implemented
+- **THEN** the CLI trust and capacity mechanism is implemented
+- **AND** GUI integration is explicitly reported as deferred
+- **AND** no claim is made that GUI-origin authentication has been completed
+
+## Requirement: Store-scoped capacity discovery
+
+Todoing MUST expose a generic read-only API operation reporting Agent execution capacity for the store identified by the request's existing project scope. It MUST NOT depend on Manifest-specific identifiers or configuration.
+
+The response MUST report the effective maximum, current admitted Agent execution count, remaining capacity, and enough non-secret information about admitted executions for a consumer to explain occupied capacity. It MUST NOT expose lock tokens or secrets.
 
 The operation MUST be informational only and MUST NOT reserve capacity.
 
 #### Scenario: Consumer queries an unused store
 
-- **WHEN** an authorized client requests capacity for a store with no admitted agent executions
+- **WHEN** an authorized client requests capacity for a store with no admitted Agent executions
 - **THEN** Todoing returns the configured maximum
 - **AND** reports zero occupied executions
 - **AND** reports all configured slots as available
 - **AND** creates no lock or reservation
 
-#### Scenario: Consumer queries a store with active agent work
+#### Scenario: Consumer queries a store with active Agent work
 
-- **WHEN** an authorized client requests capacity while agent task executions are admitted
-- **THEN** Todoing reports the occupied count and remaining capacity
-- **AND** identifies the active task executions without exposing credentials
+- **WHEN** an authorized client requests capacity while Agent task executions are admitted
+- **THEN** Todoing reports occupied count and remaining capacity
+- **AND** identifies active task executions without exposing credentials
 
-### Requirement: Default and configurable per-store limit
+## Requirement: Default and configurable per-store limit
 
-Todoing MUST apply a default maximum of **1** concurrent agent task execution when the store has no explicit setting.
+Todoing MUST apply a default maximum of **1** concurrent Agent task execution when the store has no explicit setting.
 
-A user MUST be able to override the default with a positive integer in the store's configuration. Existing configuration files without the setting MUST remain valid and MUST use the default without requiring a rewrite.
+A user MUST be able to override the default with a positive integer in that store's configuration. Existing configuration files without the setting MUST remain valid and MUST use the default without requiring a rewrite.
 
 Zero, negative, non-integer, and malformed values MUST be rejected. Zero MUST NOT mean unlimited.
 
 #### Scenario: Existing store has no setting
 
-- **WHEN** Todoing loads a valid store configuration that does not contain the agent capacity setting
+- **WHEN** Todoing loads a valid store configuration without the capacity setting
 - **THEN** the effective maximum is 1
 
 #### Scenario: User overrides the default
 
 - **WHEN** a valid positive integer override is configured for a store
-- **THEN** capacity discovery and agent admission use that store's configured value
+- **THEN** capacity discovery and Agent admission use that store's configured value
 
 #### Scenario: Invalid limit is configured
 
@@ -48,41 +90,42 @@ Zero, negative, non-integer, and malformed values MUST be rejected. Zero MUST NO
 - **THEN** Todoing rejects the configuration with a stable diagnostic
 - **AND** does not silently disable the limit
 
-### Requirement: Human operations are exempt
+## Requirement: Human GUI operations are exempt (GUI phase)
 
-Todoing MUST NOT apply the agent execution capacity limit to a human using Todoing's user interface.
+When the later GUI integration is implemented, Todoing MUST NOT apply the Agent execution capacity limit to human operations authenticated as originating from the Todoing GUI.
 
-Human operations MUST NOT consume agent execution slots. This exemption MUST NOT bypass existing exclusive task-lock ownership or read/write isolation.
+Human GUI operations MUST NOT consume Agent execution slots. This exemption MUST NOT bypass existing exclusive task-lock ownership or read/write isolation.
 
-#### Scenario: Human works with multiple tasks
+This requirement is a future integration requirement; this change does not implement or claim GUI integration.
 
-- **WHEN** a human uses Todoing to work with multiple tasks while agent capacity is occupied or exhausted
-- **THEN** the agent capacity limit does not reject the human's operations
-- **AND** no agent execution slots are consumed by those human operations
+#### Scenario: Human works with multiple tasks through GUI
+
+- **WHEN** a human uses the authenticated Todoing GUI to work with multiple tasks while Agent capacity is occupied or exhausted
+- **THEN** Agent capacity does not reject the human's GUI operations
+- **AND** those operations consume no Agent execution slots
 - **AND** existing task-lock protection remains in force
 
-### Requirement: Trusted agent identity
+## Requirement: Trusted CLI Agent identity and role
 
-Todoing MUST distinguish Agent callers from human callers using trusted identity and client-role information established at the local CLI/API boundary.
+Todoing MUST distinguish trusted CLI origin from caller authorization role. It MUST establish the Agent role for CLI Agent operations using trusted local context, not arbitrary request fields.
 
-Todoing MUST NOT trust a caller-supplied request field such as `actor_id`, `actor_type`, or `client_type` as proof that the caller is or is not an agent. The existing `actor_id` remains audit attribution only.
+Unknown or unverifiable caller roles MUST fail closed for operations that can start or mutate Agent work. A CLI caller MUST NOT be able to claim GUI origin or human role to evade Agent admission.
 
-Unknown or unverifiable caller roles MUST fail closed for operations that can start or mutate agent work.
+#### Scenario: CLI Agent attempts to impersonate GUI
 
-#### Scenario: Agent cannot impersonate a human
+- **WHEN** a CLI Agent supplies request data claiming GUI origin or human role
+- **THEN** Todoing uses the trusted CLI Agent context
+- **AND** applies Agent capacity and execution-ownership rules
 
-- **WHEN** a caller supplies a request field claiming to be a human but the trusted local execution context identifies it as an Agent
-- **THEN** Todoing applies the agent capacity and execution-ownership rules
+#### Scenario: Untrusted CLI caller attempts Agent mutation
 
-#### Scenario: Untrusted caller attempts agent mutation
-
-- **WHEN** Todoing cannot establish the trusted role of a caller attempting a task mutation
+- **WHEN** Todoing cannot establish the trusted role of a CLI caller attempting a task mutation
 - **THEN** Todoing rejects the mutation
 - **AND** creates no task change or execution reservation
 
-### Requirement: Atomic agent admission
+## Requirement: Atomic Agent admission
 
-For an authenticated Agent caller, Todoing MUST check capacity and acquire the task's exclusive execution lock/reservation as one atomic operation.
+For a trusted CLI Agent caller, Todoing MUST check capacity and acquire the task's exclusive execution lock/reservation as one atomic operation.
 
 The capacity check MUST be serialized against concurrent admission attempts for the same store. No two requests may both consume the final available slot.
 
@@ -91,94 +134,93 @@ A successful capacity query MUST NOT be treated as an admission grant.
 #### Scenario: Agent starts within capacity
 
 - **GIVEN** at least one slot is available
-- **WHEN** an Agent successfully acquires a task for execution
-- **THEN** Todoing atomically acquires the task lock and occupies exactly one agent execution slot
+- **WHEN** a trusted CLI Agent successfully acquires a task for execution
+- **THEN** Todoing atomically acquires the task lock and occupies exactly one Agent execution slot
 
 #### Scenario: Agent starts when capacity is exhausted
 
-- **GIVEN** the store has no available agent execution slots
-- **WHEN** an Agent attempts to acquire another task for execution
-- **THEN** Todoing rejects the request with the stable error code `capacity_exceeded`
-- **AND** returns the effective limit, current occupancy, zero available slots, and blocking task identifiers
+- **GIVEN** the store has no available Agent execution slots
+- **WHEN** a trusted CLI Agent attempts to acquire another task
+- **THEN** Todoing rejects the request with stable error code `capacity_exceeded`
+- **AND** returns effective limit, current occupancy, zero available slots, and blocking task identifiers
 - **AND** creates no lock or reservation for the requested task
-- **AND** makes clear that the task was not started
+- **AND** clearly states that the task was not started
 
-#### Scenario: Concurrent agents compete for the last slot
+#### Scenario: Concurrent Agents compete for the last slot
 
 - **GIVEN** exactly one slot remains
-- **WHEN** two or more Agent clients concurrently attempt to acquire different tasks
+- **WHEN** two or more trusted CLI Agent clients concurrently attempt to acquire different tasks
 - **THEN** exactly one request succeeds
 - **AND** all other requests receive `capacity_exceeded`
 - **AND** the store never exceeds its configured limit
 
-### Requirement: No agent mutation bypass
+## Requirement: No CLI Agent mutation bypass
 
-An Agent MUST NOT mutate an existing task unless it owns a valid, unexpired execution lock/reservation for that task. Creating a task record is not itself execution and does not consume capacity; an Agent MUST acquire an execution lock before doing work on the created task. A workflow status label alone MUST NOT be treated as an execution reservation.
+A trusted CLI Agent MUST NOT mutate an existing task unless it owns a valid, unexpired execution lock/reservation for that task, even when no lock row currently exists.
 
-This requirement MUST apply to every task mutation path exposed through the JSON API and CLI, including status changes, completion, cancellation, labels, dependencies, references, reviews, commits, archive, and restore where applicable.
+This requirement MUST apply to every task mutation path exposed through JSON API and CLI, including status changes, completion, cancellation, labels, dependencies, references, reviews, commits, archive, and restore where applicable.
 
-Read-only operations MUST NOT consume capacity, subject to existing task-lock read exclusion.
+Creating a task record is not itself execution and does not consume a slot. An Agent MUST acquire an execution lock before subsequent task-scoped work mutations. A workflow status label alone MUST NOT represent execution ownership.
+
+Read-only operations MUST NOT consume capacity, subject to existing task-lock read exclusion. A task locked by another owner remains protected.
+
+Human/operator CLI operations MUST follow the trusted role/authorization policy. CLI origin alone MUST NOT automatically imply Agent or human exemption.
 
 #### Scenario: Agent creates a task record without starting execution
 
-- **WHEN** an Agent creates a task record without acquiring an execution lock
+- **WHEN** a trusted CLI Agent creates a task record without acquiring an execution lock
 - **THEN** the task is created according to normal task-creation rules
-- **AND** no agent execution slot is consumed
+- **AND** no Agent execution slot is consumed
 - **AND** the Agent cannot perform subsequent task-scoped work mutations until it acquires an execution lock
 
 #### Scenario: Agent tries to mutate an unlocked task
 
-- **WHEN** an Agent attempts a task mutation without first acquiring the task's execution lock/reservation
+- **WHEN** a trusted CLI Agent attempts a task mutation without a valid execution lock/reservation
 - **THEN** Todoing rejects the operation
 - **AND** leaves task state unchanged
 
 #### Scenario: Agent mutates a task it owns
 
-- **GIVEN** an Agent owns a valid execution lock/reservation for the task
-- **WHEN** it performs an allowed task mutation with the matching lock token and fencing generation
+- **GIVEN** a trusted CLI Agent owns a valid execution lock/reservation
+- **WHEN** it performs an allowed task mutation with the matching token and fencing generation
 - **THEN** Todoing applies the mutation under existing lock and history/version atomicity rules
 
-#### Scenario: Agent attempts to use another owner's task
+## Requirement: Capacity lifecycle and recovery
 
-- **WHEN** an Agent attempts a protected task operation using another owner's token or stale fencing generation
-- **THEN** Todoing rejects the operation without exposing protected task data or changing task state
+An admitted CLI Agent execution MUST occupy capacity until its execution lock/reservation is released or recovered according to the existing lease and fencing contract.
 
-### Requirement: Capacity lifecycle and recovery
-
-An admitted agent execution MUST occupy capacity until its execution lock/reservation is released or recovered according to the existing lease and fencing contract.
-
-Heartbeat MUST renew the existing execution lease without consuming another slot. Release MUST free the slot. Expired locks MUST remain blocking until explicit recovery, consistent with the existing lock contract. Recovery MUST fence the former owner.
+Heartbeat MUST renew the existing lease without consuming another slot. Release MUST free the slot. Expired locks MUST remain blocking until explicit recovery, consistent with the existing lock contract. Recovery MUST fence the former owner.
 
 #### Scenario: Agent releases execution
 
-- **GIVEN** an Agent owns an admitted execution lock/reservation
+- **GIVEN** a CLI Agent owns an admitted execution lock/reservation
 - **WHEN** it successfully releases the lock
-- **THEN** the execution no longer consumes agent capacity
+- **THEN** the execution no longer consumes Agent capacity
 
 #### Scenario: Agent process terminates abnormally
 
 - **GIVEN** an admitted execution lease expires
-- **WHEN** the lease has expired but the configured recovery grace has not elapsed or recovery has not completed
+- **WHEN** lease expiry has occurred but recovery grace has not elapsed or recovery has not completed
 - **THEN** the execution remains blocking for capacity
-- **AND** a new Agent cannot take the slot through an ordinary acquire
+- **AND** another Agent cannot take the slot through ordinary acquire
 
 #### Scenario: Stale owner attempts to continue
 
 - **GIVEN** an expired execution has been recovered and its fencing generation incremented
-- **WHEN** the former owner attempts a heartbeat or task mutation
+- **WHEN** the former owner attempts heartbeat or task mutation
 - **THEN** Todoing rejects the stale operation
 
-### Requirement: Explicit capacity refusal
+## Requirement: Explicit capacity refusal
 
-When an Agent admission is rejected because the limit is exhausted, Todoing MUST return a structured, stable error response.
+When a CLI Agent admission is rejected because capacity is exhausted, Todoing MUST return a structured, stable error response.
 
-The error MUST state that the task was not started and MUST include the configured limit, occupied count, available count, and blocking task identifiers. It MUST NOT expose tokens or secrets.
+The error MUST state that the task was not started and MUST include configured limit, occupied count, available count, and blocking task identifiers. It MUST NOT expose tokens or secrets.
 
 Todoing MUST NOT silently wait, queue, or retry the request.
 
 #### Scenario: Capacity exhausted response
 
-- **WHEN** an Agent attempts to start work at the configured limit
+- **WHEN** a CLI Agent attempts to start work at the configured limit
 - **THEN** the API returns `capacity_exceeded`
 - **AND** the response explains that the task was not started
 - **AND** the response includes structured capacity details
