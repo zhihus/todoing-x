@@ -330,3 +330,5 @@ Recovery summary outbox lifecycle:
 - Transient failures and expired claims return the same batch to pending with bounded backoff; the batch ID and idempotency key never change. Permanent failures and exhausted retries become terminal. Recipient batches are isolated: one recipient's failure does not block another recipient's success.
 - The tick limit is a shared per-run budget: recovery summaries are claimed first, and remaining capacity is used for individual reminder deliveries. Repeated/concurrent ticks are protected by the scheduler watermark compare-and-swap and deterministic recovery identities.
 - Sink protocol v1 requests use `kind: recovery_summary` and carry the aggregate in the optional `payload` field, separate from the immutable `recipient_snapshot`. Existing reminder/fallback requests omit this field.
+
+- Recovery summary construction is bounded: SQLite aggregates by recipient, outbound summaries carry counts/reasons/window rather than an unbounded delivery-ID array, and individual missed delivery IDs remain in the audit table. Previously attempted deliveries are excluded from machine-unavailable summaries and retain their normal retry path.
