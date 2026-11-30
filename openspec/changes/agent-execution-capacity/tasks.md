@@ -11,9 +11,10 @@
 - [ ] Add multi-process final-slot race tests: exactly one winner.
 - [ ] Test ordinary status changes, task metadata operations, and generic task locks do not consume capacity.
 - [ ] Test idempotent retry after a committed admission response is lost.
-- [ ] Test conflicting execution IDs, task IDs, and secrets.
+- [ ] Test conflicting execution IDs, task IDs, and secrets; verify the client-generated secret also authenticates the execution-purpose task lock after a lost response.
 - [ ] Test heartbeat, release, expiry, recovery, abort, fencing, stale-owner rejection, and crash/restart accounting.
-- [ ] Test generic lock recovery cannot silently take over an execution reservation.
+- [ ] Test generic lock heartbeat/release/recovery cannot manage execution-purpose locks.
+- [ ] Test operator recovery and abort require internal interactive-confirmation context that cannot be supplied in JSON.
 - [ ] Test all execution-start paths reject execution without a reservation.
 - [ ] Test SQLite busy/timeout separately from capacity exhaustion and bounded retry behavior.
 - [ ] Test API v1 schemas, stable errors, existing-client compatibility, and CLI output.
@@ -30,7 +31,7 @@
 - [ ] Add durable execution reservation storage and additive migration; do not count generic task locks.
 - [ ] Add agent.capacity.get.
 - [ ] Add agent.execution.acquire with client-generated execution ID/secret, idempotency, atomic lock/reservation creation, and history.
-- [ ] Add execution heartbeat, release, recover, and privileged abort lifecycle operations.
+- [ ] Add execution heartbeat, release, recover, and operator-confirmed abort lifecycle operations.
 - [ ] Add explicit edit/execution lock purpose; prevent generic lock heartbeat, release, and recovery from managing execution-purpose locks.
 - [ ] Prevent all alternate execution paths from bypassing execution lifecycle rules.
 - [ ] Add stable capacity_exceeded, execution_conflict, and execution_secret_invalid errors; distinguish store-busy.
