@@ -113,7 +113,7 @@ The operation MUST NOT create, renew, or release a reservation. All returned fie
 
 Todoing MUST expose agent.execution.acquire as the only operation that starts a CLI execution.
 
-The operation MUST require trusted CLI origin, a valid task ID, a client-generated execution ID, and a high-entropy execution secret. Todoing MUST store only a cryptographic hash of the secret.
+The operation MUST require trusted CLI origin, a valid task ID, a client-generated execution ID, and a high-entropy execution secret. The client-generated secret MUST also serve as the bearer credential for the associated execution-purpose task lock. Todoing MUST store only cryptographic hashes of the secret in the reservation and lock records.
 
 Within one SQLite write transaction, Todoing MUST validate the request, serialize against other admissions, check capacity, acquire an execution-purpose task lock, create one durable execution reservation, and append the admission history event.
 
@@ -150,7 +150,7 @@ A successful admission MUST be committed before the caller starts external work.
 
 ## Requirement: Idempotent admission
 
-The client MUST generate and retain the execution ID and secret before sending the admission request. Todoing MUST scope the idempotency record to the store and execution ID.
+The client MUST generate and retain the execution ID and secret before sending the admission request. The secret is also the execution lock credential, so a lost response does not strand a server-generated token. Todoing MUST scope the idempotency record to the store and execution ID.
 
 A retry with the same execution ID, secret, task, and operation MUST return the existing reservation without creating another lock or consuming another slot. Reuse of the execution ID with a different task or secret MUST be rejected.
 
@@ -197,14 +197,14 @@ Generic task-lock heartbeat, release, and recovery MUST NOT manage an execution-
 
 #### Scenario: Execution is recovered
 
-- **WHEN** an authorized caller recovers an expired execution after the recovery grace period
+- **WHEN** the current owner proves possession of the execution secret, or an Operator explicitly confirms takeover through the dedicated CLI command, after the recovery grace period
 - **THEN** the same reservation is transferred
 - **AND** its fencing generation is incremented
 - **AND** occupied capacity does not increase
 
 #### Scenario: Operator aborts abandoned execution
 
-- **WHEN** an authorized Operator explicitly aborts an abandoned execution
+- **WHEN** an Operator explicitly confirms abort through the dedicated CLI command
 - **THEN** the reservation and associated lock are released atomically
 - **AND** the slot becomes available
 - **AND** the abort is recorded in history
