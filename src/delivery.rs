@@ -18,6 +18,7 @@ pub struct DeliveryClaim {
     pub recipient_key: String,
     pub recipient_snapshot_json: String,
     pub idempotency_key: String,
+    pub cycle_id: String,
     pub scheduled_at: String,
     pub attempt_number: u32,
     pub claim_token: String,
@@ -57,7 +58,7 @@ pub fn claim_due(
         params![now_text],
     )?;
     let mut statement = tx.prepare(
-        "SELECT delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key, scheduled_at, attempt_count, fencing_generation FROM deliveries          WHERE (status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?1))             OR (status = 'sending' AND lease_until IS NOT NULL AND lease_until <= ?1)          ORDER BY COALESCE(next_attempt_at, scheduled_at), delivery_id LIMIT ?2",
+        "SELECT delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key, cycle_id, scheduled_at, attempt_count, fencing_generation FROM deliveries          WHERE (status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?1))             OR (status = 'sending' AND lease_until IS NOT NULL AND lease_until <= ?1)          ORDER BY COALESCE(next_attempt_at, scheduled_at), delivery_id LIMIT ?2",
     )?;
     let rows = statement.query_map(params![now_text, limit as i64], |row| {
         Ok((
@@ -68,8 +69,9 @@ pub fn claim_due(
             row.get::<_, String>(4)?,
             row.get::<_, String>(5)?,
             row.get::<_, String>(6)?,
-            row.get::<_, i64>(7)?,
+            row.get::<_, String>(7)?,
             row.get::<_, i64>(8)?,
+            row.get::<_, i64>(9)?,
         ))
     })?;
     let mut candidates = Vec::new();
@@ -77,7 +79,7 @@ pub fn claim_due(
     drop(statement);
 
     let mut claims = Vec::with_capacity(candidates.len());
-    for (delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key,
+    for (delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key, cycle_id,
          scheduled_at, attempt_count, generation) in candidates {
         let next_generation = generation.checked_add(1)
             .ok_or_else(|| StoreError::InvalidTask("delivery_fencing_exhausted".into()))?;
@@ -89,7 +91,7 @@ pub fn claim_due(
         )?;
         if changed == 1 {
             claims.push(DeliveryClaim {
-                delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key,
+                delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key, cycle_id,
                 scheduled_at, attempt_number: (attempt_count + 1) as u32,
                 claim_token: token, fencing_generation: next_generation as u64,
                 lease_until: lease_until.clone(), claimed_at: now_text.clone(),
@@ -139,7 +141,7 @@ pub fn finish_claim(
     };
     tx.execute(
         "INSERT INTO delivery_attempts(delivery_id,cycle_id,attempt_number,started_at,completed_at,outcome,error_code,diagnostic)          VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![claim.delivery_id, claim.delivery_id, attempt_number,
+        params![claim.delivery_id, claim.cycle_id, attempt_number,
             claim.claimed_at.clone(), now_text, attempt_outcome, error_code, diagnostic],
     )?;
     tx.execute(
