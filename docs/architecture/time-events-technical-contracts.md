@@ -1,7 +1,7 @@
 # Технические контракты расписания и напоминаний
 
 **Дата:** 2026-11-30  
-**Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy, редактирование recurrence series и базовая persistence-модель recovery реализованы. Schema v10 добавляет lineage сегментов; schema v11 — activation state; schema v14 — missed-delivery audit, recipient-specific recovery outbox и журнал попыток. Recovery использует configurable misfire threshold, атомарно фиксирует missed rows, per-recipient summaries и watermark. Отправка и retry recovery summaries остаются открытыми. CI Run #1427 прошёл OpenSpec validation, formatting, Clippy, полный Rust test suite, SQLite locking и Linux/Windows release packaging/smoke tests.  
+**Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy, редактирование recurrence series и базовая persistence-модель recovery реализованы. Schema v10 добавляет lineage сегментов; schema v11 — activation state; schema v14 — missed-delivery audit, recipient-specific recovery outbox и журнал попыток. Recovery использует configurable misfire threshold, атомарно фиксирует missed rows, per-recipient summaries и watermark. Отправка и retry recovery summaries остаются открытыми. CI Run #1430 прошёл OpenSpec validation, formatting, Clippy, полный Rust test suite, SQLite locking и Linux/Windows release packaging/smoke tests.  
 **Изменение OpenSpec:** `add-time-events-recurrence-reminders`
 
 **API-контракт:** `docs/api/v1/recurrence-series-edit.md`
@@ -144,9 +144,16 @@
 - Граница и записи missed occurrences фиксируются атомарно до отправки сводок. Сбой отправки не открывает окно заново и не создаёт новую логическую сводку.
 - Ключ сводки детерминирован от project ID, границ окна и recipient identity. Отдельная доставка на каждого получателя; частичный успех сохраняется независимо.
 - Успешный получатель не получает сводку повторно из-за ошибки другого. Неуспешные адресаты повторяются с тем же summary ID и ключом.
-- Причины пропусков группируются по стабильному коду; исходные записи остаются доступными. Два параллельных tick сериализуются через lease/claim с fencing token; устаревший worker не может зафиксировать результат после нового claim.
+- Причины пропусков группируются по стабильному коду; исходные записи остаются доступными. Параллельные окна tick используют compare-and-swap по ожидаемому watermark: только одно окно с общей исходной точкой может продвинуть его.
 
-### 3.3 Fallback
+### 3.3 Atomic claims and fencing
+
+- Выбор и перевод due deliveries в `sending` выполняются в одной `BEGIN IMMEDIATE` транзакции. Ошибка при обновлении любой строки откатывает все claims этой пачки.
+- Параллельные claimers сериализуются SQLite write lock и получают разные строки; повторный claim не может выдать уже `sending` delivery.
+- Каждый claim содержит случайный token, монотонный `claim_generation` и `claim_expires_at`. `complete` и `fail` принимаются только для текущих token + generation до истечения lease.
+- Истёкший lease фиксирует `claim_expired` attempt, возвращает delivery в `pending` с backoff; старый worker после повторного claim не может изменить состояние ни через complete, ни через fail.
+
+### 3.4 Fallback
 
 Fallback запускается только после терминального `failed` основной доставки и только по явно заданной конфигурации. Это отдельная запись с отдельным idempotency key. Разрешён ровно один переход primary → fallback; сбой fallback не запускает следующий канал. Конфигурация fallback не может быть выведена из списка обычных получателей.
 
