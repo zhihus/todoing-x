@@ -3650,13 +3650,15 @@ fn api_exit_code(code: &str) -> i32 {
         | "external_ref_conflict"
         | "review_id_conflict"
         | "delivery_not_retryable"
-        | "idempotency_key_reused" => 4,
+        | "idempotency_key_reused"
+        | "idempotency_key_legacy_scope" => 4,
         "io_error"
         | "store_corrupt"
         | "store_busy"
         | "history_record_failed"
         | "snapshot_checksum_mismatch"
-        | "request_in_progress" => 5,
+        | "request_in_progress"
+        | "actor_identity_unavailable" => 5,
         "migration_conflict" | "store_already_initialized" => 6,
         _ => 70,
     }
