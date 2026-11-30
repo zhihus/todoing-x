@@ -112,13 +112,13 @@ Add explicit execution lifecycle operations:
 - agent.execution.heartbeat: renews the same reservation and associated lock lease;
 - agent.execution.release: releases the execution lock and reservation atomically;
 - agent.execution.recover: after the existing recovery grace period, transfers the same occupied reservation to a new owner and increments the fencing generation;
-- agent.execution.abort: explicit termination of an abandoned execution; releases its reservation and execution lock atomically. It requires a separate interactive confirmation from the local CLI operator. The confirmation is carried in internal request context and cannot be asserted in JSON.
+- agent.execution.abort: marks an abandoned execution as aborted and releases its reservation and execution lock atomically. Todoing does not own or supervise arbitrary external worker processes and cannot guarantee process termination. Before confirming abort, the operator must stop or verify that the worker has stopped. The dedicated CLI command must explain this and obtain interactive confirmation. Confirmation is carried in internal request context and cannot be asserted in JSON.
 
 Generic task.lock.acquire remains an edit lock and never reserves capacity. Add an explicit lock purpose (edit or execution): existing rows migrate as edit; ordinary lock operations may manage only edit locks. agent.execution.acquire creates an execution-purpose task lock and a separate reservation in the same transaction. Generic task.lock.heartbeat, release, and recover must reject execution-purpose locks; execution lifecycle operations alone may manage them. Generic task.lock.recover must not silently take over an execution reservation.
 
-Heartbeat, release, and owner-initiated recovery must validate execution identity, secret hash, lease state, and fencing generation. Operator takeover recovery and abort require an interactive confirmation performed by a dedicated CLI command; an API request field or actor_id cannot provide that confirmation. This is an explicit local operator action, not a new general-purpose role system. Stale owners cannot heartbeat, mutate the task, release the new owner's reservation, or reuse its slot.
+Heartbeat, release, and owner-initiated recovery must validate execution identity, secret hash, lease state, and fencing generation. Operator takeover recovery without the previous secret and abort require an interactive confirmation performed by a dedicated CLI command. The operator must confirm that the previous external worker has stopped; Todoing cannot kill or supervise an arbitrary worker. An API request field or actor_id cannot provide this confirmation. This is an explicit local operator action, not a new general-purpose role system. Stale owners cannot heartbeat, mutate Todoing task state, release the new owner's reservation, or reuse its slot. Fencing does not prevent stale workers from causing external side effects outside Todoing.
 
-An execution reservation remains counted after lease expiry until successful explicit recovery or abort. This preserves the existing lock recovery grace and avoids silently freeing capacity while a task may still be executing.
+An execution reservation remains counted after lease expiry until successful explicit recovery or abort. This preserves the existing lock recovery grace and avoids silently freeing capacity while a task may still be executing. Lease expiry alone never proves that the external worker has stopped.
 
 ## 5. Capacity configuration
 
@@ -149,7 +149,7 @@ The reservation must include at least:
 - task ID (at most one active execution per task);
 - secret hash;
 - lifecycle state;
-- created/started/heartbeat/expiry timestamps;
+- created/admitted/heartbeat/lease-expiry timestamps;
 - fencing generation;
 - the associated task-lock identity.
 
@@ -220,3 +220,37 @@ TEST FIRST:
 - migration/rollback preserves all existing records and lock generations;
 - Linux and Windows multi-process integration tests;
 - GUI authentication and GUI execution exemption remain explicitly deferred.
+
+
+## 10. Reservation state machine and worker boundary
+
+The reservation lifecycle is deliberately small and must be implemented consistently:
+
+- `active`: created by a successful admission; consumes one slot. Heartbeats and recoveries keep it active.
+- `released`: normal owner release; terminal and does not consume capacity.
+- `aborted`: operator-confirmed abandonment after the external worker has been stopped; terminal and does not consume capacity.
+
+Lease expiry is a timestamp condition, not a terminal state. An expired `active` reservation continues to consume capacity. Recovery changes its owner/secret/fencing generation but does not change its state or occupancy. A reservation must never transition from a terminal state back to active; a new run requires a new execution ID and admission.
+
+The acquire operation grants permission to the caller to begin external work only after the admission transaction commits. Todoing does not itself launch or supervise that work. The CLI client is responsible for not starting work before successful admission and for releasing the reservation after completion.
+
+Todoing can fence stale requests to its own APIs. It cannot guarantee that a stale external worker has stopped, undo external side effects, or prevent that worker from calling unrelated systems. Therefore operator takeover without the previous secret and operator abort MUST require explicit confirmation that the former worker is stopped. CLI wording and audit history must not claim that Todoing killed a process.
+
+## 11. Configuration crash-reconciliation protocol
+
+SQLite and the TOML file cannot participate in one atomic cross-resource transaction. The implementation must not describe their update as globally atomic. It provides serialized publication plus fail-closed reconciliation:
+
+1. Acquire the SQLite write transaction used by admission.
+2. Parse and validate the requested positive integer.
+3. Write the complete new TOML content to a temporary file in the same directory; flush file contents and sync the file.
+4. Atomically rename the temporary file over `.todoing/config.toml`; sync the containing directory where the platform supports it.
+5. Update the SQLite effective value and fingerprint to match the published canonical setting.
+6. Commit the SQLite transaction.
+
+Before serving an admission or capacity query, compare the current canonical setting fingerprint with the committed SQLite fingerprint. A mismatch means configuration is inconsistent: reject admission with `config_invalid`, do not guess which value wins, and do not silently import an external edit.
+
+Rerunning `store.execution-config.set` with the intended value is the supported repair path. It must rewrite/publish the complete canonical file and reconcile the SQLite value/fingerprint under the same write boundary. A leftover temporary file is never authoritative and may be safely removed after validating that it is not the active config file.
+
+If the process crashes before rename, the old config remains authoritative and the uncommitted database transaction rolls back. If it crashes after rename but before database commit, the fingerprint mismatch causes fail-closed behavior until the setter repairs the pair. If it crashes after commit, both committed representations agree. Tests must inject failures at each boundary on Windows and Linux.
+
+The implementation must use the repository's existing TOML serialization and atomic-file replacement utilities where available. Do not invent a second config parser or silently discard unrelated configuration keys.
