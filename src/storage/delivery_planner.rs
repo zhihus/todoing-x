@@ -149,7 +149,7 @@ fn cancel_pending(
 ) -> Result<usize, StoreError> {
     Ok(transaction.execute(
         "UPDATE deliveries SET status='cancelled',failure_reason=?1,updated_at=?2
-         WHERE alarm_id=?3 AND status='pending'",
+         WHERE alarm_id=?3 AND status='pending' AND delivery_kind='reminder'",
         params![reason, now, alarm_id],
     )?)
 }
