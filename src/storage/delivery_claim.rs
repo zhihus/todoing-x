@@ -48,8 +48,7 @@ impl Store {
         let expires_text = expires.to_rfc3339_opts(SecondsFormat::Micros, true);
         let token = claim_token()?;
         let mut connection = self.connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let reclaimed_expired = transaction.execute(
             "UPDATE deliveries
@@ -224,10 +223,7 @@ mod tests {
         assert_eq!(result.reclaimed_expired, 0);
         assert!(
             store
-                .complete_delivery_claim(
-                    &result.claimed[0],
-                    now + chrono::Duration::seconds(1)
-                )
+                .complete_delivery_claim(&result.claimed[0], now + chrono::Duration::seconds(1))
                 .unwrap()
         );
 
@@ -272,18 +268,12 @@ mod tests {
         assert!(reclaimed.claimed[0].claim_generation > first.claimed[0].claim_generation);
         assert!(
             !store
-                .complete_delivery_claim(
-                    &first.claimed[0],
-                    now + chrono::Duration::seconds(4)
-                )
+                .complete_delivery_claim(&first.claimed[0], now + chrono::Duration::seconds(4))
                 .unwrap()
         );
         assert!(
             store
-                .complete_delivery_claim(
-                    &reclaimed.claimed[0],
-                    now + chrono::Duration::seconds(4)
-                )
+                .complete_delivery_claim(&reclaimed.claimed[0], now + chrono::Duration::seconds(4))
                 .unwrap()
         );
     }
