@@ -161,15 +161,20 @@ Migration is additive and non-destructive. Preserve tasks, versions, history, ex
 
 Extend API v1 additively:
 
-| Operation/error | Contract |
+| Operation | Required arguments | Contract |
+|---|---|---|
+| agent.capacity.get | none | Read-only store capacity snapshot. |
+| store.execution-config.set | max_concurrent: positive integer | Serialized update of the store-wide execution maximum. |
+| agent.execution.acquire | task_id, execution_id, execution_secret | Canonical atomic admission and lock/reservation creation. |
+| agent.execution.heartbeat | execution_id, execution_secret, fencing_generation | Renew the existing execution lease. |
+| agent.execution.release | execution_id, execution_secret, fencing_generation | Release lock and reservation. |
+| agent.execution.recover | execution_id, previous_secret (unless operator-confirmed), new_secret, fencing_generation | Transfer an expired execution without consuming a second slot; rotate the bearer secret and fence the former owner. |
+| agent.execution.abort | execution_id | Explicitly terminate an abandoned execution and free its slot; requires internal CLI operator-confirmation context, never a JSON field. |
+
+Stable errors:
+
+| Error | Contract |
 |---|---|
-| agent.capacity.get | Read-only store capacity snapshot. |
-| store.execution-config.set | Serialized update of the store-wide execution maximum. |
-| agent.execution.acquire | Canonical atomic admission and lock/reservation creation. |
-| agent.execution.heartbeat | Renew the existing execution lease. |
-| agent.execution.release | Release lock and reservation. |
-| agent.execution.recover | Transfer an expired execution without consuming a second slot. |
-| agent.execution.abort | Explicitly terminate an abandoned execution and free its slot; requires internal CLI operator-confirmation context. |
 | capacity_exceeded | Stable refusal; requested execution was not started. |
 | execution_conflict | Execution ID, task, lock, or lifecycle conflict. |
 | execution_secret_invalid | Secret proof does not match the reservation. |
@@ -181,7 +186,7 @@ SQLite busy/timeout is a separate retryable store-busy error, not capacity_excee
 ## 8. Transaction, reliability, and audit rules
 
 - Capacity check, execution-purpose lock creation, reservation creation, and admission history are one transaction.
-- The client-generated execution secret is the bearer credential for both the reservation and its associated task lock, so retry after a lost response does not require Todoing to recover or re-disclose a server-generated token.
+- The client-generated execution secret is the bearer credential for both the reservation and its associated task lock, so retry after a lost response does not require Todoing to recover or re-disclose a server-generated token. Recovery rotates this credential: the caller supplies the previous secret (or obtains operator confirmation through the dedicated CLI command) and a new client-generated secret. The recovery request ID and new-secret hash are persisted so a retry after a lost response returns the same fencing generation and does not transfer the reservation twice.
 - Configuration updates and admissions acquire the same SQLite write boundary. The config file is atomically replaced while that boundary is held; admission reads the setting only after acquiring it.
 - Serialize writers before reading occupancy. Confirm the configured SQLite transaction mode and busy timeout in tests.
 - A lost response retry with the same execution ID and secret returns the existing reservation; it never creates another slot.
