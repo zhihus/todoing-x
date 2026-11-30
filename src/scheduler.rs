@@ -19,6 +19,12 @@ pub struct TickReport {
     pub watermark_advanced: bool,
     pub missed_recovered: usize,
     pub recovery_summaries_created: usize,
+    pub recovery_claimed: usize,
+    pub recovery_delivered: usize,
+    pub recovery_transient_failed: usize,
+    pub recovery_permanent_failed: usize,
+    pub recovery_stale_claims: usize,
+    pub recovery_reclaimed_expired: usize,
     pub reclaimed_expired: usize,
     pub claimed: usize,
     pub delivered: usize,
@@ -88,6 +94,105 @@ pub fn run_tick(
         report.dispatch_deferred_no_sink_config = true;
         return Ok(report);
     }
+    // Recovery summaries are dispatched before individual reminders. They are a bounded,
+    // durable outbox and remain retryable if the process exits during dispatch.
+    let recovery_claims = store
+        .claim_recovery_batches(now, limit, lease)
+        .map_err(|error| error.to_string())?;
+    report.recovery_reclaimed_expired = recovery_claims.reclaimed_expired;
+    report.recovery_claimed = recovery_claims.claimed.len();
+
+    for claim in recovery_claims.claimed {
+        let recipient_snapshot: Value = match serde_json::from_str(&claim.recipient_snapshot_json) {
+            Ok(snapshot) => snapshot,
+            Err(_) => {
+                let failed = store
+                    .fail_recovery_batch_claim(
+                        &claim,
+                        Utc::now(),
+                        DeliveryFailureClassification::Permanent,
+                        "invalid_recipient_snapshot",
+                        "stored recovery recipient snapshot is not valid JSON",
+                    )
+                    .map_err(|error| error.to_string())?;
+                if failed.accepted {
+                    report.recovery_permanent_failed += 1;
+                } else {
+                    report.recovery_stale_claims += 1;
+                }
+                continue;
+            }
+        };
+        let payload: Value = match serde_json::from_str(&claim.summary_json) {
+            Ok(payload) => payload,
+            Err(_) => {
+                let failed = store
+                    .fail_recovery_batch_claim(
+                        &claim,
+                        Utc::now(),
+                        DeliveryFailureClassification::Permanent,
+                        "invalid_recovery_summary",
+                        "stored recovery summary is not valid JSON",
+                    )
+                    .map_err(|error| error.to_string())?;
+                if failed.accepted {
+                    report.recovery_permanent_failed += 1;
+                } else {
+                    report.recovery_stale_claims += 1;
+                }
+                continue;
+            }
+        };
+        let request = SinkRequest {
+            protocol_version: 1,
+            kind: "recovery_summary".into(),
+            parent_delivery_id: None,
+            failure_code: None,
+            delivery_id: claim.batch_id.clone(),
+            idempotency_key: claim.idempotency_key.clone(),
+            alarm_id: format!("recovery:{}", claim.batch_id),
+            occurrence_id: None,
+            recipient_key: claim.recipient_key.clone(),
+            scheduled_at: claim.window_end.clone(),
+            recipient_snapshot,
+            payload: Some(payload),
+        };
+        match registry.dispatch(&request) {
+            SinkOutcome::Success => {
+                if store
+                    .complete_recovery_batch_claim(&claim, Utc::now())
+                    .map_err(|error| error.to_string())?
+                {
+                    report.recovery_delivered += 1;
+                } else {
+                    report.recovery_stale_claims += 1;
+                }
+            }
+            SinkOutcome::Failure { classification, error_code, diagnostic } => {
+                let classification = match classification {
+                    SinkFailureClass::Transient => DeliveryFailureClassification::Transient,
+                    SinkFailureClass::Permanent => DeliveryFailureClassification::Permanent,
+                };
+                let result = store
+                    .fail_recovery_batch_claim(
+                        &claim,
+                        Utc::now(),
+                        classification,
+                        &error_code,
+                        &diagnostic,
+                    )
+                    .map_err(|error| error.to_string())?;
+                if !result.accepted {
+                    report.recovery_stale_claims += 1;
+                } else if result.status.as_deref() == Some("failed") {
+                    report.recovery_permanent_failed += 1;
+                } else {
+                    report.recovery_transient_failed += 1;
+                }
+            }
+        }
+    }
+
     let claims = store
         .claim_due_deliveries(now, limit, lease)
         .map_err(|error| error.to_string())?;
@@ -137,6 +242,7 @@ pub fn run_tick(
             recipient_key: claim.recipient_key.clone(),
             scheduled_at: claim.scheduled_at.clone(),
             recipient_snapshot: dispatch_snapshot,
+            payload: None,
         };
         match registry.dispatch(&request) {
             SinkOutcome::Success => {
