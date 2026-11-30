@@ -530,7 +530,12 @@ fn dispatch_webhook(
         };
         builder = builder.header(name, value);
     }
-    let mut response = match builder.json(request).send() {
+    let payload = match serde_json::to_vec(request) {
+        Ok(payload) if payload.len() <= MAX_REQUEST_BYTES => payload,
+        Ok(_) => return permanent("request_too_large", "sink request exceeds 64 KiB"),
+        Err(_) => return permanent("request_serialization", "could not serialize sink request"),
+    };
+    let mut response = match builder.body(payload).send() {
         Ok(response) => response,
         Err(error) if error.is_timeout() || error.is_connect() => {
             return transient("webhook_transport", "webhook transport failed");
