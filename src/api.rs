@@ -232,8 +232,6 @@ fn valid_fallback_snapshot(snapshot: &Value) -> bool {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct AlarmRecipientInput {
     recipient_key: String,
     recipient_snapshot: Value,
