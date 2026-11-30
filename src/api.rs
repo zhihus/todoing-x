@@ -612,6 +612,7 @@ fn store_error(error: StoreError) -> ApiError {
 const API_OPERATIONS: &[&str] = &[
     "api.capabilities",
     "store.init",
+    "store.migrate",
     "store.info",
     "store.verify",
     "store.snapshot",
@@ -674,7 +675,6 @@ const API_OPERATIONS: &[&str] = &[
 ];
 
 const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
-    "store.migrate",
     "store.snapshot",
     "store.snapshot.restore",
     "task.temporal.set",
