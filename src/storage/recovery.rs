@@ -320,6 +320,67 @@ mod tests {
     }
 
     #[test]
+    fn recovery_audit_failure_rolls_back_summary_and_watermark_atomically() {
+        let store = store();
+        let start = instant("2026-01-01T10:00:00Z");
+        store.prepare_scheduler_tick(start).unwrap();
+        store.commit_scheduler_tick(start, start).unwrap();
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events(event_id,title,description,start_at,end_at,timezone_id,status,created_at,updated_at)
+             VALUES ('e','E','','2026-01-01T12:00:00Z','2026-01-01T13:00:00Z','UTC','active',?1,?1)",
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO alarms(alarm_id,event_id,trigger_type,trigger_at,enabled,busy_policy,created_at,updated_at)
+             VALUES ('a','e','absolute','2026-01-01T10:30:00Z',1,'deliver',?1,?1)",
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            r#"INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
+             VALUES ('a','r1','{"sink_id":"local"}',?1)"#,
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute(
+            r#"INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
+             VALUES ('d1','a','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1)"#,
+            [start.to_rfc3339()],
+        ).unwrap();
+        connection.execute_batch(
+            "CREATE TRIGGER reject_recovery_audit
+             BEFORE INSERT ON recovery_missed_deliveries
+             BEGIN SELECT RAISE(ABORT, 'injected recovery audit failure'); END;"
+        ).unwrap();
+        drop(connection);
+
+        let result = store.commit_scheduler_tick_with_recovery(
+            start,
+            instant("2026-01-01T11:00:00Z"),
+            std::time::Duration::from_secs(600),
+        );
+        assert!(result.is_err());
+        let connection = store.connection().unwrap();
+        let watermark: Option<String> = connection.query_row(
+            "SELECT last_successful_tick_at FROM scheduler_state WHERE singleton_id=1",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(watermark.as_deref(), Some("2026-01-01T10:00:00.000000Z"));
+        let batches: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM recovery_batches", [], |row| row.get(0)
+        ).unwrap();
+        let audited: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM recovery_missed_deliveries", [], |row| row.get(0)
+        ).unwrap();
+        let status: String = connection.query_row(
+            "SELECT status FROM deliveries WHERE delivery_id='d1'", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(batches, 0);
+        assert_eq!(audited, 0);
+        assert_eq!(status, "pending");
+    }
+
+    #[test]
     fn repeated_or_stale_tick_cannot_create_duplicate_summary_or_advance_watermark() {
         let store = store();
         let start = instant("2026-01-01T10:00:00Z");
