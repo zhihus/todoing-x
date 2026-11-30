@@ -81,98 +81,115 @@ impl Store {
             .to_std()
             .map(|elapsed| elapsed > recovery_threshold)
             .unwrap_or(false);
-        let rows = if downtime {
-            let mut statement = transaction.prepare(
-                "SELECT d.delivery_id,d.recipient_key,d.recipient_snapshot_json,d.scheduled_at
-                 FROM deliveries d
-                 WHERE d.status='pending' AND d.delivery_kind='reminder' AND d.attempt_count=0
-                   AND julianday(d.scheduled_at)>julianday(?1)
-                   AND julianday(d.scheduled_at)<=julianday(?2)
-                 ORDER BY d.recipient_key,julianday(d.scheduled_at),d.delivery_id",
-            )?;
-            let mapped = statement.query_map(params![start, end], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            })?;
-            mapped.collect::<Result<Vec<_>, _>>()?
-        } else {
-            Vec::new()
-        };
-
-        let mut grouped: BTreeMap<String, (String, Vec<(String, String)>)> = BTreeMap::new();
-        for (delivery_id, recipient_key, snapshot, scheduled_at) in &rows {
-            let entry = grouped
-                .entry(recipient_key.clone())
-                .or_insert_with(|| (snapshot.clone(), Vec::new()));
-            // Rows are ordered by scheduled time; use the latest immutable recipient snapshot.
-            entry.0 = snapshot.clone();
-            entry.1.push((delivery_id.clone(), scheduled_at.clone()));
-        }
+        let mut missed = 0usize;
         let mut batches = Vec::new();
-        for (recipient_key, (snapshot, missed)) in &grouped {
-            let identity = format!(
-                "{}|{}|{}|{}",
-                self.project_id().as_str(),
-                start,
-                end,
-                recipient_key,
-            );
-            let digest = hex::encode(Sha256::digest(identity.as_bytes()));
-            let batch_id = format!("r-{}", digest);
-            let idempotency_key = format!("todoing:recovery:v1:{}", digest);
-            let delivery_ids: Vec<String> = missed.iter().map(|item| item.0.clone()).collect();
-            let summary = json!({
-                "count": missed.len(),
-                "reasons": {"machine_unavailable": missed.len()},
-                "delivery_ids": delivery_ids,
-                "window_start": start,
-                "window_end": end
-            });
-            let summary_json = serde_json::to_string(&summary).map_err(|error| {
-                StoreError::InvalidMetadata(format!("recovery_summary: {error}"))
-            })?;
-            transaction.execute(
-                "INSERT OR IGNORE INTO recovery_batches(
-                    batch_id,recipient_key,window_start,window_end,summary_json,idempotency_key,
-                    status,created_at,updated_at,recipient_snapshot_json,attempt_count
-                 ) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?7,?8,0)",
-                params![
-                    batch_id,
-                    recipient_key,
+        if downtime {
+            // Aggregate in SQLite instead of materializing every missed delivery in memory.
+            // The immutable per-delivery details remain in recovery_missed_deliveries.
+            let groups = {
+                let mut statement = transaction.prepare(
+                    "SELECT d.recipient_key,
+                            (SELECT latest.recipient_snapshot_json
+                             FROM deliveries latest
+                             WHERE latest.status='pending' AND latest.delivery_kind='reminder'
+                               AND latest.attempt_count=0 AND latest.recipient_key=d.recipient_key
+                               AND julianday(latest.scheduled_at)>julianday(?1)
+                               AND julianday(latest.scheduled_at)<=julianday(?2)
+                             ORDER BY julianday(latest.scheduled_at) DESC,latest.delivery_id DESC
+                             LIMIT 1),
+                            COUNT(*)
+                     FROM deliveries d
+                     WHERE d.status='pending' AND d.delivery_kind='reminder' AND d.attempt_count=0
+                       AND julianday(d.scheduled_at)>julianday(?1)
+                       AND julianday(d.scheduled_at)<=julianday(?2)
+                     GROUP BY d.recipient_key
+                     ORDER BY d.recipient_key",
+                )?;
+                let rows = statement.query_map(params![start, end], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+
+            for (recipient_key, snapshot, count) in groups {
+                let count = usize::try_from(count)
+                    .map_err(|_| StoreError::InvalidMetadata("recovery_missed.count".into()))?;
+                missed = missed.checked_add(count)
+                    .ok_or_else(|| StoreError::InvalidMetadata("recovery_missed.count_overflow".into()))?;
+                let identity = format!(
+                    "{}|{}|{}|{}",
+                    self.project_id().as_str(),
                     start,
                     end,
-                    summary_json,
+                    recipient_key,
+                );
+                let digest = hex::encode(Sha256::digest(identity.as_bytes()));
+                let batch_id = format!("r-{}", digest);
+                let idempotency_key = format!("todoing:recovery:v1:{}", digest);
+                // Keep the outbound payload bounded even for very large outage windows.
+                // Full per-delivery detail is available in the durable audit table.
+                let summary = json!({
+                    "count": count,
+                    "reasons": {"machine_unavailable": count},
+                    "window_start": start,
+                    "window_end": end
+                });
+                let summary_json = serde_json::to_string(&summary).map_err(|error| {
+                    StoreError::InvalidMetadata(format!("recovery_summary: {error}"))
+                })?;
+                transaction.execute(
+                    "INSERT OR IGNORE INTO recovery_batches(
+                        batch_id,recipient_key,window_start,window_end,summary_json,idempotency_key,
+                        status,created_at,updated_at,recipient_snapshot_json,attempt_count
+                     ) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?7,?8,0)",
+                    params![
+                        batch_id,
+                        recipient_key,
+                        start,
+                        end,
+                        summary_json,
+                        idempotency_key,
+                        end,
+                        snapshot
+                    ],
+                )?;
+                batches.push(RecoveryBatch {
+                    batch_id,
+                    recipient_key,
+                    recipient_snapshot_json: snapshot,
                     idempotency_key,
-                    end,
-                    snapshot
-                ],
-            )?;
-            batches.push(RecoveryBatch {
-                batch_id,
-                recipient_key: recipient_key.clone(),
-                recipient_snapshot_json: snapshot.clone(),
-                idempotency_key,
-                summary_json,
-            });
-        }
-        for (delivery_id, recipient_key, snapshot, scheduled_at) in &rows {
+                    summary_json,
+                });
+            }
+
             transaction.execute(
                 "INSERT OR IGNORE INTO recovery_missed_deliveries(
-                    delivery_id,recipient_key,recipient_snapshot_json,scheduled_at,window_start,window_end,reason_code,recorded_at
-                 ) VALUES (?1,?2,?3,?4,?5,?6,'machine_unavailable',?7)",
-                params![delivery_id, recipient_key, snapshot, scheduled_at, start, end, end],
+                    delivery_id,recipient_key,recipient_snapshot_json,scheduled_at,
+                    window_start,window_end,reason_code,recorded_at
+                 )
+                 SELECT delivery_id,recipient_key,recipient_snapshot_json,scheduled_at,
+                        ?1,?2,'machine_unavailable',?2
+                 FROM deliveries
+                 WHERE status='pending' AND delivery_kind='reminder' AND attempt_count=0
+                   AND julianday(scheduled_at)>julianday(?1)
+                   AND julianday(scheduled_at)<=julianday(?2)",
+                params![start, end],
             )?;
             transaction.execute(
-                "UPDATE deliveries SET status='cancelled',missed_at=?1,missed_reason='machine_unavailable',
-                    failure_reason='recovered_in_summary',updated_at=?1
-                 WHERE delivery_id=?2 AND status='pending' AND delivery_kind='reminder'",
-                params![end, delivery_id],
+                "UPDATE deliveries
+                 SET status='cancelled',missed_at=?1,missed_reason='machine_unavailable',
+                     failure_reason='recovered_in_summary',updated_at=?1
+                 WHERE status='pending' AND delivery_kind='reminder' AND attempt_count=0
+                   AND julianday(scheduled_at)>julianday(?2)
+                   AND julianday(scheduled_at)<=julianday(?1)",
+                params![end, start],
             )?;
         }
+
         let changed = transaction.execute(
             "UPDATE scheduler_state SET last_successful_tick_at=?1,updated_at=?1
              WHERE singleton_id=1 AND COALESCE(last_successful_tick_at,initialized_at)=?2
@@ -487,6 +504,7 @@ mod tests {
     use super::*;
     use crate::{domain::ProjectId, storage::Store};
     use serde_json::Value;
+    use std::collections::BTreeMap;
     use tempfile::tempdir;
 
     fn instant(value: &str) -> DateTime<Utc> {
