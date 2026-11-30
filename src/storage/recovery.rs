@@ -4,7 +4,7 @@ use rusqlite::{TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 
 const MAX_RECOVERY_ATTEMPTS: i64 = 10;
 const RECOVERY_RETRY_BACKOFF_MINUTES: [i64; 9] = [1, 5, 15, 30, 60, 120, 240, 480, 960];
