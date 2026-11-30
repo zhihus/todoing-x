@@ -135,11 +135,13 @@ impl Store {
             if status == "dead_letter" && delivery_kind == "reminder" {
                 enqueue_fallback_delivery(
                     &transaction,
-                    delivery_id,
-                    alarm_id,
-                    occurrence_id.as_deref(),
-                    recipient_key,
-                    recipient_snapshot_json,
+                    FallbackDeliverySource {
+                        primary_delivery_id: delivery_id,
+                        alarm_id,
+                        occurrence_id: occurrence_id.as_deref(),
+                        recipient_key,
+                        recipient_snapshot_json,
+                    },
                     &now_text,
                     "claim_expired",
                 )?;
@@ -422,11 +424,13 @@ impl Store {
         if claim.delivery_kind == "reminder" && matches!(status, "failed" | "dead_letter") {
             enqueue_fallback_delivery(
                 &transaction,
-                &claim.delivery_id,
-                &claim.alarm_id,
-                claim.occurrence_id.as_deref(),
-                &claim.recipient_key,
-                &claim.recipient_snapshot_json,
+                FallbackDeliverySource {
+                    primary_delivery_id: &claim.delivery_id,
+                    alarm_id: &claim.alarm_id,
+                    occurrence_id: claim.occurrence_id.as_deref(),
+                    recipient_key: &claim.recipient_key,
+                    recipient_snapshot_json: &claim.recipient_snapshot_json,
+                },
                 &timestamp,
                 error_code,
             )?;
@@ -440,17 +444,21 @@ impl Store {
     }
 }
 
+struct FallbackDeliverySource<'a> {
+    primary_delivery_id: &'a str,
+    alarm_id: &'a str,
+    occurrence_id: Option<&'a str>,
+    recipient_key: &'a str,
+    recipient_snapshot_json: &'a str,
+}
+
 fn enqueue_fallback_delivery(
     transaction: &rusqlite::Transaction<'_>,
-    primary_delivery_id: &str,
-    alarm_id: &str,
-    occurrence_id: Option<&str>,
-    recipient_key: &str,
-    primary_snapshot_json: &str,
+    source: FallbackDeliverySource<'_>,
     failed_at: &str,
     error_code: &str,
 ) -> Result<(), StoreError> {
-    let snapshot: Value = match serde_json::from_str(primary_snapshot_json) {
+    let snapshot: Value = match serde_json::from_str(source.recipient_snapshot_json) {
         Ok(snapshot) => snapshot,
         Err(_) => return Ok(()),
     };
@@ -474,7 +482,7 @@ fn enqueue_fallback_delivery(
         return Ok(());
     }
 
-    let identity = format!("{primary_delivery_id}|{fallback_sink_id}");
+    let identity = format!("{}|{fallback_sink_id}", source.primary_delivery_id);
     let digest = hex::encode(Sha256::digest(identity.as_bytes()));
     let fallback_delivery_id = format!("f-{digest}");
     let idempotency_key = format!("todoing:fallback:v1:{digest}");
@@ -489,14 +497,14 @@ fn enqueue_fallback_delivery(
          ) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?8,0,?7,?7,'fallback_notice',?9,?10)",
         params![
             fallback_delivery_id,
-            alarm_id,
-            occurrence_id,
-            recipient_key,
+            source.alarm_id,
+            source.occurrence_id,
+            source.recipient_key,
             recipient_snapshot_json,
             idempotency_key,
             failed_at,
             cycle_id,
-            primary_delivery_id,
+            source.primary_delivery_id,
             error_code
         ],
     )?;
