@@ -1,0 +1,573 @@
+use super::{Store, StoreError};
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, SecondsFormat, Utc};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DeliveryPlanResult {
+    pub created: usize,
+    pub rescheduled: usize,
+    pub cancelled: usize,
+}
+
+#[derive(Clone, Debug)]
+struct Alarm {
+    alarm_id: String,
+    task_id: Option<i64>,
+    event_id: Option<String>,
+    occurrence_id: Option<String>,
+    trigger_type: String,
+    trigger_at: Option<String>,
+    offset_seconds: Option<i64>,
+    enabled: bool,
+}
+
+#[derive(Clone, Debug)]
+struct SourceTimes {
+    occurrence_id: Option<String>,
+    start: Option<DateTime<Utc>>,
+    end: Option<DateTime<Utc>>,
+}
+
+impl Store {
+    /// Materializes stable per-recipient outbox rows for all enabled alarms.
+    /// This method performs database work only; it never invokes a sink.
+    pub fn plan_alarm_deliveries(
+        &self,
+        now: DateTime<Utc>,
+        default_timezone_id: &str,
+    ) -> Result<DeliveryPlanResult, StoreError> {
+        let now_text = now.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let alarms = {
+            let mut statement = transaction.prepare(
+                "SELECT alarm_id,task_id,event_id,occurrence_id,trigger_type,trigger_at,offset_seconds,enabled
+                 FROM alarms ORDER BY alarm_id",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok(Alarm {
+                    alarm_id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    event_id: row.get(2)?,
+                    occurrence_id: row.get(3)?,
+                    trigger_type: row.get(4)?,
+                    trigger_at: row.get(5)?,
+                    offset_seconds: row.get(6)?,
+                    enabled: row.get::<_, i64>(7)? != 0,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+
+        let mut result = DeliveryPlanResult::default();
+        for alarm in alarms {
+            if !alarm.enabled {
+                result.cancelled += cancel_pending(
+                    &transaction,
+                    &alarm.alarm_id,
+                    "alarm_disabled",
+                    &now_text,
+                )?;
+                continue;
+            }
+
+            let (source_active, sources) =
+                resolve_alarm_sources(&transaction, &alarm, default_timezone_id)?;
+            if !source_active {
+                result.cancelled += cancel_pending(
+                    &transaction,
+                    &alarm.alarm_id,
+                    "source_inactive",
+                    &now_text,
+                )?;
+                continue;
+            }
+
+            let recipients = {
+                let mut statement = transaction.prepare(
+                    "SELECT recipient_key,recipient_snapshot_json
+                     FROM alarm_recipients WHERE alarm_id=?1 ORDER BY recipient_key",
+                )?;
+                let rows = statement.query_map([&alarm.alarm_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+
+            for source in &sources {
+                let Some(scheduled_at) = scheduled_at(&alarm, source)? else {
+                    continue;
+                };
+                let scheduled_text =
+                    scheduled_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+                for (recipient_key, recipient_snapshot_json) in &recipients {
+                    let identity = format!(
+                        "{}|{}|{}",
+                        alarm.alarm_id,
+                        source.occurrence_id.as_deref().unwrap_or("once"),
+                        recipient_key
+                    );
+                    let digest = hex::encode(Sha256::digest(identity.as_bytes()));
+                    let delivery_id = format!("d-{digest}");
+                    let idempotency_key = format!("todoing:v1:{digest}");
+                    let cycle_id = format!("c-{}", &digest[..32]);
+                    let inserted = transaction.execute(
+                        "INSERT OR IGNORE INTO deliveries(
+                            delivery_id,alarm_id,occurrence_id,recipient_key,
+                            recipient_snapshot_json,idempotency_key,status,scheduled_at,
+                            cycle_id,attempt_count,created_at,updated_at
+                         ) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?8,0,?9,?9)",
+                        params![
+                            delivery_id,
+                            alarm.alarm_id,
+                            source.occurrence_id,
+                            recipient_key,
+                            recipient_snapshot_json,
+                            idempotency_key,
+                            scheduled_text,
+                            cycle_id,
+                            now_text
+                        ],
+                    )?;
+                    if inserted == 1 {
+                        result.created += 1;
+                    } else {
+                        result.rescheduled += transaction.execute(
+                            "UPDATE deliveries SET scheduled_at=?1,updated_at=?2
+                             WHERE delivery_id=?3 AND status='pending' AND scheduled_at<>?1",
+                            params![scheduled_text, now_text, delivery_id],
+                        )?;
+                    }
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(result)
+    }
+}
+
+fn cancel_pending(
+    transaction: &rusqlite::Transaction<'_>,
+    alarm_id: &str,
+    reason: &str,
+    now: &str,
+) -> Result<usize, StoreError> {
+    Ok(transaction.execute(
+        "UPDATE deliveries SET status='cancelled',failure_reason=?1,updated_at=?2
+         WHERE alarm_id=?3 AND status='pending'",
+        params![reason, now, alarm_id],
+    )?)
+}
+
+fn resolve_alarm_sources(
+    transaction: &rusqlite::Transaction<'_>,
+    alarm: &Alarm,
+    default_timezone_id: &str,
+) -> Result<(bool, Vec<SourceTimes>), StoreError> {
+    if let Some(occurrence_id) = alarm.occurrence_id.as_deref() {
+        let sources = load_occurrences(transaction, None, Some(occurrence_id), default_timezone_id)?;
+        return Ok((!sources.is_empty(), sources));
+    }
+
+    if let Some(task_id) = alarm.task_id {
+        let task = transaction
+            .query_row(
+                "SELECT outcome,archived_at,start_at,due_at,timezone_id,all_day,start_date,due_date
+                 FROM tasks WHERE task_id=?1",
+                [task_id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, i64>(5)? != 0,
+                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((outcome, archived_at, start_at, due_at, timezone_id, all_day, start_date, due_date)) =
+            task
+        else {
+            return Ok((false, Vec::new()));
+        };
+        if outcome.is_some() || archived_at.is_some() {
+            return Ok((false, Vec::new()));
+        }
+        if alarm.trigger_type == "absolute" {
+            return Ok((
+                true,
+                vec![SourceTimes {
+                    occurrence_id: None,
+                    start: None,
+                    end: None,
+                }],
+            ));
+        }
+        let series_id: Option<String> = transaction
+            .query_row(
+                "SELECT series_id FROM recurrence_series WHERE task_id=?1",
+                [task_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(series_id) = series_id {
+            return Ok((
+                true,
+                load_occurrences(transaction, Some(&series_id), None, default_timezone_id)?,
+            ));
+        }
+        let timezone_id = timezone_id.as_deref().unwrap_or(default_timezone_id);
+        let (start, end) = resolve_bounds(
+            all_day,
+            timezone_id,
+            start_at.as_deref(),
+            due_at.as_deref(),
+            start_date.as_deref(),
+            due_date.as_deref(),
+        )?;
+        return Ok((
+            true,
+            vec![SourceTimes {
+                occurrence_id: None,
+                start,
+                end,
+            }],
+        ));
+    }
+
+    if let Some(event_id) = alarm.event_id.as_deref() {
+        let event = transaction
+            .query_row(
+                "SELECT status,start_at,end_at,start_date,end_date,timezone_id
+                 FROM calendar_events WHERE event_id=?1",
+                [event_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((status, start_at, end_at, start_date, end_date, timezone_id)) = event else {
+            return Ok((false, Vec::new()));
+        };
+        if status != "active" {
+            return Ok((false, Vec::new()));
+        }
+        if alarm.trigger_type == "absolute" {
+            return Ok((
+                true,
+                vec![SourceTimes {
+                    occurrence_id: None,
+                    start: None,
+                    end: None,
+                }],
+            ));
+        }
+        let series_id: Option<String> = transaction
+            .query_row(
+                "SELECT series_id FROM recurrence_series WHERE event_id=?1",
+                [event_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(series_id) = series_id {
+            return Ok((
+                true,
+                load_occurrences(transaction, Some(&series_id), None, default_timezone_id)?,
+            ));
+        }
+        let (start, end) = resolve_bounds(
+            start_date.is_some(),
+            &timezone_id,
+            start_at.as_deref(),
+            end_at.as_deref(),
+            start_date.as_deref(),
+            end_date.as_deref(),
+        )?;
+        return Ok((
+            true,
+            vec![SourceTimes {
+                occurrence_id: None,
+                start,
+                end,
+            }],
+        ));
+    }
+
+    Ok((false, Vec::new()))
+}
+
+fn load_occurrences(
+    transaction: &rusqlite::Transaction<'_>,
+    series_id: Option<&str>,
+    occurrence_id: Option<&str>,
+    default_timezone_id: &str,
+) -> Result<Vec<SourceTimes>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT o.occurrence_id,rs.all_day,rs.timezone_id,
+                COALESCE(oo.start_at,o.start_at),COALESCE(oo.end_at,o.end_at),
+                COALESCE(oo.due_at,o.due_at),COALESCE(oo.start_date,o.start_date),
+                COALESCE(oo.end_date,o.end_date)
+         FROM occurrences o
+         JOIN recurrence_series rs ON rs.series_id=o.series_id
+         LEFT JOIN occurrence_overrides oo ON oo.occurrence_id=o.occurrence_id
+         WHERE o.status IN ('pending','in_progress')
+           AND (?1 IS NULL OR o.series_id=?1)
+           AND (?2 IS NULL OR o.occurrence_id=?2)
+         ORDER BY COALESCE(o.start_at,o.start_date,o.due_at),o.occurrence_id",
+    )?;
+    let rows = statement.query_map(params![series_id, occurrence_id], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)? != 0,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, Option<String>>(5)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<String>>(7)?,
+        ))
+    })?;
+    let mut sources = Vec::new();
+    for row in rows {
+        let (id, all_day, timezone_id, start_at, end_at, due_at, start_date, end_date) = row?;
+        let timezone_id = if timezone_id.trim().is_empty() {
+            default_timezone_id
+        } else {
+            &timezone_id
+        };
+        let (start, end) = resolve_bounds(
+            all_day,
+            timezone_id,
+            start_at.as_deref(),
+            end_at.as_deref().or(due_at.as_deref()),
+            start_date.as_deref(),
+            end_date.as_deref(),
+        )?;
+        sources.push(SourceTimes {
+            occurrence_id: Some(id),
+            start,
+            end,
+        });
+    }
+    Ok(sources)
+}
+
+fn resolve_bounds(
+    all_day: bool,
+    timezone_id: &str,
+    start_at: Option<&str>,
+    end_at: Option<&str>,
+    start_date: Option<&str>,
+    end_date: Option<&str>,
+) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), StoreError> {
+    if all_day {
+        return Ok((
+            start_date
+                .map(|value| resolve_date_boundary(value, timezone_id))
+                .transpose()?,
+            end_date
+                .map(|value| resolve_date_boundary(value, timezone_id))
+                .transpose()?,
+        ));
+    }
+    Ok((
+        start_at.map(parse_instant).transpose()?,
+        end_at.map(parse_instant).transpose()?,
+    ))
+}
+
+fn resolve_date_boundary(value: &str, timezone_id: &str) -> Result<DateTime<Utc>, StoreError> {
+    let date = NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map_err(|error| StoreError::InvalidConfig(format!("invalid all-day date: {error}")))?;
+    let resolved = crate::timezone::resolve_local_datetime(timezone_id, date.and_time(NaiveTime::MIN))
+        .map_err(|error| StoreError::InvalidConfig(error.to_string()))?;
+    parse_instant(&resolved.instant)
+}
+
+fn parse_instant(value: &str) -> Result<DateTime<Utc>, StoreError> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|instant| instant.with_timezone(&Utc))
+        .map_err(|error| StoreError::InvalidConfig(format!("invalid schedule instant: {error}")))
+}
+
+fn scheduled_at(alarm: &Alarm, source: &SourceTimes) -> Result<Option<DateTime<Utc>>, StoreError> {
+    if alarm.trigger_type == "absolute" {
+        return alarm
+            .trigger_at
+            .as_deref()
+            .map(parse_instant)
+            .transpose();
+    }
+    let base = match alarm.trigger_type.as_str() {
+        "before_start" => source.start,
+        "before_end" => source.end,
+        _ => None,
+    };
+    let Some(base) = base else {
+        return Ok(None);
+    };
+    let offset = alarm.offset_seconds.ok_or_else(|| {
+        StoreError::InvalidConfig("relative alarm is missing offset_seconds".into())
+    })?;
+    base.checked_sub_signed(Duration::seconds(offset))
+        .map(Some)
+        .ok_or_else(|| StoreError::InvalidConfig("alarm trigger time is out of range".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ProjectId;
+    use tempfile::tempdir;
+
+    fn store() -> Store {
+        let root = tempdir().unwrap();
+        let path = root.keep();
+        Store::initialize(&path, ProjectId::new("planner-test").unwrap()).unwrap()
+    }
+
+    fn instant(value: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    fn insert_event_and_alarm(store: &Store, trigger_type: &str, trigger_at: Option<&str>, offset: Option<i64>) {
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events(event_id,title,timezone_id,start_at,end_at,status,created_at,updated_at)
+             VALUES ('event-1','Event','UTC','2026-01-01T10:00:00Z','2026-01-01T11:00:00Z','active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO alarms(alarm_id,event_id,trigger_type,trigger_at,offset_seconds,enabled,busy_policy,created_at,updated_at)
+             VALUES ('alarm-1','event-1',?1,?2,?3,1,'deliver','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            params![trigger_type, trigger_at, offset],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
+             VALUES ('alarm-1','recipient-1','{\"channel\":\"local\",\"route\":\"one\"}','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+    }
+
+    #[test]
+    fn absolute_alarm_planning_is_idempotent_and_copies_recipient_snapshot() {
+        let store = store();
+        insert_event_and_alarm(
+            &store,
+            "absolute",
+            Some("2026-01-01T10:00:00+02:00"),
+            None,
+        );
+        let now = instant("2026-01-01T00:00:00Z");
+        let first = store.plan_alarm_deliveries(now, "UTC").unwrap();
+        assert_eq!(first.created, 1);
+        let second = store.plan_alarm_deliveries(now, "UTC").unwrap();
+        assert_eq!(second.created, 0);
+        let connection = store.connection().unwrap();
+        let row: (String, String, String) = connection
+            .query_row(
+                "SELECT scheduled_at,idempotency_key,recipient_snapshot_json FROM deliveries",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(parse_instant(&row.0).unwrap(), instant("2026-01-01T08:00:00Z"));
+        assert!(row.1.starts_with("todoing:v1:"));
+        assert!(row.2.contains("one"));
+    }
+
+    #[test]
+    fn relative_alarm_reschedules_pending_delivery_without_changing_snapshot() {
+        let store = store();
+        insert_event_and_alarm(&store, "before_start", None, Some(600));
+        let now = instant("2026-01-01T00:00:00Z");
+        let first = store.plan_alarm_deliveries(now, "UTC").unwrap();
+        assert_eq!(first.created, 1);
+
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "UPDATE calendar_events SET start_at='2026-01-01T11:00:00Z',end_at='2026-01-01T12:00:00Z' WHERE event_id='event-1'",
+            [],
+        ).unwrap();
+        connection.execute(
+            "UPDATE alarm_recipients SET recipient_snapshot_json='{"channel":"local","route":"two"}' WHERE alarm_id='alarm-1'",
+            [],
+        ).unwrap();
+        drop(connection);
+
+        let second = store.plan_alarm_deliveries(now, "UTC").unwrap();
+        assert_eq!(second.created, 0);
+        assert_eq!(second.rescheduled, 1);
+        let connection = store.connection().unwrap();
+        let row: (String, String) = connection
+            .query_row(
+                "SELECT scheduled_at,recipient_snapshot_json FROM deliveries",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(parse_instant(&row.0).unwrap(), instant("2026-01-01T10:50:00Z"));
+        assert!(row.1.contains("one"));
+        assert!(!row.1.contains("two"));
+    }
+
+    #[test]
+    fn recurring_alarm_creates_one_delivery_per_active_occurrence() {
+        let store = store();
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events(event_id,title,timezone_id,start_at,end_at,status,created_at,updated_at)
+             VALUES ('event-1','Event','UTC','2026-01-01T10:00:00Z','2026-01-01T11:00:00Z','active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO recurrence_series(series_id,event_id,recurrence_rule,timezone_id,all_day,dtstart,created_at,updated_at)
+             VALUES ('series-1','event-1','FREQ=DAILY','UTC',0,'2026-01-01T10:00:00Z','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO occurrences(occurrence_id,series_id,recurrence_id,event_id,start_at,end_at,status,created_at,updated_at)
+             VALUES ('occ-1','series-1','2026-01-01T10:00:00Z','event-1','2026-01-01T10:00:00Z','2026-01-01T11:00:00Z','pending','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+                    ('occ-2','series-1','2026-01-02T10:00:00Z','event-1','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z','pending','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+                    ('occ-done','series-1','2025-12-31T10:00:00Z','event-1','2025-12-31T10:00:00Z','2025-12-31T11:00:00Z','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO alarms(alarm_id,event_id,trigger_type,offset_seconds,enabled,busy_policy,created_at,updated_at)
+             VALUES ('alarm-1','event-1','before_start',600,1,'deliver','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
+             VALUES ('alarm-1','recipient-1','{}','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        drop(connection);
+
+        let result = store
+            .plan_alarm_deliveries(instant("2026-01-01T00:00:00Z"), "UTC")
+            .unwrap();
+        assert_eq!(result.created, 2);
+        let count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM deliveries", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+}
