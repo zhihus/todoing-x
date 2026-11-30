@@ -3267,6 +3267,9 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
     #[test]
     fn fallback_snapshot_requires_distinct_one_hop_sink_configuration() {
         assert!(valid_fallback_snapshot(&json!({
@@ -3297,10 +3300,6 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
             }
         })));
     }
-
-
-mod tests {
-    use super::*;
     use std::fs;
 
     fn setup_project() -> tempfile::TempDir {

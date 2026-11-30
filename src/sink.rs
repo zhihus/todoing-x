@@ -723,6 +723,9 @@ fn truncate(value: &str, max_bytes: usize) -> String {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
     #[test]
     fn sink_request_serializes_fallback_kind_and_parent_failure() {
         let request = SinkRequest {
@@ -743,10 +746,6 @@ fn truncate(value: &str, max_bytes: usize) -> String {
         assert_eq!(value["parent_delivery_id"], "primary-1");
         assert_eq!(value["failure_code"], "primary_timeout");
     }
-
-
-mod tests {
-    use super::*;
 
     #[test]
     fn rejects_private_and_reserved_ip_ranges() {
