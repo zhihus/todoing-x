@@ -1,161 +1,188 @@
-# Design: agent execution capacity
+# Design: trusted client origin and agent execution capacity
 
-## 1. Current implementation facts
+## 1. Verified current implementation facts
 
-Verified against the `develop` branch at specification preparation:
+Verified against the `develop` branch when this change was prepared:
 
 - Each project has its own `.todoing/todoing.db` and `.todoing/config.toml`.
-- JSON API v1 identifies the current store through the required `project_id`; the project ID is a namespace guard, not an authentication credential.
-- The request's `actor_id` is explicitly documented as attribution only.
-- API v1 currently exposes `store.info` and task lock acquire/heartbeat/release/recover operations, but no capacity query or capacity reservation operation.
+- JSON API v1 identifies the current store through required `project_id`; this is a namespace guard, not authentication.
+- Request `actor_id` is audit attribution only.
+- API v1 exposes `store.info` and task lock acquire/heartbeat/release/recover; no capacity query or capacity reservation operation exists.
 - Task locks are exclusive, lease-based, and fenced. Acquisition uses a short SQLite EXCLUSIVE transaction. An expired lock remains blocking until explicit recovery after the configured grace period.
-- Current task operations require a lock token only when a task is already locked. Therefore an Agent can currently mutate an unlocked task without acquiring a lock.
-- The existing security design specifies OS-derived actor identity and client role at the CLI/API launcher boundary, with unknown roles denied by default. The implementation and security verification are still incomplete. That same security design explicitly does not isolate two processes running as the same OS user; if the Todoing UI and agents share one OS account, the current trust boundary may not distinguish them strongly enough to enforce the human exemption.
-- API v1 response errors use a fixed list of codes; adding a capacity error requires updating the envelope schema, operation contract, and contract tests.
+- Current task operations require a lock token only when a task is already locked. An Agent can currently mutate an unlocked task without acquiring a lock.
+- The existing security design specifies OS-derived actor identity and client role at the CLI/API launcher boundary, with unknown roles denied by default. Implementation and security verification are incomplete.
+- OS-derived identity alone cannot distinguish GUI and CLI processes running under the same OS account.
+- API v1 error codes are a fixed list; adding `capacity_exceeded` requires updating the envelope schema, operation contract, CLI mapping, and tests.
 
-These facts mean that adding only a read-only capacity query would not enforce a limit. Enforcement must be part of the task-start/lock-acquisition path and must cover all agent mutation paths.
+These facts mean that neither a read-only capacity query nor a caller-supplied `client_type` field is sufficient. The trusted origin must be established outside untrusted request data, at a boundary Todoing controls.
 
-## 2. Required behavior
+## 2. Client-origin and identity model
 
-### 2.1 Store-scoped capacity query
+### 2.1 Required conceptual distinction
 
-Add one generic, read-only API operation (proposed name: `agent.capacity.get`). It operates on the store selected by the normal API envelope's `project_id`; it does not accept a Manifest project identifier or a second store selector.
+Todoing must represent at least these client origins:
 
-The response must include:
-- configured maximum concurrent agent executions;
-- current number of admitted agent executions;
+- `cli`: request entered through the Todoing command-line client/process boundary.
+- `gui`: request entered through the Todoing graphical application boundary.
+
+Origin answers **which Todoing client surface initiated the request**. It is not, by itself, the human/agent authorization role. Todoing must separately establish whether a CLI caller is a human administrative/operator action or an Agent execution action, using trusted context. Do not equate every CLI invocation with an Agent unless repository behavior and product decisions establish that contract.
+
+The following are not acceptable proof of origin or role:
+- request fields such as `actor_id`, `actor_type`, `client_type`, or `is_agent`;
+- an environment variable or command-line argument that the caller can freely set;
+- the OS username alone;
+- a process name or executable name without a verified trust boundary.
+
+The trusted origin/role context must be created or validated by Todoing-controlled code at the local launcher/API boundary and propagated internally to operation handlers. Unknown or unverifiable context must fail closed for operations that can start or mutate Agent work.
+
+### 2.2 Phase 1: CLI implementation
+
+This change implements the CLI side fully:
+
+1. Establish a trusted `cli` origin for requests entering through the supported Todoing CLI/API launcher path.
+2. Establish the caller's trusted role (Agent versus human/operator) independently of untrusted request fields.
+3. Enforce capacity admission and execution ownership for CLI Agent operations.
+4. Ensure direct JSON API invocation cannot self-assert a human/GUI identity to evade Agent admission.
+5. Apply the same enforcement to every supported CLI/API route that can start or mutate Agent work.
+
+The precise credential, local IPC, launcher attestation, or session mechanism is not selected in this document. It must be chosen only after inspecting the current security implementation and tests. The selected mechanism must withstand a caller running under the same OS account and must not be forgeable merely by changing request arguments or environment variables.
+
+### 2.3 GUI is explicitly deferred
+
+This change does **not** implement GUI authentication, GUI session issuance, GUI request propagation, or GUI integration with the capacity API.
+
+The architecture must reserve a distinct `gui` origin and avoid designing the CLI contract in a way that makes future GUI identification impossible. However:
+- no GUI token/session mechanism is to be invented or implemented in this phase;
+- no GUI integration is claimed complete;
+- the later GUI change must establish a trusted GUI origin distinct from CLI even when both run under the same OS account;
+- human GUI task work must remain unrestricted by the Agent capacity limit;
+- GUI operations must still obey ordinary task-lock ownership and data-integrity rules.
+
+Until that later integration exists, this phase must not classify arbitrary untrusted requests as GUI merely to exempt them from capacity checks. Unverifiable requests that could perform Agent work are rejected.
+
+## 3. Capacity behavior
+
+### 3.1 Store-scoped capacity query
+
+Add one generic read-only API operation, proposed name `agent.capacity.get`. It operates on the store selected by the normal API envelope's `project_id`; it does not accept a Manifest project identifier or a second store selector.
+
+Response requirements:
+- configured effective maximum;
+- current admitted Agent execution count;
 - remaining capacity (never negative);
-- a list of currently admitted task executions sufficient for a consumer to explain why capacity is occupied.
+- active task executions sufficient for a consumer to explain occupied capacity;
+- no lock tokens, secrets, or credentials.
 
-The response must not expose lock tokens, secret values, or other credentials. Exact owner/client metadata and the minimum task-list fields remain an open question.
+The query is informational only. It does not reserve a slot and is not a start grant.
 
-The query is informational only. It does not reserve a slot and cannot guarantee that a subsequent start will succeed.
+### 3.2 Atomic CLI Agent admission
 
-### 2.2 Atomic admission
+Use existing Agent task-lock acquisition as the admission boundary unless implementation inspection proves that lock ownership cannot safely represent one active execution.
 
-Use the existing agent task-lock acquisition as the admission boundary unless implementation inspection proves that lock ownership cannot safely represent one active task execution.
+For a trusted CLI Agent caller, `task.lock.acquire` must perform all of the following within one SQLite transaction:
+1. establish trusted CLI origin and Agent role from the internal trusted context;
+2. validate target task and existing lock rules;
+3. count current admitted Agent executions for this store;
+4. reject with `capacity_exceeded` if the effective limit is reached;
+5. acquire the task lock and establish/retain exactly one execution reservation.
 
-For an authenticated Agent caller, `task.lock.acquire` must perform all of the following within one SQLite transaction:
-1. establish that the caller has the trusted Agent role;
-2. validate that the target task can be worked on under existing task/lock rules;
-3. count current agent execution reservations for this store;
-4. reject with `capacity_exceeded` if the configured limit is already reached;
-5. acquire the task lock and create/retain the execution reservation.
+The capacity check and reservation/lock write must be serialized against every other admission attempt. Two concurrent requests for the last slot must not both succeed.
 
-The capacity check and lock/reservation write must be atomic with respect to every other agent admission attempt. Two concurrent requests for the last slot must not both succeed. An Agent recovery of an already-counted expired execution must transfer that existing reservation rather than consume a second slot; Operator/Owner recovery semantics remain open.
+A successful `agent.capacity.get` call is not a token or admission grant. Only successful atomic admission permits execution.
 
-A successful `agent.capacity.get` call is not a token and is not an admission grant. The only grant is a successful atomic start/lock-acquisition response.
+An Agent recovery of an already-counted expired execution must transfer the existing reservation rather than consume another slot. Human/operator recovery semantics remain unresolved.
 
-### 2.3 No alternate agent mutation path
+### 3.3 No alternate CLI Agent mutation path
 
-After trusted actor identity is available, task-scoped mutations issued by an Agent against an existing task must require a valid lock token for that task, even when no lock row currently exists. The token must identify the active admitted execution and match its owner and fencing generation. Creating a task record is not itself execution and does not consume a slot; an Agent must acquire an execution lock before doing work on that task. A status label alone never constitutes an execution reservation.
+After trusted caller role is available, a CLI Agent must not mutate an existing task unless it owns a valid, unexpired execution lock/reservation for that task, even when no lock row currently exists.
 
-This closes the current gap where an Agent can call `task.update`, `task.status.set`, `task.complete`, or another mutation against an unlocked task without passing admission.
+This applies to every task mutation exposed through JSON API and CLI, including status changes, completion, cancellation, labels, dependencies, references, reviews, commits, archive, and restore where applicable.
 
-Read-only operations may remain available without consuming a slot, subject to existing task-lock read exclusion. A task locked by another owner remains protected.
+Creating a task record is not itself execution and does not consume capacity. An Agent must acquire an execution lock before subsequent task-scoped work mutations. Workflow status labels alone never represent execution ownership.
 
-Human operations are exempt from the agent capacity count and must not be forced to reserve an agent slot. Existing exclusive lock ownership and read/write isolation still apply; the exemption does not authorize a human to bypass another owner's active task lock.
+Read-only operations do not consume capacity, subject to existing lock read-exclusion rules. A task locked by another owner remains protected.
 
-Every CLI and JSON API path that can start or mutate agent work must enforce the same rule. A client-supplied `actor_type=agent` or similar field is not an acceptable trust source.
+Human/operator CLI operations are not automatically exempt merely because they are CLI; their role and permitted actions must be established by the trusted authorization model. The product exemption already accepted here is for human work through the GUI, whose implementation is deferred. Do not broaden exemptions without an explicit decision.
 
-### 2.4 Capacity accounting and recovery
+## 4. Capacity accounting and lifecycle
 
-Capacity must be derived from durable execution reservations associated with active agent task locks, not from task status names. Statuses are user-configurable and cannot safely define whether an agent is executing.
+Capacity is derived from durable Agent execution reservations associated with active Agent task locks, not task status names.
 
-Preserve the current lease/fencing semantics:
-- a successful agent admission occupies one slot;
-- heartbeat renews the existing lease and does not consume another slot;
+Preserve existing lease/fencing semantics:
+- successful Agent admission occupies one slot;
+- heartbeat renews the same lease and does not consume another slot;
 - release frees the slot;
-- an expired lock remains blocking until explicit recovery, matching the existing lock contract;
-- recovery increments the fencing generation and prevents the former owner from acting;
-- stale owners cannot mutate tasks or free/reuse a slot.
+- expired lock remains blocking until explicit recovery, consistent with current lock contract;
+- recovery increments fencing generation and prevents former owner from acting;
+- stale owners cannot mutate tasks or free/reuse slots.
 
-The precise behavior when a human Operator/Owner recovers an expired agent lock is unresolved and must be decided before implementation. An Agent recovering an expired agent lock transfers the existing occupied slot; it must not increase occupancy.
+An Agent recovering its own expired execution transfers the existing occupied slot. Human Operator/Owner recovery semantics must be decided before implementation.
 
-### 2.5 Configuration
+## 5. Configuration
 
 The maximum belongs to the current store's `.todoing/config.toml`.
 
-- If the setting is absent, the effective default is **1**.
-- An explicit override is a positive integer.
-- Zero, negative values, non-integers, and malformed values must be rejected during configuration validation; zero is not defined as unlimited.
-- Existing configuration files without the new key remain valid and are not rewritten merely to insert the default.
-- The exact key name and behavior when the configured limit is lowered below current occupancy remain open decisions.
-- Configuration changes must not silently terminate or revoke already admitted work.
+- Missing setting means effective default **1**.
+- Explicit override is a positive integer.
+- Zero, negative, non-integer, and malformed values are rejected; zero does not mean unlimited.
+- Existing stores without the key remain valid and are not rewritten solely to insert the default.
+- Exact key name remains open.
+- Lowering the limit must not silently terminate or revoke admitted work. Safe provisional behavior: existing executions continue; new admissions are refused until occupancy falls below the new limit. Confirm before implementation.
+- Configuration reads and admission must have a consistency rule so concurrent CLI/API processes cannot make admission decisions from incompatible snapshots during a config update. Select the implementation only after inspecting current config reload and SQLite transaction boundaries.
 
-A consistency mechanism is required so concurrent CLI/API processes cannot make admission decisions using incompatible configuration snapshots during a configuration update. Its exact implementation is not selected here.
+## 6. API contract changes
 
-## 3. API contract changes
-
-Proposed additive API v1 changes, subject to confirmation of API compatibility:
+Proposed additive API changes, subject to compatibility decision:
 
 | Operation / contract | Purpose |
 |---|---|
-| `agent.capacity.get` | Read current configured limit, occupancy, free capacity, and active agent task executions for the current store. |
-| `task.lock.acquire` | For trusted Agent callers, become the atomic admission + exclusive task-lock operation. Human callers remain outside the capacity limit. |
-| Existing task mutation operations | For trusted Agent callers, require the valid execution lock token even if the task was previously unlocked. |
-| Error `capacity_exceeded` | Explicit, stable admission refusal with structured details. |
+| `agent.capacity.get` | Read current store's effective limit, occupancy, free capacity, and active Agent executions. |
+| `task.lock.acquire` | For trusted CLI Agent callers, become atomic admission plus exclusive task-lock acquisition. |
+| Existing task mutations | Require valid admitted execution ownership for trusted CLI Agent callers, even if task was previously unlocked. |
+| `capacity_exceeded` | Stable structured refusal; explicitly states requested task was not started. |
+| Trusted client context | Internally distinguishes CLI origin and caller role; GUI origin is reserved for later integration. |
 
-The capacity error should include the configured limit, current occupancy, zero available slots, and the blocking task identifiers. It must not include tokens or secrets. The response schema, error-code list, operation table, CLI mapping, and tests must be updated together.
+The operation name is proposed, not an accepted public API name. Error response must include effective limit, current occupancy, zero available capacity, and blocking task IDs, without tokens/secrets. It must make clear that no lock/reservation was created for the rejected task.
 
-The operation name `agent.capacity.get` is a proposal, not an already accepted public name.
+Consumers such as Manifest may query capacity to plan dispatch, but must handle an admission refusal because capacity can change between query and start.
 
-## 4. Error and client behavior
+## 7. Storage and migration
 
-When capacity is exhausted, Todoing returns a normal structured API error:
-- stable code: `capacity_exceeded`;
-- `retryable: true` only if the caller may retry after capacity changes (the exact retryability convention must match the existing API error contract);
-- details: configured limit, current occupancy, available capacity, and blocking task IDs.
+Inspect the current SQLite schema and migration head before selecting a migration.
 
-The response must make clear that the requested task was **not started** and no lock/reservation was created.
+Durably distinguish Agent execution reservations from other task locks. Extend existing lock representation only if it can do so without ambiguity; otherwise add a narrowly scoped reservation representation. Do not duplicate lock ownership state without a clear invariant.
 
-No silent wait, implicit queue, automatic dispatch, or implicit retry is introduced. Consumers such as Manifest may use the capacity query for planning, but must still handle `capacity_exceeded` because capacity can change between query and admission.
+Migration must be additive/non-destructive and preserve tasks, versions, history, locks, fencing generations, and project identity. Existing locks must not be reclassified as Agent executions without reliable trusted-actor evidence. Old stores without a capacity setting use effective default 1. Backup/rollback follows the repository's existing SQLite migration contract.
 
-## 5. Storage and migration implications
+Whether the existing lock row alone can represent the reservation is an implementation question.
 
-Implementation must inspect the current SQLite schema and migration head before selecting a migration.
+## 8. Required verification
 
-The implementation must durably distinguish agent execution reservations from human task locks. It may extend the existing lock representation if it can do so without ambiguity; otherwise it must add a narrowly scoped reservation representation. Do not duplicate lock ownership state without a clear invariant.
+TEST FIRST:
+- trusted CLI origin cannot be forged by request fields, environment variables, or CLI arguments;
+- CLI Agent and CLI human/operator roles are distinguished by a trusted mechanism;
+- unknown/unverifiable callers fail closed for Agent-capable mutations;
+- same-OS-account GUI/CLI distinction is not falsely claimed as implemented; GUI integration remains deferred;
+- default 1, positive override, and invalid configuration values;
+- generic store-scoped capacity query, accurate occupancy/free slots, no reservation side effect, and secret redaction;
+- human GUI exemption is documented as a future integration requirement, not a phase-1 passing implementation claim;
+- atomic admission and concurrent multi-process final-slot race (exactly one success);
+- every CLI Agent task mutation requires a valid admitted execution lock;
+- lease expiry, recovery grace, fencing, stale-owner rejection, release, heartbeat, and crash/restart accounting;
+- API schemas, stable errors, CLI output, backward compatibility, SQLite migration/rollback;
+- Linux and Windows multi-process/security integration tests.
 
-Migration requirements:
-- additive and non-destructive;
-- preserve all existing tasks, versions, history, locks, fencing generations, and project identity;
-- existing locks must not be silently reclassified as agent executions without reliable trusted-actor evidence;
-- old stores without a capacity setting use the effective default of 1;
-- backup/rollback behavior must follow the repository's existing SQLite migration contract.
+## 9. Decisions still required
 
-Whether the reservation can be represented solely by the existing lock row is an implementation question to resolve from the actual schema and lock service.
+Do not implement assumptions for:
+1. aggregate store-wide limit versus per-agent limit;
+2. concrete trusted CLI origin and Agent-role mechanism, based on repository security implementation;
+3. which CLI operations represent human/operator work versus Agent execution;
+4. exact config key;
+5. Operator/Owner recovery semantics;
+6. behavior when lowering limit below current occupancy (safe proposal above);
+7. exact non-secret fields in capacity response;
+8. whether additive operation/error remain in API v1;
+9. exact GUI trusted-origin/session contract for the later GUI phase.
 
-## 6. Required verification
-
-TEST FIRST. Tests must precede implementation tasks.
-
-- Default limit is 1 when the key is absent; explicit positive override is honored.
-- Invalid values fail configuration validation.
-- Human UI/API operations are not counted and are not blocked by agent capacity.
-- Agent identity cannot be asserted or changed through untrusted request fields.
-- Capacity query reports accurate store-local limit, occupancy, free slots, and active executions.
-- Querying capacity does not reserve a slot.
-- One agent admission succeeds at limit 1; the next receives `capacity_exceeded` with no lock or task mutation.
-- Concurrent multi-process attempts for the final slot yield exactly one success.
-- Agent task mutations without a valid admitted lock are rejected, including when the task is otherwise unlocked.
-- A valid owner can heartbeat/release; release frees capacity.
-- Lease expiry, recovery grace, recovery, fencing, stale-owner rejection, and crash/restart preserve capacity accounting.
-- Human task operations remain exempt while existing lock ownership rules remain intact.
-- Lowering the configured limit does not terminate existing work; new admissions obey the new limit (provisional safe behavior, pending confirmation).
-- API schemas, stable errors, stdout/stderr separation, CLI behavior, and backward compatibility are covered.
-- SQLite migration and rollback preserve existing data.
-- Linux and Windows multi-process integration tests pass.
-
-## 7. Decisions still required
-
-Do not implement assumptions for the following without user approval:
-
-1. Aggregate store-wide limit vs per-agent limit.
-2. Whether the Todoing UI and agent processes run under the same OS account. If they do, the existing OS-derived identity boundary does not by itself distinguish them; a stronger trusted launcher/client boundary is required.
-3. Exact config key name.
-4. Human UI's trusted role/process identity under the existing OS trust model.
-5. Operator/Owner recovery semantics for an expired agent execution.
-6. Whether lowering the limit below current occupancy simply blocks new admissions (recommended safe behavior) or has another policy.
-7. Exact fields returned for each active execution in the capacity response.
-8. Whether the additive operation/error can remain in API v1.
+GUI integration is a separately deferred phase and must be explicitly tracked as future work.
