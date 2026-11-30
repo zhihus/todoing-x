@@ -280,7 +280,7 @@ SQLite busy/timeout MUST return a distinct retryable store-busy error. Retries M
 
 ## Requirement: Additive API and migration compatibility
 
-The new capacity and execution operations MUST be added compatibly to API v1. Request and response envelopes MUST remain unchanged. Operation lists, JSON schemas, error enums, CLI output, and API documentation MUST be updated together. store.execution-config.set MUST be included in the operation contract.
+The new operations MUST be added compatibly to API v1 with these contracts: agent.capacity.get accepts no arguments; store.execution-config.set accepts a positive integer max_concurrent; agent.execution.acquire accepts task_id, execution_id, and execution_secret; heartbeat and release accept execution_id, execution_secret, and fencing_generation; recover accepts execution_id, previous_secret (unless operator-confirmed), new_secret, and fencing_generation; abort accepts execution_id and requires internal operator-confirmation context. Request and response envelopes MUST remain unchanged. Operation lists, JSON schemas, error enums, CLI output, and API documentation MUST be updated together.
 
 The SQLite migration MUST be additive and preserve existing tasks, versions, history, locks, fencing generations, and project identity. Existing generic locks MUST NOT be reclassified as execution reservations.
 
