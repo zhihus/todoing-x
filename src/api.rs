@@ -4012,7 +4012,7 @@ mod tests {
     #[test]
     fn per_operation_request_schemas_cover_the_complete_api_registry() {
         let schema: Value = serde_json::from_str(include_str!(
-            "../../docs/api/v1/operations.schema.json"
+            "../docs/api/v1/operations.schema.json"
         ))
         .unwrap();
         assert_eq!(schema["oneOf"].as_array().unwrap().len(), API_OPERATIONS.len());
