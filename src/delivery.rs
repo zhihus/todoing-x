@@ -164,6 +164,16 @@ mod tests {
         let store = Store::initialize(&root, ProjectId::new("delivery-test").unwrap()).unwrap();
         let connection = store.connection().unwrap();
         connection.execute(
+            "INSERT INTO calendar_events(event_id,title,description,start_at,end_at,start_date,end_date,timezone_id,status,created_at,updated_at) \
+             VALUES('e1','Event','', '2026-01-01T00:00:00Z','2026-01-01T01:00:00Z',NULL,NULL,'UTC','active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO alarms(alarm_id,event_id,trigger_type,trigger_at,offset_seconds,enabled,busy_policy,created_at,updated_at) \
+             VALUES('a1','e1','absolute','2026-01-01T00:00:00Z',NULL,1,'deliver','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
             "INSERT INTO deliveries(delivery_id,alarm_id,occurrence_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,next_attempt_at,cycle_id,created_at,updated_at)              VALUES('d1','a1',NULL,'recipient-1','{}','idem-1','pending','2026-01-01T00:00:00Z',NULL,'cycle-1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
             [],
         ).unwrap();
