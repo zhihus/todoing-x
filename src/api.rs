@@ -1284,12 +1284,12 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut connection = store.connection().map_err(store_error)?;
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|error| store_error(error.into()))?;
-            let current: Option<(String,String,String)> = tx.query_row(
-                "SELECT status,cycle_id,idempotency_key FROM deliveries WHERE delivery_id=?1",
+            let current: Option<(String,String)> = tx.query_row(
+                "SELECT status,cycle_id FROM deliveries WHERE delivery_id=?1",
                 [&args.delivery_id],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
+                |row| Ok((row.get(0)?,row.get(1)?))
             ).optional().map_err(|error| store_error(error.into()))?;
-            let Some((status,old_cycle,old_key)) = current else {
+            let Some((status,old_cycle)) = current else {
                 return Err(ApiError { code: "delivery_not_found", message: "Delivery not found".into(), retryable: false, details: json!({}) });
             };
             if !matches!(status.as_str(), "failed" | "dead_letter") {
@@ -1315,7 +1315,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 rusqlite::params![now,args.delivery_id]
             ).map_err(|error| store_error(error.into()))?;
             tx.commit().map_err(|error| store_error(error.into()))?;
-            Ok(json!({"delivery_id":args.delivery_id,"status":"pending","cycle_id":new_cycle,"idempotency_key":new_key,"previous_cycle_id":old_cycle,"previous_idempotency_key":old_key,"next_attempt_at":now}))
+            Ok(json!({"delivery_id":args.delivery_id,"status":"pending","cycle_id":new_cycle,"previous_cycle_id":old_cycle,"next_attempt_at":now}))
         }
         "calendar.event.create" | "calendar.event.update" => {
             let args: EventWriteArgs = parse_args(request.args).map_err(invalid)?;
@@ -3889,7 +3889,7 @@ mod contract_tests {
         assert_eq!(retried["status"],"pending");
         assert_eq!(retried["previous_cycle_id"],"old-cycle");
         assert_ne!(retried["cycle_id"],"old-cycle");
-        assert_ne!(retried["idempotency_key"],"old-key");
+        
 
         let row: (String,String,String,i64) = store.connection().unwrap().query_row(
             "SELECT status,cycle_id,idempotency_key,attempt_count FROM deliveries WHERE delivery_id='delivery-retry'",
@@ -3898,7 +3898,7 @@ mod contract_tests {
         ).unwrap();
         assert_eq!(row.0,"pending");
         assert_eq!(row.1,retried["cycle_id"]);
-        assert_eq!(row.2,retried["idempotency_key"]);
+        assert_ne!(row.2,"old-key");
         assert_eq!(row.3,0);
 
         let repeated = execute(request("api-test-project","delivery.retry",json!({
