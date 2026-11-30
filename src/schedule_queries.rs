@@ -624,7 +624,8 @@ mod tests {
             Interval::new(
                 parse_instant("2026-12-01T10:30:00Z", "start").unwrap(),
                 parse_instant("2026-12-01T11:00:00Z", "end").unwrap(),
-            ).unwrap(),
+            )
+            .unwrap(),
             Interval::new(
                 parse_instant("2026-12-01T10:45:00Z", "start").unwrap(),
                 parse_instant("2026-12-01T12:00:00Z", "end").unwrap(),

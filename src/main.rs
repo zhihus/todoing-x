@@ -1132,7 +1132,7 @@ fn open_sqlite_context(
     let store =
         SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
     if let Err(message) = todoing::security::authorize_operation(root, required_operation) {
-        todoing::security::record_denial(root, required_operation, &message);
+        todoing::security::record_denial(root, "cli", required_operation, &message);
         let code = if message.starts_with("auth.permission_denied") {
             "auth.permission_denied"
         } else {
@@ -1500,10 +1500,21 @@ fn run_sqlite(cli: Cli) {
         | Some(Commands::Version(_))
         | Some(Commands::Config)
         | Some(Commands::Verify) => "task.list",
-        Some(Commands::Holidays(_)) => "holidays.refresh",
-        Some(Commands::Region(_)) => "region.set",
+        Some(Commands::Holidays(args))
+            if matches!(&args.command, HolidayCommands::Refresh { .. }) =>
+        {
+            "holidays.refresh"
+        }
+        Some(Commands::Holidays(_)) => "holidays.status",
+        Some(Commands::Region(args))
+            if matches!(&args.command, RegionCommands::Set { .. }) =>
+        {
+            "region.set"
+        }
+        Some(Commands::Region(_)) => "region.status",
         Some(Commands::SnapshotRestore(_)) => "store.snapshot.restore",
-        Some(Commands::Snapshot(_)) | Some(Commands::SnapshotVerify(_)) => "store.snapshot",
+        Some(Commands::Snapshot(_)) => "store.snapshot",
+        Some(Commands::SnapshotVerify(_)) => "store.snapshot.verify",
         Some(Commands::Hooks(_)) => "security.role.set",
         _ => "task.create",
     };

@@ -674,6 +674,10 @@ const API_OPERATIONS: &[&str] = &[
     "task.commit.finalize",
 ];
 
+pub(crate) fn is_registered_operation(operation: &str) -> bool {
+    API_OPERATIONS.contains(&operation)
+}
+
 const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "store.snapshot",
     "store.snapshot.restore",
@@ -742,12 +746,18 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             crate::security::secure_project_store(root)
         };
         if let Err(message) = secured {
-            crate::security::record_denial(root, &request.operation, &message);
+            crate::security::record_denial(root, "api", &request.operation, &message);
             return Err(ApiError { code: "auth.store_acl_invalid", message, retryable: false, details: json!({}) });
         }
         if let Err(message) = crate::security::authorize_operation(root, &request.operation) {
             crate::security::record_denial(root, &request.operation, &message);
-            let code = if message.starts_with("auth.permission_denied") { "auth.permission_denied" } else { "auth.store_acl_invalid" };
+            let code = if message.starts_with("auth.permission_denied") {
+                "auth.permission_denied"
+            } else if message.starts_with("auth.operation_not_authorized") {
+                "auth.operation_not_authorized"
+            } else {
+                "auth.store_acl_invalid"
+            };
             return Err(ApiError { code, message, retryable: false, details: json!({}) });
         }
     }

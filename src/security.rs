@@ -13,7 +13,12 @@ const ACCESS_FILE: &str = "security.toml";
 const AUDIT_FILE: &str = "security-audit.jsonl";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum LocalRole { Reader, Agent, Operator, Owner }
+pub enum LocalRole {
+    Reader,
+    Agent,
+    Operator,
+    Owner,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,14 +43,20 @@ impl LocalRole {
 pub fn current_os_principal() -> Result<String, String> {
     #[cfg(unix)]
     {
-        unsafe extern "C" { fn geteuid() -> u32; }
+        unsafe extern "C" {
+            fn geteuid() -> u32;
+        }
         let uid = unsafe { geteuid() };
         Ok(format!("uid:{uid}"))
     }
     #[cfg(windows)]
-    { windows_current_sid() }
+    {
+        windows_current_sid()
+    }
     #[cfg(not(any(unix, windows)))]
-    { Err("OS actor authentication is unsupported on this platform".into()) }
+    {
+        Err("OS actor authentication is unsupported on this platform".into())
+    }
 }
 
 pub fn actor_key(client_type: &str) -> Result<String, String> {
@@ -92,34 +103,44 @@ pub fn authorize_operation(root: &Path, operation: &str) -> Result<LocalRole, St
         .map_err(|error| format!("cannot read local security policy: {error}"))?;
     let config: AccessConfig = toml::from_str(&source)
         .map_err(|error| format!("local security policy is invalid: {error}"))?;
-    let role_text = config.principals.get(&principal)
+    let role_text = config
+        .principals
+        .get(&principal)
         .ok_or_else(|| format!("OS principal {principal} has no configured project role"))?;
     let role = LocalRole::parse(role_text)
         .ok_or_else(|| format!("OS principal {principal} has an unknown project role"))?;
-    let required = required_role(operation);
+    let required = required_role(operation).ok_or_else(|| {
+        format!("auth.operation_not_authorized: operation {operation} is not registered")
+    })?;
     if role < required {
-        return Err(format!("auth.permission_denied: role {role_text} cannot run {operation}"));
+        return Err(format!(
+            "auth.permission_denied: role {role_text} cannot run {operation}"
+        ));
     }
     Ok(role)
 }
 
-pub fn record_denial(root: &Path, operation: &str, message: &str) {
-    let Ok(actor) = actor_key("api") else { return; };
+pub fn record_denial(root: &Path, client_type: &str, operation: &str, message: &str) {
+    let Ok(actor) = actor_key(client_type) else {
+        return;
+    };
     let path = root.join(PRIVATE_DIR).join(AUDIT_FILE);
     let record = serde_json::json!({
         "actor": actor,
-        "client_type": "api",
+        "client_type": client_type,
         "operation": operation,
         "outcome": "denied",
         "occurred_at": chrono::Utc::now().to_rfc3339(),
         "reason": message
     });
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else { return; };
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
     let _ = writeln!(file, "{}", record);
     let _ = file.sync_data();
 }
 
-fn required_role(operation: &str) -> LocalRole {
+fn required_role(operation: &str) -> Option<LocalRole> {
     if matches!(
         operation,
         "api.capabilities"
@@ -149,18 +170,25 @@ fn required_role(operation: &str) -> LocalRole {
             | "region.status"
             | "holidays.status"
     ) {
-        return LocalRole::Reader;
+        return Some(LocalRole::Reader);
     }
-    if matches!(operation, "holidays.refresh") {
-        return LocalRole::Operator;
+    if matches!(operation, "holidays.refresh" | "region.set") {
+        return Some(LocalRole::Operator);
     }
     if matches!(
         operation,
-        "store.init" | "store.migrate" | "store.snapshot" | "store.snapshot.restore"
-    ) || operation.starts_with("sink.") || operation.starts_with("security.") {
-        return LocalRole::Owner;
+        "store.init"
+            | "store.migrate"
+            | "store.snapshot"
+            | "store.snapshot.restore"
+            | "security.role.set"
+    ) {
+        return Some(LocalRole::Owner);
     }
-    LocalRole::Agent
+    if crate::api::is_registered_operation(operation) {
+        return Some(LocalRole::Agent);
+    }
+    None
 }
 
 fn ensure_access_file(directory: &Path) -> Result<(), String> {
@@ -175,9 +203,13 @@ fn ensure_access_file(directory: &Path) -> Result<(), String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let principal = current_os_principal()?;
             let contents = format!("[principals]\n\"{principal}\" = \"owner\"\n");
-            let mut file = OpenOptions::new().write(true).create_new(true).open(&path)
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
                 .map_err(|error| format!("cannot create local security policy: {error}"))?;
-            file.write_all(contents.as_bytes()).map_err(|error| error.to_string())?;
+            file.write_all(contents.as_bytes())
+                .map_err(|error| error.to_string())?;
             file.sync_all().map_err(|error| error.to_string())?;
             Ok(())
         }
@@ -199,19 +231,27 @@ fn reject_link_if_present(path: &Path) -> Result<(), String> {
 
 #[cfg(unix)]
 fn set_restrictive_umask() -> Result<(), String> {
-    unsafe extern "C" { fn umask(mask: u32) -> u32; }
-    unsafe { umask(0o077); }
+    unsafe extern "C" {
+        fn umask(mask: u32) -> u32;
+    }
+    unsafe {
+        umask(0o077);
+    }
     Ok(())
 }
 #[cfg(windows)]
-fn set_restrictive_umask() -> Result<(), String> { Ok(()) }
+fn set_restrictive_umask() -> Result<(), String> {
+    Ok(())
+}
 #[cfg(not(any(unix, windows)))]
 fn set_restrictive_umask() -> Result<(), String> {
     Err("owner-only private storage is unsupported on this platform".into())
 }
 
 #[cfg(unix)]
-fn is_link_or_reparse(metadata: &fs::Metadata) -> bool { metadata.file_type().is_symlink() }
+fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
 #[cfg(windows)]
 fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -220,7 +260,9 @@ fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
 
 #[cfg(unix)]
 fn secure_tree(directory: &Path) -> Result<(), String> {
-    unsafe extern "C" { fn geteuid() -> u32; }
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
     let owner = unsafe { geteuid() };
     secure_unix_path(directory, owner)
 }
@@ -249,7 +291,10 @@ fn secure_unix_path(path: &Path, owner: u32) -> Result<(), String> {
         }
         Ok(())
     } else if metadata.is_file() {
-        let is_hook = path.parent().and_then(Path::file_name).is_some_and(|name| name == "hooks");
+        let is_hook = path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "hooks");
         let mode = if is_hook { 0o700 } else { 0o600 };
         fs::set_permissions(path, fs::Permissions::from_mode(mode))
             .map_err(|error| format!("cannot set owner-only file permissions: {error}"))?;
@@ -264,18 +309,26 @@ fn secure_unix_path(path: &Path, owner: u32) -> Result<(), String> {
 
 #[cfg(windows)]
 fn current_windows_sid() -> Result<String, String> {
-    let system_root = std::env::var_os("SystemRoot")
-        .ok_or_else(|| "SystemRoot is unavailable".to_string())?;
-    let executable = PathBuf::from(system_root).join("System32").join("whoami.exe");
+    let system_root =
+        std::env::var_os("SystemRoot").ok_or_else(|| "SystemRoot is unavailable".to_string())?;
+    let executable = PathBuf::from(system_root)
+        .join("System32")
+        .join("whoami.exe");
     if !executable.is_absolute() || !executable.is_file() {
         return Err("cannot locate the system whoami.exe executable".into());
     }
-    let output = Command::new(executable).args(["/user", "/fo", "csv", "/nh"]).output()
+    let output = Command::new(executable)
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
         .map_err(|error| format!("cannot query current Windows SID: {error}"))?;
-    if !output.status.success() { return Err("Windows identity query failed".into()); }
+    if !output.status.success() {
+        return Err("Windows identity query failed".into());
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout.split(|ch: char| ch == ',' || ch == '"' || ch == '\r' || ch == '\n')
-        .map(str::trim).find(|value| value.starts_with("S-1-"))
+    stdout
+        .split(|ch: char| ch == ',' || ch == '"' || ch == '\r' || ch == '\n')
+        .map(str::trim)
+        .find(|value| value.starts_with("S-1-"))
         .map(str::to_owned)
         .ok_or_else(|| "Windows identity query did not return a SID".into())
 }
@@ -284,17 +337,23 @@ fn current_windows_sid() -> Result<String, String> {
 fn secure_tree(directory: &Path) -> Result<(), String> {
     reject_reparse_tree(directory)?;
     let sid = current_windows_sid()?;
-    let system_root = std::env::var_os("SystemRoot")
-        .ok_or_else(|| "SystemRoot is unavailable".to_string())?;
-    let icacls = PathBuf::from(system_root).join("System32").join("icacls.exe");
+    let system_root =
+        std::env::var_os("SystemRoot").ok_or_else(|| "SystemRoot is unavailable".to_string())?;
+    let icacls = PathBuf::from(system_root)
+        .join("System32")
+        .join("icacls.exe");
     if !icacls.is_absolute() || !icacls.is_file() {
         return Err("cannot locate the system icacls.exe executable".into());
     }
     for broad in ["*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545", "*S-1-5-32-544"] {
-        let output = Command::new(&icacls).arg(directory)
-            .args(["/inheritance:r", "/remove:g", broad, "/T", "/C"]).output()
+        let output = Command::new(&icacls)
+            .arg(directory)
+            .args(["/inheritance:r", "/remove:g", broad, "/T", "/C"])
+            .output()
             .map_err(|error| format!("cannot remove broad Windows ACL: {error}"))?;
-        if !output.status.success() { return Err(format!("cannot remove broad Windows ACL ({broad})")); }
+        if !output.status.success() {
+            return Err(format!("cannot remove broad Windows ACL ({broad})"));
+        }
     }
     let user_grant = format!("*{sid}:(OI)(CI)F");
     let system_grant = "*S-1-5-18:(OI)(CI)F";
