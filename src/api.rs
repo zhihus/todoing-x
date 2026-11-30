@@ -673,9 +673,51 @@ const API_OPERATIONS: &[&str] = &[
     "task.commit.finalize",
 ];
 
+const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
+    "store.migrate",
+    "store.snapshot",
+    "store.snapshot.restore",
+    "task.temporal.set",
+    "alarm.create",
+    "alarm.update",
+    "delivery.retry",
+    "calendar.event.create",
+    "calendar.event.update",
+    "calendar.event.cancel",
+    "recurrence.series.create",
+    "recurrence.series.expand",
+    "recurrence.series.edit.commit",
+    "recurrence.occurrence.exclude",
+    "recurrence.occurrence.override",
+    "recurrence.occurrence.status.set",
+    "task.create",
+    "task.archive",
+    "task.restore",
+    "task.update",
+    "task.status.set",
+    "task.complete",
+    "task.cancel",
+    "task.reopen",
+    "task.label.add",
+    "task.label.remove",
+    "task.commit.add",
+    "task.dependency.add",
+    "task.dependency.remove",
+    "task.version.approve",
+    "task.lock.acquire",
+    "task.lock.heartbeat",
+    "task.lock.release",
+    "task.lock.recover",
+    "task.external-ref.add",
+    "task.external-ref.remove",
+    "task.review.add",
+    "task.commit.finalize",
+];
+
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if request.request_id.is_none()
         || request.operation == "store.init"
+        || !API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         || request.api_version != 1
         || request.request_id.as_ref().is_some_and(|value| value.is_empty() || value.len() > 128)
         || ProjectId::new(request.project_id.clone()).is_err()
@@ -3570,6 +3612,7 @@ mod tests {
         let schema_operations = schema["properties"]["operation"]["enum"].as_array().unwrap()
             .iter().map(|value| value.as_str().unwrap()).collect::<Vec<_>>();
         assert_eq!(schema_operations.as_slice(), API_OPERATIONS);
+        assert!(API_IDEMPOTENT_WRITE_OPERATIONS.iter().all(|operation| API_OPERATIONS.contains(operation)));
 
         let root = setup_project();
         let mut seen = HashSet::new();
