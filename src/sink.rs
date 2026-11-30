@@ -723,6 +723,28 @@ fn truncate(value: &str, max_bytes: usize) -> String {
 }
 
 #[cfg(test)]
+    #[test]
+    fn sink_request_serializes_fallback_kind_and_parent_failure() {
+        let request = SinkRequest {
+            protocol_version: 1,
+            kind: "fallback_notice".into(),
+            parent_delivery_id: Some("primary-1".into()),
+            failure_code: Some("primary_timeout".into()),
+            delivery_id: "fallback-1".into(),
+            idempotency_key: "fallback-key".into(),
+            alarm_id: "alarm-1".into(),
+            occurrence_id: None,
+            recipient_key: "recipient-1".into(),
+            scheduled_at: "2026-01-01T10:00:00Z".into(),
+            recipient_snapshot: serde_json::json!({"sink_id":"secondary"}),
+        };
+        let value = serde_json::to_value(request).unwrap();
+        assert_eq!(value["kind"], "fallback_notice");
+        assert_eq!(value["parent_delivery_id"], "primary-1");
+        assert_eq!(value["failure_code"], "primary_timeout");
+    }
+
+
 mod tests {
     use super::*;
 

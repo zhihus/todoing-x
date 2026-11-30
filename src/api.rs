@@ -3267,6 +3267,38 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
 }
 
 #[cfg(test)]
+    #[test]
+    fn fallback_snapshot_requires_distinct_one_hop_sink_configuration() {
+        assert!(valid_fallback_snapshot(&json!({
+            "sink_id": "primary",
+            "fallback": {
+                "sink_id": "secondary",
+                "recipient_snapshot": {"sink_id": "secondary", "chat_id": "42"}
+            }
+        })));
+        assert!(!valid_fallback_snapshot(&json!({
+            "sink_id": "primary",
+            "fallback": {
+                "sink_id": "primary",
+                "recipient_snapshot": {"sink_id": "primary"}
+            }
+        })));
+        assert!(!valid_fallback_snapshot(&json!({
+            "sink_id": "primary",
+            "fallback": {
+                "sink_id": "secondary",
+                "recipient_snapshot": {
+                    "sink_id": "secondary",
+                    "fallback": {
+                        "sink_id": "tertiary",
+                        "recipient_snapshot": {"sink_id": "tertiary"}
+                    }
+                }
+            }
+        })));
+    }
+
+
 mod tests {
     use super::*;
     use std::fs;

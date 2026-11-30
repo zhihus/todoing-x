@@ -730,6 +730,169 @@ mod tests {
     }
 
     #[test]
+    fn fallback_is_enqueued_only_after_terminal_failure_and_never_recurses() {
+        let store = store_with_deliveries(1);
+        let primary_snapshot = serde_json::json!({
+            "sink_id": "primary",
+            "address": "primary@example.test",
+            "fallback": {
+                "sink_id": "secondary",
+                "recipient_snapshot": {
+                    "sink_id": "secondary",
+                    "chat_id": "room-42"
+                }
+            }
+        });
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "UPDATE deliveries SET recipient_snapshot_json=?1 WHERE delivery_id='delivery-0'",
+                [primary_snapshot.to_string()],
+            )
+            .unwrap();
+        let now = instant("2026-01-01T10:00:00Z");
+        let primary = store
+            .claim_due_deliveries(now, 1, Duration::from_secs(60))
+            .unwrap()
+            .claimed
+            .remove(0);
+
+        let transient = store
+            .fail_delivery_claim(
+                &primary,
+                now + chrono::Duration::seconds(1),
+                DeliveryFailureClassification::Transient,
+                "primary_timeout",
+                "primary sink timed out",
+            )
+            .unwrap();
+        assert_eq!(transient.status.as_deref(), Some("pending"));
+        let no_fallback: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM deliveries WHERE delivery_kind='fallback_notice'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(no_fallback, 0);
+
+        let retried = store
+            .claim_due_deliveries(
+                now + chrono::Duration::seconds(61),
+                1,
+                Duration::from_secs(60),
+            )
+            .unwrap()
+            .claimed
+            .remove(0);
+        assert_eq!(retried.delivery_kind, "reminder");
+        assert_eq!(retried.attempt_count, 2);
+        let terminal = store
+            .fail_delivery_claim(
+                &retried,
+                now + chrono::Duration::seconds(62),
+                DeliveryFailureClassification::Permanent,
+                "primary_rejected",
+                "primary sink rejected the request",
+            )
+            .unwrap();
+        assert_eq!(terminal.status.as_deref(), Some("failed"));
+
+        store
+            .connection()
+            .unwrap()
+            .execute("UPDATE alarms SET enabled=0 WHERE alarm_id='alarm-1'", [])
+            .unwrap();
+        let fallback = store
+            .claim_due_deliveries(
+                now + chrono::Duration::seconds(63),
+                1,
+                Duration::from_secs(60),
+            )
+            .unwrap()
+            .claimed
+            .remove(0);
+        assert_eq!(fallback.delivery_kind, "fallback_notice");
+        assert_eq!(fallback.parent_delivery_id.as_deref(), Some("delivery-0"));
+        assert_eq!(fallback.failure_reason.as_deref(), Some("primary_rejected"));
+        let fallback_snapshot: Value =
+            serde_json::from_str(&fallback.recipient_snapshot_json).unwrap();
+        assert_eq!(fallback_snapshot["sink_id"], "secondary");
+        assert_eq!(fallback_snapshot["chat_id"], "room-42");
+        assert!(fallback_snapshot.get("fallback").is_none());
+        assert!(fallback.idempotency_key.starts_with("todoing:fallback:v1:"));
+
+        let stale_primary = store
+            .fail_delivery_claim(
+                &primary,
+                now + chrono::Duration::seconds(64),
+                DeliveryFailureClassification::Permanent,
+                "stale_primary",
+                "stale primary claim",
+            )
+            .unwrap();
+        assert!(!stale_primary.accepted);
+
+        let fallback_failure = store
+            .fail_delivery_claim(
+                &fallback,
+                now + chrono::Duration::seconds(64),
+                DeliveryFailureClassification::Permanent,
+                "fallback_rejected",
+                "fallback sink rejected the request",
+            )
+            .unwrap();
+        assert_eq!(fallback_failure.status.as_deref(), Some("failed"));
+        let connection = store.connection().unwrap();
+        let total: i64 = connection
+            .query_row("SELECT COUNT(*) FROM deliveries", [], |row| row.get(0))
+            .unwrap();
+        let fallback_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM deliveries WHERE delivery_kind='fallback_notice'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let attempts: i64 = connection
+            .query_row("SELECT COUNT(*) FROM delivery_attempts", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(fallback_count, 1);
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn terminal_failure_without_explicit_fallback_does_not_create_an_alternate_delivery() {
+        let store = store_with_deliveries(1);
+        let now = instant("2026-01-01T10:00:00Z");
+        let claim = store
+            .claim_due_deliveries(now, 1, Duration::from_secs(60))
+            .unwrap()
+            .claimed
+            .remove(0);
+        let result = store
+            .fail_delivery_claim(
+                &claim,
+                now + chrono::Duration::seconds(1),
+                DeliveryFailureClassification::Permanent,
+                "sink_rejected",
+                "no fallback configured",
+            )
+            .unwrap();
+        assert_eq!(result.status.as_deref(), Some("failed"));
+        let count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM deliveries", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
     fn transient_failures_follow_approved_backoff_and_preserve_identity() {
         let store = store_with_deliveries(1);
         let mut now = instant("2026-01-01T10:00:00Z");
