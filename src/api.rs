@@ -3848,6 +3848,16 @@ mod tests {
         let replayed = execute(first.clone(), root.path()).unwrap();
         assert_eq!(created, replayed);
 
+        let task_id = created["task"]["id"].as_i64().unwrap();
+        let mut second_operation = request(
+            "api-test-project",
+            "task.update",
+            json!({"task_id": task_id, "patch": {"title": "updated under same UUID"}}),
+        );
+        second_operation.request_id = first.request_id.clone();
+        let updated = execute(second_operation, root.path()).unwrap();
+        assert_eq!(updated["task"]["title"], "updated under same UUID");
+
         let store = Store::open(
             root.path(),
             Some(&ProjectId::new("api-test-project").unwrap()),
