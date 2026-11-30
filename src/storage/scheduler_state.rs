@@ -1,6 +1,6 @@
 use super::{Store, StoreError};
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -40,8 +40,7 @@ impl Store {
         })
     }
 
-    /// Advances the watermark using compare-and-swap. Missed rows and summaries must be
-    /// persisted in the same transaction in the full tick pipeline before this is called.
+    /// Advances the watermark using compare-and-swap; stale concurrent windows are rejected.
     pub fn commit_scheduler_tick(
         &self,
         expected_window_start: DateTime<Utc>,
