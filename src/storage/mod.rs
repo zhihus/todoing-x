@@ -25,8 +25,8 @@ pub use delivery_claim::{
 };
 pub use delivery_planner::DeliveryPlanResult;
 pub use error::StoreError;
-pub use recovery::{RecoveryBatch, RecoveryCommitResult};
 pub use lock::{Clock, LockGrant, SystemClock, TaskLockService};
+pub use recovery::{RecoveryBatch, RecoveryCommitResult};
 pub use scheduler_state::SchedulerWindow;
 pub use store::{
     IntegrityReport, RestoreReport, SnapshotReport, SnapshotVerificationReport, Store,

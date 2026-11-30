@@ -246,7 +246,10 @@ mod tests {
             .iter()
             .find(|batch| batch.recipient_key == "r1")
             .unwrap();
-        assert_eq!(r1_batch.recipient_snapshot_json, r#"{"sink_id":"local-new"}"#);
+        assert_eq!(
+            r1_batch.recipient_snapshot_json,
+            r#"{"sink_id":"local-new"}"#
+        );
         let connection = store.connection().unwrap();
         let audited: i64 = connection
             .query_row(
