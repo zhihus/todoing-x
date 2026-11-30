@@ -101,7 +101,7 @@ The response MUST include effective maximum, occupied count, remaining capacity,
 
 The response MUST NOT expose execution secrets, lock tokens, secret hashes, actor IDs, credentials, task descriptions, or unrelated task data.
 
-The operation MUST NOT create, renew, or release a reservation. All returned fields MUST describe one consistent SQLite read snapshot.
+The operation MUST NOT create, renew, or release a reservation. All returned fields MUST describe one consistent SQLite read snapshot. If the canonical config fingerprint does not match the committed effective setting, the operation MUST return config_invalid rather than report potentially misleading capacity.
 
 #### Scenario: Empty store capacity query
 
@@ -115,6 +115,12 @@ The operation MUST NOT create, renew, or release a reservation. All returned fie
 - **WHEN** a client queries a store with active reservations
 - **THEN** Todoing returns the occupied and remaining counts
 - **AND** identifies active execution IDs and task IDs without exposing secrets
+
+#### Scenario: Capacity query sees inconsistent configuration
+
+- **WHEN** the current config fingerprint differs from the committed fingerprint
+- **THEN** Todoing returns config_invalid
+- **AND** does not guess which capacity value is authoritative
 
 ### Requirement: Atomic execution admission
 
@@ -224,7 +230,7 @@ Generic task-lock heartbeat, release, and recovery MUST NOT manage an execution-
 
 ### Requirement: Configuration changes are serialized with admission
 
-Todoing MUST expose store.execution-config.set as the supported way to change the effective capacity setting. The operation MUST validate a positive integer and acquire the same SQLite write boundary as execution admission. It MUST atomically publish the setting to .todoing/config.toml before releasing that boundary. Admission MUST read the setting only after acquiring the boundary. External edits to this setting MUST NOT be silently adopted; Todoing MUST report config_invalid until the discrepancy is reconciled through the supported operation.
+Todoing MUST expose store.execution-config.set as the supported way to change the effective capacity setting. The operation MUST validate a positive integer and acquire the same SQLite write boundary as execution admission. It MUST publish the setting to .todoing/config.toml and update the committed SQLite fingerprint/value while holding that boundary. Because the filesystem and SQLite cannot share one atomic transaction, any crash-created mismatch MUST fail closed as config_invalid. Admission and capacity discovery MUST verify the fingerprint. External edits MUST NOT be silently adopted; the supported setter MUST reconcile the file and database.
 
 Lowering the limit MUST NOT terminate or revoke existing executions. New admissions MUST be refused until occupancy is below the new limit.
 
@@ -246,6 +252,32 @@ Lowering the limit MUST NOT terminate or revoke existing executions. New admissi
 - **WHEN** the configured value differs from the last Todoing-managed value
 - **THEN** Todoing does not silently use the external edit
 - **AND** returns config_invalid until the value is reconciled through store.execution-config.set
+
+### Requirement: Reservation state and external worker safety
+
+Every admitted reservation MUST begin in the active state and consume one slot. Only released and aborted are terminal states and neither consumes capacity. Lease expiry MUST NOT make a reservation terminal or free its slot. Recovery MUST keep the reservation active and transfer ownership without increasing occupancy. A terminal reservation MUST NOT be reactivated; a new execution requires a new execution ID and admission.
+
+Todoing grants admission but does not launch, supervise, or terminate arbitrary external worker processes. Operator takeover without the previous secret and operator abort MUST require interactive confirmation that the former worker has stopped. Todoing MUST NOT claim that it killed the worker. Fencing protects Todoing state only and does not guarantee prevention of external side effects.
+
+#### Scenario: Lease expires
+
+- **WHEN** an active reservation passes its lease expiry
+- **THEN** it remains active and consumes one slot
+- **AND** the slot is not reused until successful recovery or abort
+
+#### Scenario: Reservation is released or aborted
+
+- **WHEN** an owner releases an execution or an operator confirms abort after stopping the worker
+- **THEN** the reservation enters a terminal state
+- **AND** its slot becomes available
+- **AND** the reservation cannot be reactivated
+
+#### Scenario: Operator abort cannot kill a worker
+
+- **WHEN** an operator invokes abort
+- **THEN** the CLI requires confirmation that the external worker has stopped
+- **AND** Todoing records the operator's confirmation
+- **AND** Todoing does not claim to terminate the process
 
 ### Requirement: No alternate execution path bypasses admission
 
