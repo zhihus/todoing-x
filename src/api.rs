@@ -717,13 +717,17 @@ const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
 fn valid_mutation_request_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 36
-        || ![8, 13, 18, 23].into_iter().all(|index| bytes[index] == b'-')
+        || ![8, 13, 18, 23]
+            .into_iter()
+            .all(|index| bytes[index] == b'-')
     {
         return false;
     }
-    if !bytes.iter().enumerate().all(|(index, byte)| {
-        [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit()
-    }) {
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit())
+    {
         return false;
     }
     matches!(bytes[14], b'4' | b'7')
@@ -732,7 +736,10 @@ fn valid_mutation_request_id(value: &str) -> bool {
 
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
-        && !request.request_id.as_deref().is_some_and(valid_mutation_request_id)
+        && !request
+            .request_id
+            .as_deref()
+            .is_some_and(valid_mutation_request_id)
     {
         return Err(ApiError {
             code: "invalid_request",
@@ -3664,8 +3671,7 @@ mod tests {
     }
 
     fn request(project_id: &str, operation: &str, args: Value) -> Request {
-        static NEXT_REQUEST_ID: std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(1);
+        static NEXT_REQUEST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let sequence = NEXT_REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Request {
             api_version: 1,
@@ -3748,7 +3754,12 @@ mod tests {
     #[test]
     fn mutating_api_requests_require_valid_uuid_v4_or_v7_before_mutation() {
         let root = setup_project();
-        for request_id in [None, Some("not-a-uuid"), Some("00000000-0000-4000-7000-000000000001"), Some("00000000-0000-5000-8000-000000000001")] {
+        for request_id in [
+            None,
+            Some("not-a-uuid"),
+            Some("00000000-0000-4000-7000-000000000001"),
+            Some("00000000-0000-5000-8000-000000000001"),
+        ] {
             let mut mutation = request(
                 "api-test-project",
                 "task.create",
