@@ -609,8 +609,122 @@ fn store_error(error: StoreError) -> ApiError {
     }
 }
 
-#[rustfmt::skip]
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
+    if request.request_id.is_none()
+        || request.operation == "store.init"
+        || request.api_version != 1
+        || request.request_id.as_ref().is_some_and(|value| value.is_empty() || value.len() > 128)
+        || ProjectId::new(request.project_id.clone()).is_err()
+        || ActorId::new(request.actor_id.clone()).is_err()
+    {
+        return execute_once(request, root);
+    }
+
+    let project_id = ProjectId::new(request.project_id.clone()).map_err(|error| ApiError {
+        code: "invalid_request",
+        message: error.to_string(),
+        retryable: false,
+        details: json!({}),
+    })?;
+    let store = match Store::open(root, Some(&project_id)) {
+        Ok(store) => store,
+        Err(_) => return execute_once(request, root),
+    };
+    let request_id = request.request_id.as_deref().unwrap_or_default();
+    let canonical_request = serde_json::to_vec(&json!({
+        "api_version": request.api_version,
+        "project_id": request.project_id,
+        "actor_id": request.actor_id,
+        "operation": request.operation,
+        "args": request.args,
+        "lock_token": request.lock_token
+    })).map_err(|error| ApiError {
+        code: "internal_error",
+        message: format!("Cannot canonicalize API request: {error}"),
+        retryable: false,
+        details: json!({}),
+    })?;
+    let request_hash = hex::encode(Sha256::digest(&canonical_request));
+    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+
+    {
+        let mut connection = store.connection().map_err(store_error)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| store_error(error.into()))?;
+        let existing: Option<(String, String, Option<String>, String)> = transaction.query_row(
+            "SELECT request_hash,state,response_json,started_at
+             FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3",
+            rusqlite::params![request.project_id,request.actor_id,request_id],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))
+        ).optional().map_err(|error| store_error(error.into()))?;
+        if let Some((stored_hash,state,response_json,started_at)) = existing {
+            if stored_hash != request_hash {
+                return Err(ApiError {
+                    code: "idempotency_key_reused",
+                    message: "request_id was already used with a different request payload".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
+            }
+            if state == "completed" {
+                let response = response_json.ok_or_else(|| ApiError {
+                    code: "store_corrupt",
+                    message: "Completed API request has no stored response".into(),
+                    retryable: false,
+                    details: json!({}),
+                })?;
+                return serde_json::from_str(&response).map_err(|error| ApiError {
+                    code: "store_corrupt",
+                    message: format!("Stored API response is invalid JSON: {error}"),
+                    retryable: false,
+                    details: json!({}),
+                });
+            }
+            return Err(ApiError {
+                code: "request_in_progress",
+                message: "The request was accepted earlier and has no recorded final response".into(),
+                retryable: true,
+                details: json!({"started_at":started_at}),
+            });
+        }
+        transaction.execute(
+            "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
+             VALUES (?1,?2,?3,?4,'processing',?5)",
+            rusqlite::params![request.project_id,request.actor_id,request_id,request_hash,now],
+        ).map_err(|error| store_error(error.into()))?;
+        transaction.commit().map_err(|error| store_error(error.into()))?;
+    }
+
+    match execute_once(request, root) {
+        Ok(response) => {
+            let response_json = serde_json::to_string(&response).map_err(|error| ApiError {
+                code: "internal_error",
+                message: format!("Cannot persist API response: {error}"),
+                retryable: false,
+                details: json!({}),
+            })?;
+            let connection = store.connection().map_err(store_error)?;
+            connection.execute(
+                "UPDATE api_requests SET state='completed',response_json=?1,completed_at=?2
+                 WHERE project_id=?3 AND actor_id=?4 AND request_id=?5 AND state='processing'",
+                rusqlite::params![response_json,now,project_id.as_str(),request.actor_id,request_id],
+            ).map_err(|error| store_error(error.into()))?;
+            Ok(response)
+        }
+        Err(error) => {
+            let connection = store.connection().map_err(store_error)?;
+            connection.execute(
+                "DELETE FROM api_requests
+                 WHERE project_id=?1 AND actor_id=?2 AND request_id=?3 AND state='processing'",
+                rusqlite::params![project_id.as_str(),request.actor_id,request_id],
+            ).map_err(|storage_error| store_error(storage_error.into()))?;
+            Err(error)
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
     if request.api_version != 1 {
         return Err(ApiError {
             code: "unsupported_api_version",
@@ -3435,13 +3549,37 @@ mod tests {
     fn request(project_id: &str, operation: &str, args: Value) -> Request {
         Request {
             api_version: 1,
-            request_id: Some("test-request".into()),
+            request_id: None,
             project_id: project_id.into(),
             actor_id: "api-test-agent".into(),
             operation: operation.into(),
             args,
             lock_token: None,
         }
+    }
+
+    #[test]
+    fn request_idempotency_replays_success_and_rejects_payload_reuse() {
+        let root = setup_project();
+        let mut first = request("api-test-project","task.create",json!({
+            "title":"idempotent task","body":"created once"
+        }));
+        first.request_id = Some("create-once-1".into());
+        let created = execute(first.clone(),root.path()).unwrap();
+        let replayed = execute(first.clone(),root.path()).unwrap();
+        assert_eq!(created,replayed);
+
+        let store = Store::open(root.path(),Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
+        let count: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM tasks WHERE title='idempotent task'",
+            [],
+            |row| row.get(0)
+        ).unwrap();
+        assert_eq!(count,1);
+
+        first.args = json!({"title":"different payload","body":"must not run"});
+        let reused = execute(first,root.path()).unwrap_err();
+        assert_eq!(reused.code,"idempotency_key_reused");
     }
 
     #[test]
@@ -3545,7 +3683,7 @@ mod contract_tests {
     fn request(project_id: &str, operation: &str, args: Value) -> Request {
         Request {
             api_version: 1,
-            request_id: Some("contract-test".into()),
+            request_id: None,
             project_id: project_id.into(),
             actor_id: "contract-test-agent".into(),
             operation: operation.into(),
