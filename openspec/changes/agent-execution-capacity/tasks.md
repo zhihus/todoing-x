@@ -12,7 +12,9 @@
 - [ ] Add idempotent retry tests when an admission commits but its response is lost.
 - [ ] Add tests distinguishing capacity exhaustion from SQLite busy/timeout and proving bounded retry behavior.
 - [ ] Add consistent-snapshot tests for capacity limit, occupancy, free slots, and active execution details.
-- [ ] Add tests proving every CLI Agent task mutation path requires a valid execution lock/reservation, including when the task is otherwise unlocked.
+- [ ] Add tests proving every CLI/API execution-start path requires an execution reservation and no alternate status/API/CLI route bypasses admission.
+- [ ] Add tests proving ordinary task administration and metadata edits do not consume execution capacity.
+- [ ] Add tests proving generic task edit locks do not consume execution capacity.
 - [ ] Add lease expiry, recovery grace, fencing, stale-owner, release, heartbeat, and crash/restart accounting tests.
 - [ ] Add API v1 schema, stable error-code, CLI output, and backward-compatibility tests.
 - [ ] Add SQLite migration and rollback tests preserving existing data and lock generations.
@@ -27,8 +29,8 @@
 - [ ] Keep GUI authentication/session issuance and GUI request integration explicitly out of scope; document the follow-up integration contract.
 - [ ] Add the per-store capacity setting with effective default 1 and validation.
 - [ ] Add the generic read-only capacity query to API v1 (or the explicitly approved API version).
-- [ ] Implement atomic CLI Agent admission integrated with task-lock acquisition.
-- [ ] Require valid admitted execution ownership for all CLI Agent task mutations across API and CLI.
+- [ ] Implement an explicit atomic CLI execution-admission operation with a durable reservation distinct from generic task edit locks; coordinate a task lock in the same transaction only if execution requires it.
+- [ ] Require a valid execution reservation for every CLI/API path that starts or resumes execution; keep ordinary task administration under existing authorization and lock rules.
 - [ ] Add the stable `capacity_exceeded` response and update all API/CLI contracts.
 - [ ] Add additive SQLite/config migration only if required by the selected representation; preserve all existing data and lock/fencing state.
 - [ ] Update user and consumer documentation without introducing Manifest-specific behavior into Todoing.
