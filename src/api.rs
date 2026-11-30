@@ -3934,7 +3934,6 @@ mod tests {
         let canonical_request = serde_json::to_vec(&json!({
             "api_version": request.api_version,
             "project_id": request.project_id,
-            "actor_id": request.actor_id,
             "operation": request.operation,
             "args": request.args,
             "lock_token": request.lock_token
@@ -3946,10 +3945,11 @@ mod tests {
             Some(&ProjectId::new("api-test-project").unwrap()),
         )
         .unwrap();
+        let os_actor_id = os_actor_identity().unwrap();
         store.connection().unwrap().execute(
             "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
-             VALUES ('api-test-project','api-test-agent','task.create','00000000-0000-4000-8000-000000000101',?1,'processing','2026-01-01T00:00:00Z')",
-            [request_hash],
+             VALUES ('api-test-project',?1,'task.create','00000000-0000-4000-8000-000000000101',?2,'processing','2026-01-01T00:00:00Z')",
+            rusqlite::params![os_actor_id, request_hash],
         ).unwrap();
 
         let error = execute(request, root.path()).unwrap_err();
@@ -3967,6 +3967,39 @@ mod tests {
     }
 
     #[test]
+    fn request_idempotency_rejects_legacy_unscoped_keys_after_upgrade() {
+        let root = setup_project();
+        let mut request = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"must not run twice"}),
+        );
+        request.request_id = Some("00000000-0000-4000-8000-000000000103".into());
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        store.connection().unwrap().execute(
+            "INSERT INTO api_requests_legacy_v16(
+                project_id,actor_id,request_id,request_hash,state,response_json,started_at,completed_at
+             ) VALUES ('api-test-project','legacy-actor','00000000-0000-4000-8000-000000000103',
+                       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                       'completed','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')",
+            [],
+        ).unwrap();
+
+        let error = execute(request, root.path()).unwrap_err();
+        assert_eq!(error.code, "idempotency_key_legacy_scope");
+        let count: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM tasks WHERE title='must not run twice'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
     fn request_idempotency_replays_success_and_rejects_payload_reuse() {
         let root = setup_project();
         let mut first = request(
@@ -3978,7 +4011,9 @@ mod tests {
         );
         first.request_id = Some("00000000-0000-4000-8000-000000000102".into());
         let created = execute(first.clone(), root.path()).unwrap();
-        let replayed = execute(first.clone(), root.path()).unwrap();
+        let mut replay_claim = first.clone();
+        replay_claim.actor_id = "untrusted-other-actor".into();
+        let replayed = execute(replay_claim, root.path()).unwrap();
         assert_eq!(created, replayed);
 
         let task_id = created["task"]["id"].as_i64().unwrap();
