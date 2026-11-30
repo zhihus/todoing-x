@@ -140,6 +140,8 @@ impl Store {
         completed_at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
         let timestamp = completed_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let generation = i64::try_from(claim.claim_generation)
+            .map_err(|_| StoreError::InvalidMetadata("deliveries.claim_generation".into()))?;
         let connection = self.connection()?;
         let changed = connection.execute(
             "UPDATE deliveries
@@ -152,7 +154,7 @@ impl Store {
                 timestamp,
                 claim.delivery_id,
                 claim.claim_token,
-                claim.claim_generation
+                generation
             ],
         )?;
         Ok(changed == 1)
