@@ -64,24 +64,16 @@ impl Store {
         let mut result = DeliveryPlanResult::default();
         for alarm in alarms {
             if !alarm.enabled {
-                result.cancelled += cancel_pending(
-                    &transaction,
-                    &alarm.alarm_id,
-                    "alarm_disabled",
-                    &now_text,
-                )?;
+                result.cancelled +=
+                    cancel_pending(&transaction, &alarm.alarm_id, "alarm_disabled", &now_text)?;
                 continue;
             }
 
             let (source_active, sources) =
                 resolve_alarm_sources(&transaction, &alarm, default_timezone_id)?;
             if !source_active {
-                result.cancelled += cancel_pending(
-                    &transaction,
-                    &alarm.alarm_id,
-                    "source_inactive",
-                    &now_text,
-                )?;
+                result.cancelled +=
+                    cancel_pending(&transaction, &alarm.alarm_id, "source_inactive", &now_text)?;
                 continue;
             }
 
@@ -100,8 +92,7 @@ impl Store {
                 let Some(scheduled_at) = scheduled_at(&alarm, source)? else {
                     continue;
                 };
-                let scheduled_text =
-                    scheduled_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+                let scheduled_text = scheduled_at.to_rfc3339_opts(SecondsFormat::Micros, true);
                 for (recipient_key, recipient_snapshot_json) in &recipients {
                     let identity = format!(
                         "{}|{}|{}",
@@ -167,7 +158,8 @@ fn resolve_alarm_sources(
     default_timezone_id: &str,
 ) -> Result<(bool, Vec<SourceTimes>), StoreError> {
     if let Some(occurrence_id) = alarm.occurrence_id.as_deref() {
-        let sources = load_occurrences(transaction, None, Some(occurrence_id), default_timezone_id)?;
+        let sources =
+            load_occurrences(transaction, None, Some(occurrence_id), default_timezone_id)?;
         return Ok((!sources.is_empty(), sources));
     }
 
@@ -191,8 +183,16 @@ fn resolve_alarm_sources(
                 },
             )
             .optional()?;
-        let Some((outcome, archived_at, start_at, due_at, timezone_id, all_day, start_date, due_date)) =
-            task
+        let Some((
+            outcome,
+            archived_at,
+            start_at,
+            due_at,
+            timezone_id,
+            all_day,
+            start_date,
+            due_date,
+        )) = task
         else {
             return Ok((false, Vec::new()));
         };
@@ -392,8 +392,9 @@ fn resolve_bounds(
 fn resolve_date_boundary(value: &str, timezone_id: &str) -> Result<DateTime<Utc>, StoreError> {
     let date = NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .map_err(|error| StoreError::InvalidConfig(format!("invalid all-day date: {error}")))?;
-    let resolved = crate::timezone::resolve_local_datetime(timezone_id, date.and_time(NaiveTime::MIN))
-        .map_err(|error| StoreError::InvalidConfig(error.to_string()))?;
+    let resolved =
+        crate::timezone::resolve_local_datetime(timezone_id, date.and_time(NaiveTime::MIN))
+            .map_err(|error| StoreError::InvalidConfig(error.to_string()))?;
     parse_instant(&resolved.instant)
 }
 
@@ -405,11 +406,7 @@ fn parse_instant(value: &str) -> Result<DateTime<Utc>, StoreError> {
 
 fn scheduled_at(alarm: &Alarm, source: &SourceTimes) -> Result<Option<DateTime<Utc>>, StoreError> {
     if alarm.trigger_type == "absolute" {
-        return alarm
-            .trigger_at
-            .as_deref()
-            .map(parse_instant)
-            .transpose();
+        return alarm.trigger_at.as_deref().map(parse_instant).transpose();
     }
     let base = match alarm.trigger_type.as_str() {
         "before_start" => source.start,
@@ -445,7 +442,12 @@ mod tests {
             .with_timezone(&Utc)
     }
 
-    fn insert_event_and_alarm(store: &Store, trigger_type: &str, trigger_at: Option<&str>, offset: Option<i64>) {
+    fn insert_event_and_alarm(
+        store: &Store,
+        trigger_type: &str,
+        trigger_at: Option<&str>,
+        offset: Option<i64>,
+    ) {
         let connection = store.connection().unwrap();
         connection.execute(
             "INSERT INTO calendar_events(event_id,title,timezone_id,start_at,end_at,status,created_at,updated_at)
@@ -467,12 +469,7 @@ mod tests {
     #[test]
     fn absolute_alarm_planning_is_idempotent_and_copies_recipient_snapshot() {
         let store = store();
-        insert_event_and_alarm(
-            &store,
-            "absolute",
-            Some("2026-01-01T10:00:00+02:00"),
-            None,
-        );
+        insert_event_and_alarm(&store, "absolute", Some("2026-01-01T10:00:00+02:00"), None);
         let now = instant("2026-01-01T00:00:00Z");
         let first = store.plan_alarm_deliveries(now, "UTC").unwrap();
         assert_eq!(first.created, 1);
@@ -486,7 +483,10 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_eq!(parse_instant(&row.0).unwrap(), instant("2026-01-01T08:00:00Z"));
+        assert_eq!(
+            parse_instant(&row.0).unwrap(),
+            instant("2026-01-01T08:00:00Z")
+        );
         assert!(row.1.starts_with("todoing:v1:"));
         assert!(row.2.contains("one"));
     }
@@ -521,7 +521,10 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!(parse_instant(&row.0).unwrap(), instant("2026-01-01T10:50:00Z"));
+        assert_eq!(
+            parse_instant(&row.0).unwrap(),
+            instant("2026-01-01T10:50:00Z")
+        );
         assert!(row.1.contains("one"));
         assert!(!row.1.contains("two"));
     }
