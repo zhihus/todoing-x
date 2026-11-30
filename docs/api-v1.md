@@ -6,14 +6,14 @@ The JSON API accepts one request object per invocation.
 
 - `api_version`: required, exactly `1`.
 - `project_id`, `actor_id`, `operation`, `args`: required.
-- `request_id`: optional, 1–128 characters. Supply it to enable durable request de-duplication.
+- `request_id`: required for every mutating operation except `store.init` and `store.migrate`; MUST be UUIDv4 or UUIDv7. Optional for read-only operations.
 - `lock_token`: optional; required for owner-scoped task writes when a lock is held.
 
 The complete operation registry and envelope constraints are defined in [api-v1.schema.json](../schemas/api-v1.schema.json). Response envelopes are defined in [api-v1-response.schema.json](../schemas/api-v1-response.schema.json). Operation-specific argument objects are strict: unknown properties are rejected by the Rust request types.
 
 ## Request idempotency
 
-For initialized stores, mutating requests with a `request_id` are scoped by `project_id + actor_id + request_id`. Read-only operations are not cached; their `request_id` remains a correlation identifier.
+For initialized stores, mutating requests require UUIDv4/UUIDv7 `request_id`. Current implementation scopes the ledger by `project_id + actor_id + request_id`; operation and OS-authenticated actor scoping remain implementation gaps tracked in the active OpenSpec change. Read-only operations are not cached; their `request_id` remains a correlation identifier.
 
 - The first accepted request records a durable processing claim before executing.
 - A completed request with the same canonical payload replays its stored successful response.
@@ -21,7 +21,7 @@ For initialized stores, mutating requests with a `request_id` are scoped by `pro
 - A duplicate while the original request is processing returns retryable `request_in_progress`.
 - A request that returns an error keeps its processing claim. A corrected or deliberately retried operation must use a new request ID after the caller has checked whether the original attempt produced side effects.
 
-The processing claim is deliberately fail-closed. If the operation returns an error, or the process terminates after the claim is committed but before a final response is stored, the same request ID remains blocked with `request_in_progress`; the system will not blindly repeat a possibly completed mutation. This state requires operator investigation. The original error is returned to the first caller but is not cached for replay.
+The processing claim is deliberately fail-closed. The claim, domain mutation and cached response are currently persisted in separate transactions; this is a known conformance gap, not an atomicity guarantee. If the operation returns an error, or the process terminates after the claim is committed but before a final response is stored, the same request ID remains blocked with `request_in_progress`; the system will not blindly repeat a possibly completed mutation. This state requires operator investigation. The original error is returned to the first caller but is not cached for replay.
 
 `store.init` and `store.migrate` are bootstrap operations and are not recorded in the request ledger: `store.init` creates the ledger, while `store.migrate` can run before an initialized store exists. Both rely on their own atomic initialization/migration and backup protections.
 
@@ -58,4 +58,4 @@ A retry of a delivery that is already pending, sending, delivered or cancelled i
 
 ## Structured clarification
 
-Some successful operations can return `data.status = "needs_input"`. This is a normal successful response, not an API error. The caller must collect the requested missing or ambiguous information and submit a new request.
+Current implementation returns some clarifications as `data.status = "needs_input"`. This legacy shape is not the target contract: the active OpenSpec requirement specifies a top-level `status: "needs_input"` response with explicit option IDs/labels, context and `mutation_applied: false`. Until implemented, clients must treat the nested form as transitional.
