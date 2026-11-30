@@ -591,6 +591,40 @@ fn verify_rejects_migration_checksum_drift() {
 }
 
 #[test]
+fn open_rejects_checksum_drift_and_succeeds_after_checksum_repair() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    store
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE schema_migrations SET checksum = 'invalid' WHERE version = 4",
+            [],
+        )
+        .unwrap();
+
+    assert!(matches!(
+        Store::open(root.path(), None),
+        Err(StoreError::MigrationChecksumMismatch { version: 4 })
+    ));
+
+    let connection = Connection::open(store.database_path()).unwrap();
+    let expected = hex::encode(sha2::Sha256::digest(
+        include_str!("../../migrations/0004_calendar_recurrence_delivery.sql").as_bytes(),
+    ));
+    connection
+        .execute(
+            "UPDATE schema_migrations SET checksum = ?1 WHERE version = 4",
+            [expected],
+        )
+        .unwrap();
+    drop(connection);
+
+    let reopened = Store::open(root.path(), None).unwrap();
+    assert_eq!(reopened.verify().unwrap().schema_version, 15);
+}
+
+#[test]
 fn initial_migration_matches_the_documented_schema() {
     const DOCUMENTED: &str = include_str!("../../docs/architecture/sqlite-schema-v1.sql");
     const MIGRATION: &str = include_str!("../../migrations/0001_initial.sql");
@@ -1376,6 +1410,30 @@ fn failed_archive_schema_migration_rolls_back_all_ddl_and_version_changes() {
         |row| row.get(0),
     ).unwrap();
     assert_eq!(preserved_index, 1);
+
+    // A failed migration is restart-safe: after removing the conflicting object,
+    // a fresh open retries the migration from the unchanged v1 database.
+    let connection = Connection::open(&database_path).unwrap();
+    connection
+        .execute_batch("DROP INDEX idx_tasks_archive;")
+        .unwrap();
+    drop(connection);
+
+    let reopened = Store::open(
+        root.path(),
+        Some(&ProjectId::new("task-repository-tests").unwrap()),
+    )
+    .unwrap();
+    assert_eq!(reopened.verify().unwrap().schema_version, 15);
+    let migrated = reopened.connection().unwrap();
+    let archive_index: i64 = migrated
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_tasks_archive'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(archive_index, 1);
 }
 
 #[test]
