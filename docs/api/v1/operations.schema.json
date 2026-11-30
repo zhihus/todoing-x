@@ -898,7 +898,7 @@
             "recipients": {
               "type": "array",
               "items": {
-                "$ref": "/$defs/AlarmRecipientInput"
+                "$ref": "#/$defs/AlarmRecipientInput"
               }
             }
           },
@@ -1002,7 +1002,7 @@
             "recipients": {
               "type": "array",
               "items": {
-                "$ref": "/$defs/AlarmRecipientInput"
+                "$ref": "#/$defs/AlarmRecipientInput"
               }
             }
           },
@@ -1379,7 +1379,7 @@
             "participants": {
               "type": "array",
               "items": {
-                "$ref": "/$defs/EventParticipantInput"
+                "$ref": "#/$defs/EventParticipantInput"
               }
             }
           },
@@ -1477,7 +1477,7 @@
             "participants": {
               "type": "array",
               "items": {
-                "$ref": "/$defs/EventParticipantInput"
+                "$ref": "#/$defs/EventParticipantInput"
               }
             }
           },
@@ -2983,7 +2983,7 @@
               "type": "integer"
             },
             "patch": {
-              "$ref": "/$defs/UpdatePatch"
+              "$ref": "#/$defs/UpdatePatch"
             }
           },
           "required": [
