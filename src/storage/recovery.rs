@@ -95,7 +95,7 @@ impl Store {
                 self.project_id().as_str(),
                 start,
                 end,
-                recipient_key
+                recipient_key,
             );
             let digest = hex::encode(Sha256::digest(identity.as_bytes()));
             let batch_id = format!("r-{}", digest);
@@ -241,7 +241,11 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         assert_eq!(summaries.get("r1"), Some(&2));
         assert_eq!(summaries.get("r2"), Some(&1));
-        let r1_batch = result.batches.iter().find(|batch| batch.recipient_key == "r1").unwrap();
+        let r1_batch = result
+            .batches
+            .iter()
+            .find(|batch| batch.recipient_key == "r1")
+            .unwrap();
         assert_eq!(r1_batch.recipient_snapshot_json, r#"{"sink_id":"local-new"}"#);
         let connection = store.connection().unwrap();
         let audited: i64 = connection
@@ -252,7 +256,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!(audited, 3);
-        let statuses: i64 = connection.query_row("SELECT COUNT(*) FROM deliveries WHERE status='cancelled' AND missed_at IS NOT NULL", [], |row| row.get(0)).unwrap();
+        let statuses: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM deliveries WHERE status='cancelled' AND missed_at IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(statuses, 3);
     }
 
