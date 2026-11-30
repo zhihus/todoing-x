@@ -6462,7 +6462,7 @@ mod tests {
         .unwrap();
         assert_eq!(bounded["status"], "needs_input");
         assert_eq!(bounded["api_version"], 1);
-        assert!(bounded["request_id"].is_null());
+        assert!(bounded["request_id"].as_str().is_some());
         assert_eq!(bounded["context"]["series_id"], "series-edit-whole");
         assert_eq!(bounded["options"][0]["id"], "narrow_evaluation_window");
         assert_eq!(bounded["mutation_applied"], false);
