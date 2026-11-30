@@ -251,3 +251,22 @@ A clarification response MUST use top-level `status: "needs_input"` and include 
 #### Scenario: Discover complete capabilities
 - **WHEN** a client invokes api.capabilities
 - **THEN** the response includes required schema, security, version and limit metadata without secrets or privileged paths
+
+
+### Requirement: Authenticate local actors from the operating system
+
+The API request's `actor_id` field MUST remain accepted for v1 wire compatibility but MUST be treated as an untrusted client label. It MUST NOT authenticate an actor, determine authorization, or scope mutation idempotency. The local execution boundary MUST derive the principal from the current OS UID (Unix) or SID (Windows), and distinguish the local client type (CLI/API). Operation history and API idempotency records MUST use this derived principal. Replaying a request with the same project, client type, OS principal and request ID but a different caller-supplied actor label MUST replay the same result and MUST NOT apply a second mutation.
+
+#### Scenario: Caller attempts to spoof actor identity
+
+- **WHEN** two requests use the same request ID and payload but different caller-supplied actor_id labels under the same local OS principal
+- **THEN** the second request replays the original response
+- **AND** the operation history and idempotency ledger retain the OS-derived principal
+
+### Requirement: Enforce local project roles and fail closed
+
+The local project policy MUST assign Reader, Agent, Operator or Owner to an OS principal. Reader is read-only. Agent can perform ordinary task, calendar, recurrence and reminder operations. Operator additionally manages confirmed project region and holiday datasets. Owner manages store bootstrap/migration/snapshots and privileged sink/security/ACL policy. Unknown or unregistered operations MUST be denied; there MUST NOT be a default role grant for an unknown operation. Authorization denials MUST be appended to the private security audit with OS principal, client type, operation and timestamp.
+
+### Requirement: Protect local project storage with OS permissions
+
+The `.todoing` directory and all descendants MUST be protected from other local OS principals. Unix directories MUST use owner-only mode 0700 and regular files owner-only mode 0600 (owner-only executable hooks may use 0700). Windows MUST use a protected DACL granting Full Control only to the current OS SID and SYSTEM, with no inherited or additional principal ACEs. Symlinks and Windows reparse points MUST be rejected. Failure to establish or verify the security boundary MUST fail closed before opening the database or processing an API/CLI request.

@@ -245,3 +245,37 @@ A fallback delivery MUST be created only after the primary delivery reaches term
 - **WHEN** a fallback delivery reaches terminal failed state
 - **THEN** its failure is retained in history
 - **AND** no further delivery is created
+
+
+### Requirement: Enforce the complete sink v1 success response
+
+Every command and webhook adapter MUST use the same strict `todoing.sink.v1` response validator. A successful response MUST be a JSON object with `schema = todoing.sink.v1`, `accepted = true` and `classification = success`. A rejected response MUST have `accepted = false`, classification `transient` or `permanent`, and non-empty stable `error_code` and safe `message`. Empty command stdout, malformed JSON, unknown response fields and webhook 2xx without a valid response body MUST NOT be treated as acceptance.
+
+The request MUST include project, delivery and idempotency identities, attempt and cycle IDs, alarm/entity/occurrence identity, scheduled instant, IANA timezone, human-readable text, opaque recipient snapshot and creation timestamp. Request/response limits MUST be 256 KiB/64 KiB. Default command/webhook timeouts MUST be 30/15 seconds.
+
+#### Scenario: Command exits successfully without protocol output
+
+- **WHEN** a configured command exits with code zero but emits no stdout JSON
+- **THEN** the attempt is recorded as a permanent sink protocol failure
+- **AND** the delivery is not marked accepted
+
+#### Scenario: Webhook returns HTTP 2xx with malformed body
+
+- **WHEN** a webhook returns a successful HTTP status but the body is not a valid sink v1 response
+- **THEN** the attempt is recorded as a permanent sink protocol failure
+- **AND** the delivery is not marked accepted
+
+### Requirement: Apply busy policy during delivery planning
+
+A due alarm with `skip` policy MUST be recorded as skipped with timestamp and reason. A due alarm with `defer_until_free` MUST be scheduled at the end of the entire continuous busy interval, where overlapping and touching intervals are merged. The next tick MUST re-evaluate the interval and extend the deferred time if a new or extended busy interval touches it. The alarm's own source item MUST be excluded from this calculation.
+
+#### Scenario: Defer across touching busy intervals
+
+- **WHEN** a due reminder is inside one busy interval and another interval begins exactly at the first interval's end
+- **THEN** the reminder is deferred until the end of the merged continuous interval
+- **AND** no sink request is dispatched before that instant
+
+#### Scenario: Skip while busy
+
+- **WHEN** a due reminder uses `skip` policy and overlaps a busy interval
+- **THEN** the delivery history reports `status: skipped`, `skipped_at` and reason `busy_policy`

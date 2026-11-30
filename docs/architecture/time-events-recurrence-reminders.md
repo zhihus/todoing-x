@@ -469,3 +469,15 @@ Holiday data source: use Nager.Date Community API v4 as an explicit data-update 
 ## Source audit (2026-11-29)
 
 Current SQLite schema head is version 11 (migrations 0001–0011). Numbered upgrades are checksum-verified and protected by a verified SQLite Online Backup gate. The project includes timezone, region, calendar, recurrence, occurrence, holiday-cache and series-segment storage. The alarm/delivery/recovery/scheduler schema and runtime are not implemented. Migration crash/restart and checksum-mismatch recovery tests remain open. The JSON API accepts caller-supplied `actor_id` as audit attribution, not authentication. It is a local CLI/stdin interface, not a network service; explicit owner-only filesystem permissions and role authorization remain unimplemented and unverified.
+
+
+## Implementation status reconciliation — 2026-11-30
+
+The calendar/time/repetition baseline, holiday cache and one-shot delivery tick are present. The following cross-cutting corrections are now part of the implementation baseline:
+
+- Public-holiday-aware `WEEKDAYS` is connected to recurrence create, expand and series-edit preview. Local cache coverage is mandatory and fail-closed; refresh is explicit and offline during expansion.
+- Alarm busy policies are evaluated during planning: skip is persisted; defer moves to the end of the continuously merged busy interval and is re-evaluated by later ticks.
+- Command and webhook adapters share strict `todoing.sink.v1` response validation. HTTP 2xx/empty stdout is not an implicit success.
+- API/CLI audit identity comes from the current OS UID/SID, not the caller-supplied API `actor_id`. Local roles and private-store ACL checks are enforced at initialization/open/migration and entry points.
+
+These corrections do **not** close the remaining product work: automatic recurrence materialization in tick, explicit fallback outbox completion, recipient acknowledgement/completion/snooze/skip actions, complete API transaction/schema contract, migration recovery tests, and official subdivision/holiday coverage verification. See [time-events-technical-contracts.md](time-events-technical-contracts.md) and the OpenSpec checklist for the authoritative boundary.

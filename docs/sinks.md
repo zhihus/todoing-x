@@ -1,61 +1,88 @@
-# Sink adapters
+# External sink protocol
 
-Todoing tick reads the local-only .todoing/sinks.toml registry. The file is not tracked by Git. A recipient snapshot must contain a configured sink_id; there is no fallback to arbitrary commands or URLs.
+Todoing owns alarm scheduling, retry identity and delivery history. Message transports remain external. A configured command or webhook implements the versioned **`todoing.sink.v1`** contract.
 
-## Example
+## Request
 
-~~~toml
-version = 1
-allowed_executables = ["/opt/todoing/bin/notify"]
+Every delivery request is one JSON object with the following fields:
 
-[[sinks]]
-id = "notify-command"
-type = "exec"
-executable = "/opt/todoing/bin/notify"
-args = ["--protocol", "todoing.sink.v1"]
-timeout_seconds = 15
-enabled = true
+| Field | Meaning |
+|---|---|
+| `schema` | Exact protocol identifier: `todoing.sink.v1` |
+| `project_id` | Local Todoing project identity |
+| `delivery_id` | Stable logical delivery identity |
+| `idempotency_key` | Stable key reused for every retry of the logical delivery |
+| `attempt_number` | Attempt number in the current delivery cycle |
+| `cycle_id` | Stable identity of the automatic or manual retry cycle |
+| `kind` | `reminder`, `recovery_summary` or `fallback_notice` |
+| `parent_delivery_id` | Primary delivery ID for a fallback notice; otherwise null |
+| `failure_code` | Primary terminal failure code for a fallback notice; otherwise null |
+| `alarm_id` | Alarm configuration identity |
+| `entity_id` | Task, event, occurrence or recovery-batch identity |
+| `occurrence_id` | Recurrence occurrence identity when applicable; otherwise null |
+| `scheduled_at` | Original scheduled instant in RFC 3339 |
+| `timezone_id` | IANA timezone used for local interpretation |
+| `text` | Human-readable source text or recovery-summary text |
+| `recipient_key` | Opaque recipient identity |
+| `recipient_snapshot` | Immutable opaque routing snapshot |
+| `created_at` | Delivery record creation timestamp |
+| `payload` | Optional structured aggregate, used by recovery summaries |
 
-[sinks.environment]
-NOTIFY_TOKEN = "env:TODOING_NOTIFY_TOKEN"
+The recipient snapshot is routing data, not a credential store. Sink secrets are provided only through configured environment/secret references.
 
-[[sinks]]
-id = "operations-webhook"
-type = "webhook"
-url = "https://notify.example.com/todoing"
-allowed_hosts = ["notify.example.com"]
-timeout_seconds = 15
-enabled = true
+## Response
 
-[sinks.headers]
-Authorization = "env:TODOING_WEBHOOK_TOKEN"
-~~~
+The executable's **stdout** and every successful webhook HTTP response body MUST contain exactly one valid JSON response object. Empty stdout, malformed JSON, unknown fields, a missing schema, or an incompatible response MUST NOT be interpreted as success.
 
-Recipient snapshots are immutable per delivery, for example:
+Accepted response:
 
-~~~json
-{"sink_id":"notify-command","route":{"to":"operations"}}
-~~~
+```json
+{
+  "schema": "todoing.sink.v1",
+  "accepted": true,
+  "classification": "success"
+}
+```
 
-## Command protocol
+Rejected response:
 
-- The executable path must be absolute, regular, non-symlink and listed in allowed_executables.
-- Todoing starts the executable directly; it does not invoke a shell.
-- A version 1 JSON request is written to stdin. It contains the delivery ID, stable idempotency key, alarm/occurrence IDs, recipient key, scheduled time and recipient snapshot.
-- Exit code 0 with empty stdout means success. Otherwise stdout may contain a JSON response with outcome equal to success, transient_failure or permanent_failure.
-- Exit codes 64–69 are permanent failures; other non-zero exit codes and timeouts are transient.
-- Request and response sizes are bounded. Stderr is never copied into delivery diagnostics.
+```json
+{
+  "schema": "todoing.sink.v1",
+  "accepted": false,
+  "classification": "transient",
+  "error_code": "provider_unavailable",
+  "message": "The provider is temporarily unavailable"
+}
+```
 
-## Webhook protocol
+For a rejected response, `classification` MUST be `transient` or `permanent`; `error_code` and `message` MUST be non-empty. Diagnostics MUST be safe to persist: do not include tokens, credentials, private routing values or full request bodies.
 
-- HTTPS only; exact host allowlist is mandatory.
-- DNS results are pinned for the request. Private, loopback, link-local, multicast and reserved IP ranges are rejected.
-- Redirects and environment proxies are disabled. TLS certificate validation remains enabled.
-- 2xx is success, 429/5xx are transient failures, and other non-2xx statuses are permanent failures.
-- Sensitive headers must use env:NAME references. URL query strings and user-info are rejected.
+The adapter MUST persistently deduplicate successful deliveries by `idempotency_key`. A timeout or lost response can cause the same logical request to be retried. Exactly-once user-visible delivery therefore depends on the external adapter's durable deduplication.
 
-## Running
+## Executable adapter
 
-todoing tick --plan-only persists planned deliveries and advances the tick watermark without dispatching.
+- Executable path MUST be absolute and present in the configured allowlist.
+- Arguments are passed as a fixed argument array. Todoing does not invoke a shell.
+- The process receives the JSON request on stdin. Stdout is protocol-only; stderr is diagnostic.
+- The inherited environment is cleared. Only explicitly configured secret/environment references and required platform variables are passed.
+- Default timeout: **30 seconds**.
+- Maximum request: **256 KiB**. Maximum response: **64 KiB**.
+- Empty stdout is a protocol failure, not an implicit success.
 
-todoing tick plans, claims and dispatches due deliveries. If no sink registry exists, due rows remain pending and the command reports that dispatch was deferred. The default claim lease is 120 seconds; configured sink timeouts are capped at 60 seconds.
+## Webhook adapter
+
+- URL MUST use HTTPS and its hostname MUST exactly match the configured host allowlist.
+- DNS is resolved and every resolved destination is checked. Loopback, private, link-local, multicast, reserved and otherwise non-public IP destinations are rejected, including after DNS changes and on every request.
+- TLS certificate validation is required. Redirects are disabled by default.
+- Default timeout: **15 seconds**.
+- Maximum request: **256 KiB**. Maximum response: **64 KiB**.
+- A 2xx status is not sufficient: its body MUST pass the same `todoing.sink.v1` response validation.
+
+## Failure classification and retries
+
+Transient failures include network/connection/TLS failures, timeouts, HTTP 408/429 and HTTP 5xx. Other HTTP 4xx, invalid configuration and invalid recipients are permanent unless an adapter returns an explicit classification.
+
+The default retry schedule is 1, 5, 15 and 30 minutes, then 1, 2, 4, 8 and 16 hours. The initial attempt counts toward the maximum of 10 attempts per cycle. A manual retry creates a new audited cycle but retains the logical delivery ID and outbound idempotency key.
+
+An unknown sink ID, malformed response or protocol-version mismatch is a permanent protocol/configuration failure. A failed fallback remains terminal and MUST NOT spawn another fallback.

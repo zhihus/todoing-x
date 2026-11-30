@@ -332,3 +332,41 @@ Recovery summary outbox lifecycle:
 - Sink protocol v1 requests use `kind: recovery_summary` and carry the aggregate in the optional `payload` field, separate from the immutable `recipient_snapshot`. Existing reminder/fallback requests omit this field.
 
 - Recovery summary construction is bounded: SQLite aggregates by recipient, outbound summaries carry counts/reasons/window rather than an unbounded delivery-ID array, and individual missed delivery IDs remain in the audit table. Previously attempted deliveries are excluded from machine-unavailable summaries and retain their normal retry path.
+
+
+## Implementation reconciliation — 2026-11-30
+
+This section supersedes earlier implementation-status notes in this document. Architecture decisions remain normative; code status is determined by the current source and the Windows/Linux CI run for the current `develop` HEAD.
+
+### Holiday-aware recurrence
+- `WEEKDAYS` recurrence loads only the project's locally installed, immutable Nager.Date dataset. Tick does not call the external holiday service.
+- API recurrence creation, bounded expansion and series-edit preview use the local loader. Missing country/region/year coverage returns `needs_input` before mutation.
+- Multi-year windows require every year. The dataset version used by expansion is retained with the materialized occurrence.
+- For `COUNT`, holiday coverage starts at DTSTART because matching candidates before the requested query window consume the count.
+- A `needs_input` response releases the pending API idempotency reservation; the same request ID can be retried after the user installs the required local dataset.
+- **Not implemented:** automatic series expansion/materialization from `todoing tick`. Tick dispatches already-materialized occurrences only.
+
+### Busy delivery policies
+- `deliver_anyway` is the default.
+- `skip` records a terminal skipped outcome with `skipped_at` and reason `busy_policy`; the public delivery-history response reports `status: skipped`.
+- `defer_until_free` moves the scheduled delivery to the end of the continuous merged busy interval. Overlapping and touching intervals are merged; the next tick recalculates the interval and can extend the defer time.
+- The alarm's own source item is excluded from busy checks.
+- **Known contract limitation:** the current skip record stores the policy reason, not a durable list of every overlapping conflict reference. Do not describe that richer conflict audit as implemented.
+
+### Sink v1
+The authoritative request/response and transport limits are in [docs/sinks.md](../sinks.md). Both command and webhook paths validate the same response DTO. Empty command stdout or a webhook 2xx without a valid v1 JSON body is not success. Request/response limits are 256 KiB/64 KiB; default timeouts are 30 seconds for commands and 15 seconds for webhooks.
+
+### Local identity, roles and private storage
+- The caller-supplied API `actor_id` remains in the v1 envelope for compatibility but is untrusted attribution and is not used as an identity credential.
+- The audit/idempotency principal is derived from the executing OS account: UID on Unix, SID on Windows, namespaced by local client type.
+- Local project roles are Reader, Agent, Operator and Owner. Unknown operations fail closed; an unregistered operation does not receive a default Agent role.
+- Unix private storage uses owner-only directory/file modes (0700/0600). Windows private storage uses a protected DACL intended to grant Full Control only to the current SID and SYSTEM. Reparse points/symlinks are rejected.
+- Denials are appended to `.todoing/security-audit.jsonl`; successful domain mutations continue to use their existing append-only operation histories.
+- **Trust boundary:** processes running as the same OS user share that OS principal. This does not distinguish two agents running under one account and is not a network authentication service.
+
+### Remaining implementation boundaries
+- Explicit one-hop fallback outbox acceptance tests are not complete; a schema shape or serialized fallback request alone is not proof of end-to-end enqueue/dispatch.
+- Acknowledgement, completion, snooze and user skip actions are not complete.
+- Tick does not yet materialize future recurrence windows.
+- API idempotency still needs the full single-transaction mutation/response contract and complete per-operation schemas/structured `needs_input`.
+- Migration failure/restart/checksum-mismatch recovery and the official subdivision/holiday-coverage verification remain open.
