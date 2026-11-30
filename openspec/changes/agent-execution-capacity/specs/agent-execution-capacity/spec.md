@@ -1,6 +1,13 @@
-# CLI execution capacity
+# Spec Delta
 
-## Requirement: Trusted request origin
+## Purpose
+
+Define store-wide admission and lifecycle rules for concurrent Todoing CLI task execution, without limiting ordinary GUI task administration.
+
+## ADDED Requirements
+
+
+### Requirement: Trusted request origin
 
 Todoing MUST establish request origin in internal application context before processing request data. The context MUST be non-serializable and MUST NOT be populated from request fields.
 
@@ -27,7 +34,7 @@ Todoing MUST NOT infer origin from OS username, actor ID, environment variables,
 - **THEN** Todoing rejects it
 - **AND** creates no lock or execution reservation
 
-## Requirement: Store-wide CLI capacity
+### Requirement: Store-wide CLI capacity
 
 Todoing MUST enforce one aggregate concurrent execution limit per project-local store. The limit MUST apply to every CLI-origin execution regardless of actor ID, agent identity, or operating-system account.
 
@@ -59,7 +66,7 @@ The capacity limit MUST NOT apply to ordinary task administration, reading, meta
 - **THEN** Todoing rejects the configuration with a stable diagnostic
 - **AND** does not interpret the value as unlimited
 
-## Requirement: Execution has an explicit admission boundary
+### Requirement: Execution has an explicit admission boundary
 
 Execution MUST start only after the canonical agent.execution.acquire operation succeeds.
 
@@ -86,7 +93,7 @@ An ordinary task.lock.acquire MUST remain an edit lock and MUST NOT consume exec
 - **THEN** the operation follows ordinary task authorization and lock rules
 - **AND** is not rejected because execution capacity is full
 
-## Requirement: Read-only capacity discovery
+### Requirement: Read-only capacity discovery
 
 Todoing MUST expose the generic API operation agent.capacity.get, scoped to the current store selected by project_id.
 
@@ -109,7 +116,7 @@ The operation MUST NOT create, renew, or release a reservation. All returned fie
 - **THEN** Todoing returns the occupied and remaining counts
 - **AND** identifies active execution IDs and task IDs without exposing secrets
 
-## Requirement: Atomic execution admission
+### Requirement: Atomic execution admission
 
 Todoing MUST expose agent.execution.acquire as the only operation that starts a CLI execution.
 
@@ -148,7 +155,7 @@ A successful admission MUST be committed before the caller starts external work.
 - **WHEN** a request with untrusted_local origin attempts admission
 - **THEN** Todoing rejects it before creating any reservation or lock
 
-## Requirement: Idempotent admission
+### Requirement: Idempotent admission
 
 The client MUST generate and retain the execution ID and secret before sending the admission request. The secret is also the execution lock credential, so a lost response does not strand a server-generated token. Todoing MUST scope the idempotency record to the store and execution ID.
 
@@ -169,11 +176,11 @@ Secrets MUST be stored only as cryptographic hashes and MUST NOT appear in logs,
 - **THEN** Todoing returns execution_conflict
 - **AND** leaves the existing reservation unchanged
 
-## Requirement: Execution lifecycle and recovery
+### Requirement: Execution lifecycle and recovery
 
 Every admitted execution MUST remain counted until explicit release or abort. Heartbeat MUST renew the same execution reservation and associated lock lease. Expired reservations MUST continue to occupy capacity until explicit recovery or abort.
 
-Recovery MUST transfer the existing reservation, not create a second one, and MUST increment the fencing generation. A stale owner MUST NOT act after recovery.
+Recovery MUST transfer the existing reservation, not create a second one, and MUST increment the fencing generation. Operator takeover without the previous secret MUST require explicit confirmation that the former worker has stopped. A stale owner MUST NOT mutate Todoing state after recovery. Fencing does not stop arbitrary external side effects.
 
 Generic task-lock heartbeat, release, and recovery MUST NOT manage an execution-purpose lock. The caller must use agent.execution.recover to continue execution or the explicit operator-initiated agent.execution.abort operation to terminate it and free capacity.
 
@@ -197,7 +204,7 @@ Generic task-lock heartbeat, release, and recovery MUST NOT manage an execution-
 
 #### Scenario: Execution is recovered
 
-- **WHEN** the current owner proves possession of the execution secret, or an Operator explicitly confirms takeover through the dedicated CLI command, after the recovery grace period
+- **WHEN** the current owner proves possession of the execution secret after the recovery grace period, or an Operator confirms through the dedicated CLI command that the former worker has stopped
 - **THEN** the same reservation is transferred
 - **AND** its fencing generation is incremented
 - **AND** occupied capacity does not increase
@@ -205,16 +212,17 @@ Generic task-lock heartbeat, release, and recovery MUST NOT manage an execution-
 #### Scenario: Operator aborts abandoned execution
 
 - **WHEN** an Operator explicitly confirms abort through the dedicated CLI command
-- **THEN** the reservation and associated lock are released atomically
+- **THEN** Todoing records the execution as aborted and releases the reservation and associated lock atomically
 - **AND** the slot becomes available
-- **AND** the abort is recorded in history
+- **AND** the operator's confirmation that the external worker has stopped is recorded in history
+- **AND** Todoing does not claim that it killed the external process
 
 #### Scenario: Stale owner attempts to act
 
 - **WHEN** a former owner attempts heartbeat, mutation, release, or reuse after recovery
 - **THEN** Todoing rejects the stale operation
 
-## Requirement: Configuration changes are serialized with admission
+### Requirement: Configuration changes are serialized with admission
 
 Todoing MUST expose store.execution-config.set as the supported way to change the effective capacity setting. The operation MUST validate a positive integer and acquire the same SQLite write boundary as execution admission. It MUST atomically publish the setting to .todoing/config.toml before releasing that boundary. Admission MUST read the setting only after acquiring the boundary. External edits to this setting MUST NOT be silently adopted; Todoing MUST report config_invalid until the discrepancy is reconciled through the supported operation.
 
@@ -239,7 +247,7 @@ Lowering the limit MUST NOT terminate or revoke existing executions. New admissi
 - **THEN** Todoing does not silently use the external edit
 - **AND** returns config_invalid until the value is reconciled through store.execution-config.set
 
-## Requirement: No alternate execution path bypasses admission
+### Requirement: No alternate execution path bypasses admission
 
 No CLI command, API operation, direct status transition, or lower-level service path may start or resume an execution without a valid execution reservation.
 
@@ -258,7 +266,7 @@ All execution-start paths MUST call the same admission service. Ordinary task ad
 - **THEN** the operation remains governed by existing authorization and lock rules
 - **AND** consumes no execution capacity
 
-## Requirement: Explicit refusal and transient contention
+### Requirement: Explicit refusal and transient contention
 
 Capacity exhaustion MUST return the stable error capacity_exceeded, including effective maximum, occupied count, zero available slots, and blocking task IDs. The response MUST state that the requested execution was not started and MUST NOT expose secrets.
 
@@ -278,7 +286,7 @@ SQLite busy/timeout MUST return a distinct retryable store-busy error. Retries M
 - **AND** does not report capacity exhaustion
 - **AND** creates no reservation
 
-## Requirement: Additive API and migration compatibility
+### Requirement: Additive API and migration compatibility
 
 The new operations MUST be added compatibly to API v1 with these contracts: agent.capacity.get accepts no arguments; store.execution-config.set accepts a positive integer max_concurrent; agent.execution.acquire accepts task_id, execution_id, and execution_secret; heartbeat and release accept execution_id, execution_secret, and fencing_generation; recover accepts execution_id, previous_secret (unless operator-confirmed), new_secret, and fencing_generation; abort accepts execution_id and requires internal operator-confirmation context. Request and response envelopes MUST remain unchanged. Operation lists, JSON schemas, error enums, CLI output, and API documentation MUST be updated together.
 
@@ -295,7 +303,7 @@ The SQLite migration MUST be additive and preserve existing tasks, versions, his
 - **THEN** all existing data and lock state are preserved
 - **AND** its effective execution maximum is 1 unless configured otherwise
 
-## Requirement: GUI execution integration is deferred
+### Requirement: GUI execution integration is deferred
 
 This change MUST NOT implement GUI authentication, browser-session issuance, or GUI execution admission.
 
