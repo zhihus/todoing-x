@@ -108,6 +108,8 @@ enum Commands {
     InternalHook(InternalHookArgs),
     #[command(about = "Process one JSON API v1 request from stdin.")]
     Api,
+    #[command(about = "Plan and dispatch due alarm deliveries.")]
+    Tick(TickArgs),
     #[command(about = "Start the embedded Kanban UI on a loopback port.")]
     Ui(UiArgs),
 }
@@ -121,6 +123,20 @@ struct UiArgs {
         help = "Loopback port to listen on"
     )]
     port: u16,
+}
+
+#[derive(Args)]
+struct TickArgs {
+    #[arg(long, default_value_t = 100, help = "Maximum deliveries claimed in one run")]
+    limit: usize,
+    #[arg(
+        long = "lease-seconds",
+        default_value_t = 120,
+        help = "Delivery claim lease duration"
+    )]
+    lease_seconds: u64,
+    #[arg(long, help = "Plan and persist deliveries without dispatching them")]
+    plan_only: bool,
 }
 
 #[derive(Args)]
@@ -983,7 +999,8 @@ fn run_legacy(cli: Cli) {
         | Some(Commands::Snapshot(_))
         | Some(Commands::SnapshotVerify(_))
         | Some(Commands::SnapshotRestore(_))
-        | Some(Commands::Ui(_)) => fail(
+        | Some(Commands::Ui(_))
+        | Some(Commands::Tick(_)) => fail(
             "This command requires the SQLite store. Run 'todoing migrate --project-id <id>' first.",
         ),
         None => {}
@@ -2009,6 +2026,34 @@ fn run_sqlite(cli: Cli) {
                 "SQLite integrity check passed.",
             );
         }
+        Some(Commands::Tick(args)) => {
+            let report = scheduler::run_tick(
+                &context.store,
+                &root,
+                chrono::Utc::now(),
+                args.limit,
+                std::time::Duration::from_secs(args.lease_seconds),
+                args.plan_only,
+            )
+            .unwrap_or_else(|error| {
+                cli_failure(json_output, "tick_failed", 70, error, true)
+            });
+            let data = serde_json::to_value(&report).unwrap_or_else(|error| {
+                cli_failure(json_output, "internal_error", 70, error.to_string(), false)
+            });
+            cli_success(
+                json_output,
+                data,
+                format!(
+                    "Tick: planned {}, claimed {}, delivered {}, failed {} (stale claims {}).",
+                    report.planned_created,
+                    report.claimed,
+                    report.delivered,
+                    report.transient_failed + report.permanent_failed,
+                    report.stale_claims
+                ),
+            );
+        }
         Some(Commands::Snapshot(args)) => {
             let report = context
                 .store
@@ -2213,6 +2258,7 @@ fn run() {
             | Some(Commands::Ui(_))
             | Some(Commands::Holidays(_))
             | Some(Commands::Region(_))
+            | Some(Commands::Tick(_))
     );
     let legacy_only = matches!(
         &cli.command,
@@ -2248,6 +2294,28 @@ mod sqlite_cli_tests {
             commit_refs: vec!["0123456789abcdef0123456789abcdef01234567".into()],
             dependencies: vec![],
         }
+    }
+
+    #[test]
+    fn tick_command_parses_plan_only_and_delivery_limits() {
+        let cli = Cli::try_parse_from([
+            "todoing",
+            "tick",
+            "--plan-only",
+            "--limit",
+            "25",
+            "--lease-seconds",
+            "90",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Tick(TickArgs {
+                limit: 25,
+                lease_seconds: 90,
+                plan_only: true
+            }))
+        ));
     }
 
     #[test]
