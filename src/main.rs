@@ -1506,9 +1506,7 @@ fn run_sqlite(cli: Cli) {
             "holidays.refresh"
         }
         Some(Commands::Holidays(_)) => "holidays.status",
-        Some(Commands::Region(args))
-            if matches!(&args.command, RegionCommands::Set { .. }) =>
-        {
+        Some(Commands::Region(args)) if matches!(&args.command, RegionCommands::Set { .. }) => {
             "region.set"
         }
         Some(Commands::Region(_)) => "region.status",

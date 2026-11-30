@@ -783,7 +783,6 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             .as_ref()
             .is_some_and(|value| value.is_empty() || value.chars().count() > 128)
         || ProjectId::new(request.project_id.clone()).is_err()
-        || ActorId::new(request.actor_id.clone()).is_err()
     {
         return execute_once(request, root);
     }
@@ -2853,11 +2852,13 @@ fn load_recurrence_holidays(
     }
     match crate::holiday::read_project_calendar_range(root, required_start, range_end) {
         Ok(calendar) => Ok(HolidayExpansion::Ready(calendar)),
-        Err(error) if matches!(
-            &error,
-            &crate::holiday::HolidayError::RegionRequired
-                | &crate::holiday::HolidayError::CoverageMissing
-        ) => {
+        Err(error)
+            if matches!(
+                &error,
+                &crate::holiday::HolidayError::RegionRequired
+                    | &crate::holiday::HolidayError::CoverageMissing
+            ) =>
+        {
             let required_years = (required_start.year()..=range_end.year()).collect::<Vec<_>>();
             Ok(HolidayExpansion::NeedsInput(json!({
                 "status": "needs_input",
@@ -2887,9 +2888,7 @@ fn load_recurrence_holidays(
     }
 }
 
-fn unpack_holiday_expansion(
-    expansion: HolidayExpansion,
-) -> Result<Option<HolidayCalendar>, Value> {
+fn unpack_holiday_expansion(expansion: HolidayExpansion) -> Result<Option<HolidayCalendar>, Value> {
     match expansion {
         HolidayExpansion::NotRequired => Ok(None),
         HolidayExpansion::Ready(calendar) => Ok(Some(calendar)),
@@ -3103,7 +3102,11 @@ fn recurrence_series_edit_preview(
             .succ_opt()
             .ok_or_else(|| invalid("boundary date is out of range".into()))?;
         let old_holidays = match unpack_holiday_expansion(load_recurrence_holidays(
-            root, &old_rule, original_start_date, original_start_date, parsed_boundary_date
+            root,
+            &old_rule,
+            original_start_date,
+            original_start_date,
+            parsed_boundary_date,
         )?) {
             Ok(value) => value,
             Err(response) => return Ok(response),
@@ -3183,7 +3186,11 @@ fn recurrence_series_edit_preview(
         expansion_start
     };
     let new_holidays = match unpack_holiday_expansion(load_recurrence_holidays(
-        root, &new_rule, expansion_start, candidate_range_start, range_end_date
+        root,
+        &new_rule,
+        expansion_start,
+        candidate_range_start,
+        range_end_date,
     )?) {
         Ok(value) => value,
         Err(response) => return Ok(response),
@@ -3928,21 +3935,30 @@ mod tests {
         let root = setup_project();
         crate::region::set_project_region(root.path(), "ES", None).unwrap();
         let task = execute(
-            request("api-test-project", "task.create", json!({"title":"Holiday-aware task"})),
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"Holiday-aware task"}),
+            ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let task_id = task["task"]["id"].as_i64().unwrap();
-        let mut create = request("api-test-project", "recurrence.series.create", json!({
-            "series_id":"holiday-series",
-            "task_id":task_id,
-            "recurrence_rule":"WEEKDAYS",
-            "timezone_id":"Europe/Madrid",
-            "dtstart":"2026-12-24",
-            "all_day":true,
-            "duration_days":1,
-            "range_start":"2026-12-24",
-            "range_end":"2026-12-29"
-        }));
+        let mut create = request(
+            "api-test-project",
+            "recurrence.series.create",
+            json!({
+                "series_id":"holiday-series",
+                "task_id":task_id,
+                "recurrence_rule":"WEEKDAYS",
+                "timezone_id":"Europe/Madrid",
+                "dtstart":"2026-12-24",
+                "all_day":true,
+                "duration_days":1,
+                "range_start":"2026-12-24",
+                "range_end":"2026-12-29"
+            }),
+        );
         create.request_id = Some("00000000-0000-4000-8000-000000000777".into());
 
         let missing = execute(create.clone(), root.path()).unwrap();
@@ -3951,26 +3967,43 @@ mod tests {
         assert_eq!(missing["mutation_applied"], false);
         assert_eq!(missing["context"]["required_from"], "2026-12-24");
         let store = Store::open(root.path(), None).unwrap();
-        let before: i64 = store.connection().unwrap()
-            .query_row("SELECT COUNT(*) FROM recurrence_series", [], |row| row.get(0)).unwrap();
+        let before: i64 = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM recurrence_series", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(before, 0);
 
         crate::holiday::install_test_dataset(
-            root.path(), "ES", 2026, &[("2026-12-25", "Christmas Day")]
-        ).unwrap();
+            root.path(),
+            "ES",
+            2026,
+            &[("2026-12-25", "Christmas Day")],
+        )
+        .unwrap();
         let created = execute(create, root.path()).unwrap();
         assert_eq!(created["all_day"], true);
         assert_eq!(created["materialized_count"], 2);
-        let dates = created["occurrences"].as_array().unwrap().iter()
-            .map(|item| item["start_date"].as_str().unwrap()).collect::<Vec<_>>();
+        let dates = created["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["start_date"].as_str().unwrap())
+            .collect::<Vec<_>>();
         assert_eq!(dates, vec!["2026-12-24", "2026-12-28"]);
         assert!(created["holiday_dataset_version"].as_str().is_some());
 
-        let mut expand = request("api-test-project", "recurrence.series.expand", json!({
-            "series_id":"holiday-series",
-            "range_start":"2027-01-01",
-            "range_end":"2027-01-06"
-        }));
+        let mut expand = request(
+            "api-test-project",
+            "recurrence.series.expand",
+            json!({
+                "series_id":"holiday-series",
+                "range_start":"2027-01-01",
+                "range_end":"2027-01-06"
+            }),
+        );
         expand.request_id = Some("00000000-0000-4000-8000-000000000778".into());
         let missing_next_year = execute(expand.clone(), root.path()).unwrap();
         assert_eq!(missing_next_year["status"], "needs_input");
@@ -3985,6 +4018,48 @@ mod tests {
         let next_year = execute(expand, root.path()).unwrap();
         assert_eq!(next_year["materialized_count"], 2);
         assert!(next_year["holiday_dataset_version"].as_str().is_some());
+    }
+
+    #[test]
+    fn api_uses_os_actor_for_audit_and_ignores_client_actor_label() {
+        let root = setup_project();
+        let mut first = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"OS actor audit test"}),
+        );
+        first.request_id = Some("00000000-0000-4000-8000-000000000909".into());
+        first.actor_id = "spoofed-client-actor".into();
+
+        let created = execute(first.clone(), root.path()).unwrap();
+        let task_id = created["task"]["id"].as_i64().unwrap();
+        let expected_actor = crate::security::actor_key("api").unwrap();
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+
+        let stored_actor: String = connection.query_row(
+            "SELECT actor_id FROM api_requests WHERE request_id=?1",
+            ["00000000-0000-4000-8000-000000000909"],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(stored_actor, expected_actor);
+
+        let history_actor: String = connection.query_row(
+            "SELECT actor_id FROM operation_history WHERE task_id=?1 ORDER BY event_id DESC LIMIT 1",
+            [task_id],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(history_actor, expected_actor);
+
+        first.actor_id = "a-different-untrusted-label".into();
+        let replayed = execute(first, root.path()).unwrap();
+        assert_eq!(created, replayed);
+        let count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM tasks WHERE title='OS actor audit test'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 1);
     }
 
     #[test]
@@ -4035,7 +4110,7 @@ mod tests {
         let canonical_request = serde_json::to_vec(&json!({
             "api_version": request.api_version,
             "project_id": request.project_id,
-            "actor_id": request.actor_id,
+            "client_type": "api",
             "operation": request.operation,
             "args": request.args,
             "lock_token": request.lock_token
@@ -4049,8 +4124,13 @@ mod tests {
         .unwrap();
         store.connection().unwrap().execute(
             "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-             VALUES ('api-test-project','api-test-agent','00000000-0000-4000-8000-000000000101',?1,'processing','2026-01-01T00:00:00Z')",
-            [request_hash],
+             VALUES (?1,?2,?3,?4,'processing','2026-01-01T00:00:00Z')",
+            rusqlite::params![
+                "api-test-project",
+                crate::security::actor_key("api").unwrap(),
+                "00000000-0000-4000-8000-000000000101",
+                request_hash
+            ],
         ).unwrap();
 
         let error = execute(request, root.path()).unwrap_err();

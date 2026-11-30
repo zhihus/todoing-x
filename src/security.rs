@@ -494,4 +494,33 @@ mod tests {
         fs::write(path, "[principals]\n\"uid:unknown\" = \"owner\"\n").unwrap();
         assert!(authorize_operation(root.path(), "task.create").is_err());
     }
+
+    #[test]
+    fn reader_role_cannot_mutate_and_unknown_operations_fail_closed() {
+        let root = tempdir().unwrap();
+        prepare_project_store(root.path()).unwrap();
+        let principal = current_os_principal().unwrap();
+        let policy = root.path().join(PRIVATE_DIR).join(ACCESS_FILE);
+        fs::write(
+            &policy,
+            format!("[principals]\n\"{principal}\" = \"reader\"\n"),
+        )
+        .unwrap();
+        secure_project_store(root.path()).unwrap();
+
+        assert_eq!(
+            authorize_operation(root.path(), "task.list").unwrap(),
+            LocalRole::Reader
+        );
+        assert!(authorize_operation(root.path(), "task.create").is_err());
+        assert!(authorize_operation(root.path(), "unknown.future.operation").is_err());
+
+        record_denial(root.path(), "cli", "task.create", "auth.permission_denied");
+        let audit = fs::read_to_string(root.path().join(PRIVATE_DIR).join(AUDIT_FILE)).unwrap();
+        let record: serde_json::Value = serde_json::from_str(audit.trim()).unwrap();
+        assert_eq!(record["client_type"], "cli");
+        assert_eq!(record["actor"], format!("cli:{principal}"));
+    }
+
+
 }

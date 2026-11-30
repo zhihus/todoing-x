@@ -629,11 +629,13 @@ mod tests {
             Interval::new(
                 parse_instant("2026-12-01T10:45:00Z", "start").unwrap(),
                 parse_instant("2026-12-01T12:00:00Z", "end").unwrap(),
-            ).unwrap(),
+            )
+            .unwrap(),
             Interval::new(
                 parse_instant("2026-12-01T12:01:00Z", "start").unwrap(),
                 parse_instant("2026-12-01T13:00:00Z", "end").unwrap(),
-            ).unwrap(),
+            )
+            .unwrap(),
         ];
         assert_eq!(
             merge_busy_end(&intervals, at).unwrap(),
