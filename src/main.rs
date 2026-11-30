@@ -2057,10 +2057,12 @@ fn run_sqlite(cli: Cli) {
                 json_output,
                 data,
                 format!(
-                    "Tick: planned {}, claimed {}, delivered {}, failed {} (stale claims {}).{}",
+                    "Tick: planned {}, delivered {}, recovery summaries {}/{}, claimed {}, failed {} (stale claims {}).{}",
                     report.planned_created,
-                    report.claimed,
                     report.delivered,
+                    report.recovery_delivered,
+                    report.recovery_claimed,
+                    report.claimed,
                     report.transient_failed + report.permanent_failed,
                     report.stale_claims,
                     if report.dispatch_deferred_no_sink_config {

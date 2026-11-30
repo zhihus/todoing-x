@@ -32,6 +32,101 @@ pub struct TickReport {
     pub permanent_failed: usize,
     pub stale_claims: usize,
     pub dispatch_deferred_no_sink_config: bool,
+ 
+    #[test]
+    fn repeated_and_concurrent_ticks_create_only_one_recovery_summary() {
+        use std::sync::{Arc, Barrier};
+
+        let root = tempdir().unwrap();
+        let project_id = ProjectId::new("tick-recovery-test").unwrap();
+        todoing::initialization::initialize(root.path(), Some(project_id.clone()), Some("UTC"))
+            .unwrap();
+        let store = Store::open(root.path(), Some(&project_id)).unwrap();
+
+        let event_request = serde_json::json!({
+            "api_version": 1,
+            "project_id": "tick-recovery-test",
+            "actor_id": "scheduler-test",
+            "operation": "calendar.event.create",
+            "args": {
+                "event_id": "event-1",
+                "title": "Event",
+                "timezone_id": "UTC",
+                "start_at": "2026-01-01T12:00:00Z",
+                "end_at": "2026-01-01T13:00:00Z",
+                "participants": []
+            }
+        });
+        let (event_status, _) = todoing::api::handle(&event_request.to_string(), root.path());
+        assert_eq!(event_status, 200);
+        let alarm_request = serde_json::json!({
+            "api_version": 1,
+            "project_id": "tick-recovery-test",
+            "actor_id": "scheduler-test",
+            "operation": "alarm.create",
+            "args": {
+                "alarm_id": "alarm-1",
+                "event_id": "event-1",
+                "trigger_type": "absolute",
+                "trigger_at": "2026-01-01T10:30:00Z",
+                "enabled": true,
+                "busy_policy": "deliver_anyway",
+                "recipients": [{
+                    "recipient_key": "recipient-1",
+                    "recipient_snapshot": {"sink_id": "local"}
+                }]
+            }
+        });
+        let (alarm_status, _) = todoing::api::handle(&alarm_request.to_string(), root.path());
+        assert_eq!(alarm_status, 200);
+
+        let first_time = DateTime::parse_from_rfc3339("2026-01-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let first = run_tick(
+            &store, root.path(), first_time, 10,
+            Duration::from_secs(120), Duration::from_secs(600), true,
+        ).unwrap();
+        assert_eq!(first.planned_created, 1);
+
+        let recovery_time = DateTime::parse_from_rfc3339("2026-01-01T11:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let barrier = Arc::new(Barrier::new(3));
+        let root_path = root.path().to_path_buf();
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let store = store.clone();
+            let barrier = Arc::clone(&barrier);
+            let root_path = root_path.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                run_tick(
+                    &store, &root_path, recovery_time, 10,
+                    Duration::from_secs(120), Duration::from_secs(600), true,
+                ).unwrap()
+            }));
+        }
+        barrier.wait();
+        let reports = handles.into_iter().map(|handle| handle.join().unwrap()).collect::<Vec<_>>();
+        let recovered: usize = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM recovery_missed_deliveries", [], |row| row.get(0)
+        ).unwrap();
+        let summaries: usize = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM recovery_batches", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(recovered, 1);
+        assert_eq!(summaries, 1);
+        assert_eq!(reports.iter().map(|r| r.recovery_summaries_created).sum::<usize>(), 1);
+
+        let repeated = run_tick(
+            &store, root.path(), recovery_time, 10,
+            Duration::from_secs(120), Duration::from_secs(600), true,
+        ).unwrap();
+        assert_eq!(repeated.recovery_summaries_created, 0);
+        assert_eq!(repeated.missed_recovered, 0);
+    }
+
 }
 
 pub fn run_tick(
@@ -197,8 +292,9 @@ pub fn run_tick(
         }
     }
 
+    let remaining_delivery_limit = limit.saturating_sub(report.recovery_claimed);
     let claims = store
-        .claim_due_deliveries(now, limit, lease)
+        .claim_due_deliveries(now, remaining_delivery_limit, lease)
         .map_err(|error| error.to_string())?;
     report.reclaimed_expired = claims.reclaimed_expired;
     report.claimed = claims.claimed.len();

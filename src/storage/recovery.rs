@@ -453,7 +453,9 @@ impl Store {
             ],
         )?;
         if attempt_changed != 1 {
-            return Err(StoreError::InvalidMetadata("recovery_batch_attempts.current_attempt".into()));
+            return Err(StoreError::InvalidMetadata(
+                "recovery_batch_attempts.current_attempt".into(),
+            ));
         }
         transaction.commit()?;
         Ok(DeliveryFailureResult {
@@ -462,7 +464,6 @@ impl Store {
             next_attempt_at,
         })
     }
-
 }
 
 fn recovery_retry_at(attempt_count: i64, failed_at: DateTime<Utc>) -> Option<String> {

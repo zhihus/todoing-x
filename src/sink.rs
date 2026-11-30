@@ -728,6 +728,29 @@ fn truncate(value: &str, max_bytes: usize) -> String {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn recovery_summary_payload_is_serialized_separately_from_recipient_snapshot() {
+        let request = SinkRequest {
+            protocol_version: 1,
+            kind: "recovery_summary".into(),
+            parent_delivery_id: None,
+            failure_code: None,
+            delivery_id: "recovery-1".into(),
+            idempotency_key: "recovery-key".into(),
+            alarm_id: "recovery:recovery-1".into(),
+            occurrence_id: None,
+            recipient_key: "recipient-1".into(),
+            scheduled_at: "2026-01-01T11:00:00Z".into(),
+            recipient_snapshot: serde_json::json!({"sink_id":"local"}),
+            payload: Some(serde_json::json!({"count":3,"delivery_ids":["d1","d2","d3"]})),
+        };
+        let value = serde_json::to_value(request).unwrap();
+        assert_eq!(value["recipient_snapshot"]["sink_id"], "local");
+        assert_eq!(value["payload"]["count"], 3);
+        assert_eq!(value["kind"], "recovery_summary");
+    }
+
     #[test]
     fn sink_request_serializes_fallback_kind_and_parent_failure() {
         let request = SinkRequest {

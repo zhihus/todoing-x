@@ -322,3 +322,11 @@ Capability discovery MUST return supported API/schema versions, operations, recu
 ## 7. Recovery after scheduler downtime
 
 `todoing tick` is one-shot. The caller (cron, service manager, CI runner or another supervisor) owns its cadence. `--recovery-threshold-seconds` controls misfire classification (default 600; valid range 1–604800). Gaps at or below the threshold are routine delay: pending reminders stay eligible for normal dispatch. Only a strictly larger gap is treated as downtime and converts due pending reminders in `(last_successful_tick_at, current_tick_at]` into audited missed records and recipient summaries. Set the threshold above the normal tick cadence and expected jitter. Recovery audit, summary outbox rows and watermark are committed atomically; external sink calls occur only after commit.
+
+
+Recovery summary outbox lifecycle:
+- A recovery batch is claimed independently per recipient using a persisted lease, random claim token and monotonically increasing fencing generation. Sink I/O is always outside the SQLite transaction.
+- Claim creation and the corresponding attempt-history row are atomic. A successful sink response marks that attempt and batch delivered only while its lease/token/generation remain current.
+- Transient failures and expired claims return the same batch to pending with bounded backoff; the batch ID and idempotency key never change. Permanent failures and exhausted retries become terminal. Recipient batches are isolated: one recipient's failure does not block another recipient's success.
+- The tick limit is a shared per-run budget: recovery summaries are claimed first, and remaining capacity is used for individual reminder deliveries. Repeated/concurrent ticks are protected by the scheduler watermark compare-and-swap and deterministic recovery identities.
+- Sink protocol v1 requests use `kind: recovery_summary` and carry the aggregate in the optional `payload` field, separate from the immutable `recipient_snapshot`. Existing reminder/fallback requests omit this field.
