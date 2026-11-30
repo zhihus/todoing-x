@@ -5,7 +5,7 @@
 - [ ] Test that current UI task administration remains available and consumes no capacity.
 - [ ] Test that unknown/untrusted local callers cannot start execution.
 - [ ] Test store-wide default capacity 1, positive override, and invalid values.
-- [ ] Test config update serialization against concurrent admission.
+- [ ] Test store.execution-config.set serialization against concurrent admission and detection of external edits.
 - [ ] Test capacity query: empty/occupied stores, accurate remaining count, one consistent snapshot, no side effects, and secret redaction.
 - [ ] Test explicit execution admission and atomic task-lock/reservation creation.
 - [ ] Add multi-process final-slot race tests: exactly one winner.
@@ -26,12 +26,13 @@
 - [ ] Add typed, non-serializable request-origin context; assign cli at CLI/API ingress and untrusted_local at current UI ingress.
 - [ ] Keep origin out of the JSON request envelope and reject any attempt to use caller fields as origin proof.
 - [ ] Add [execution].max_concurrent with effective default 1 and strict positive-integer validation.
-- [ ] Add a Todoing-managed config update path serialized with admission.
+- [ ] Add store.execution-config.set, with atomic config-file publication under the same SQLite write boundary as admission.
 - [ ] Add durable execution reservation storage and additive migration; do not count generic task locks.
 - [ ] Add agent.capacity.get.
 - [ ] Add agent.execution.acquire with client-generated execution ID/secret, idempotency, atomic lock/reservation creation, and history.
 - [ ] Add execution heartbeat, release, recover, and privileged abort lifecycle operations.
-- [ ] Prevent generic lock recovery and all alternate execution paths from bypassing execution lifecycle rules.
+- [ ] Add explicit edit/execution lock purpose; prevent generic lock heartbeat, release, and recovery from managing execution-purpose locks.
+- [ ] Prevent all alternate execution paths from bypassing execution lifecycle rules.
 - [ ] Add stable capacity_exceeded, execution_conflict, and execution_secret_invalid errors; distinguish store-busy.
 - [ ] Update API v1 schemas, operation documentation, CLI mapping, and consumer documentation.
 - [ ] Preserve current GUI task administration without introducing a GUI execution exemption.
