@@ -1390,7 +1390,11 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
     assert!(
         manifests
             .iter()
-            .any(|m| m["from_schema_version"] == 10 && m["to_schema_version"] == 11
-            |m| m["from_schema_version"] == 11 && m["to_schema_version"] == 12)
+            .any(|m| m["from_schema_version"] == 10 && m["to_schema_version"] == 11)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 11 && m["to_schema_version"] == 12)
     );
 }
