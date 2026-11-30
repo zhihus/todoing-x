@@ -521,6 +521,4 @@ mod tests {
         assert_eq!(record["client_type"], "cli");
         assert_eq!(record["actor"], format!("cli:{principal}"));
     }
-
-
 }

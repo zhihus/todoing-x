@@ -2823,7 +2823,6 @@ fn task_value(repository: &TaskRepository, task: &Task) -> Result<Value, ApiErro
     Ok(value)
 }
 
-
 #[derive(Debug)]
 enum HolidayExpansion {
     NotRequired,
