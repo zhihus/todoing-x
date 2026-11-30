@@ -591,6 +591,34 @@ fn verify_rejects_migration_checksum_drift() {
 }
 
 #[test]
+fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    connection.execute_batch(
+        "DROP TABLE api_requests;
+         DELETE FROM schema_migrations WHERE version=16;
+         UPDATE store_metadata SET value='15' WHERE key='schema_version';",
+    ).unwrap();
+    drop(connection);
+
+    let reopened = Store::open(root.path(), None).unwrap();
+    assert_eq!(reopened.verify().unwrap().schema_version, 16);
+    let ledger_exists: i64 = reopened.connection().unwrap().query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_requests')",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(ledger_exists, 1);
+
+    let backup_dir = root.path().join(".todoing").join("backups");
+    let backup_found = std::fs::read_dir(backup_dir).unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| entry.file_name().to_string_lossy().contains("pre-upgrade-v15-to-v16"));
+    assert!(backup_found, "v15-to-v16 migration must create a pre-upgrade backup");
+}
+
+#[test]
 fn open_rejects_checksum_drift_and_succeeds_after_checksum_repair() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
