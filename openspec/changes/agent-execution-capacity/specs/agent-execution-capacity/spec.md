@@ -31,7 +31,7 @@ Todoing MUST NOT infer origin from OS username, actor ID, environment variables,
 
 Todoing MUST enforce one aggregate concurrent execution limit per project-local store. The limit MUST apply to every CLI-origin execution regardless of actor ID, agent identity, or operating-system account.
 
-The default maximum MUST be 1. A store may override it with a positive integer in .todoing/config.toml at [execution].max_concurrent.
+The default maximum MUST be 1. A store may override it with a positive integer in .todoing/config.toml at [execution].max_concurrent. The supported store.execution-config.set operation MUST serialize updates with admission. External edits MUST NOT be silently adopted.
 
 The capacity limit MUST NOT apply to ordinary task administration, reading, metadata changes, status changes, or generic task edit locks.
 
@@ -65,7 +65,7 @@ Execution MUST start only after the canonical agent.execution.acquire operation 
 
 Task status MUST NOT be treated as execution ownership. In particular, changing a task to in_progress MUST NOT acquire or consume a slot.
 
-An ordinary task.lock.acquire MUST remain an edit lock and MUST NOT consume execution capacity.
+An ordinary task.lock.acquire MUST remain an edit lock and MUST NOT consume execution capacity. Task locks MUST carry an explicit purpose (edit or execution); legacy locks migrate as edit.
 
 #### Scenario: Task status changes to in progress
 
@@ -115,7 +115,7 @@ Todoing MUST expose agent.execution.acquire as the only operation that starts a 
 
 The operation MUST require trusted CLI origin, a valid task ID, a client-generated execution ID, and a high-entropy execution secret. Todoing MUST store only a cryptographic hash of the secret.
 
-Within one SQLite write transaction, Todoing MUST validate the request, serialize against other admissions, check capacity, acquire the task execution lock, create one durable execution reservation, and append the admission history event.
+Within one SQLite write transaction, Todoing MUST validate the request, serialize against other admissions, check capacity, acquire an execution-purpose task lock, create one durable execution reservation, and append the admission history event.
 
 A successful admission MUST be committed before the caller starts external work. A capacity query MUST NOT be treated as a start grant.
 
@@ -175,7 +175,7 @@ Every admitted execution MUST remain counted until explicit release or abort. He
 
 Recovery MUST transfer the existing reservation, not create a second one, and MUST increment the fencing generation. A stale owner MUST NOT act after recovery.
 
-Generic task-lock recovery MUST NOT silently take over a task with an execution reservation. The caller must use agent.execution.recover to continue execution or the privileged agent.execution.abort operation to terminate it and free capacity.
+Generic task-lock heartbeat, release, and recovery MUST NOT manage an execution-purpose lock. The caller must use agent.execution.recover to continue execution or the explicit operator-initiated agent.execution.abort operation to terminate it and free capacity.
 
 #### Scenario: Heartbeat renews execution
 
@@ -216,7 +216,7 @@ Generic task-lock recovery MUST NOT silently take over a task with an execution 
 
 ## Requirement: Configuration changes are serialized with admission
 
-Changes to the effective capacity setting MUST have a serialization point shared with execution admission. Todoing MUST NOT admit work using a stale configuration snapshot after a newer setting has taken effect.
+Todoing MUST expose store.execution-config.set as the supported way to change the effective capacity setting. The operation MUST validate a positive integer and acquire the same SQLite write boundary as execution admission. It MUST atomically publish the setting to .todoing/config.toml before releasing that boundary. Admission MUST read the setting only after acquiring the boundary. External edits to this setting MUST NOT be silently adopted; Todoing MUST report config_invalid until the discrepancy is reconciled through the supported operation.
 
 Lowering the limit MUST NOT terminate or revoke existing executions. New admissions MUST be refused until occupancy is below the new limit.
 
@@ -229,9 +229,15 @@ Lowering the limit MUST NOT terminate or revoke existing executions. New admissi
 
 #### Scenario: Configuration update races with admission
 
-- **WHEN** a capacity update and an admission occur concurrently
+- **WHEN** store.execution-config.set and an admission occur concurrently
 - **THEN** both operations are serialized by the same store write boundary
 - **AND** the admission uses the effective setting at its serialization point
+
+#### Scenario: Capacity setting is edited outside Todoing
+
+- **WHEN** the configured value differs from the last Todoing-managed value
+- **THEN** Todoing does not silently use the external edit
+- **AND** returns config_invalid until the value is reconciled through store.execution-config.set
 
 ## Requirement: No alternate execution path bypasses admission
 
@@ -274,7 +280,7 @@ SQLite busy/timeout MUST return a distinct retryable store-busy error. Retries M
 
 ## Requirement: Additive API and migration compatibility
 
-The new capacity and execution operations MUST be added compatibly to API v1. Request and response envelopes MUST remain unchanged. Operation lists, JSON schemas, error enums, CLI output, and API documentation MUST be updated together.
+The new capacity and execution operations MUST be added compatibly to API v1. Request and response envelopes MUST remain unchanged. Operation lists, JSON schemas, error enums, CLI output, and API documentation MUST be updated together. store.execution-config.set MUST be included in the operation contract.
 
 The SQLite migration MUST be additive and preserve existing tasks, versions, history, locks, fencing generations, and project identity. Existing generic locks MUST NOT be reclassified as execution reservations.
 
