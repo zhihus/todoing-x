@@ -1,6 +1,7 @@
 pub mod api;
 pub mod config;
 pub mod domain;
+#[rustfmt::skip]
 pub mod delivery;
 mod git_safety;
 pub mod holiday;
