@@ -148,8 +148,6 @@ pub fn run_tick(
                     report.stale_claims += 1;
                 } else if result.status.as_deref() == Some("failed") {
                     report.permanent_failed += 1;
-                } else if result.status.as_deref() == Some("dead_letter") {
-                    report.transient_failed += 1;
                 } else {
                     report.transient_failed += 1;
                 }
