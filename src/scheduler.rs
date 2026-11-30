@@ -23,6 +23,7 @@ pub struct TickReport {
     pub transient_failed: usize,
     pub permanent_failed: usize,
     pub stale_claims: usize,
+    pub dispatch_deferred_no_sink_config: bool,
 }
 
 pub fn run_tick(
@@ -67,7 +68,14 @@ pub fn run_tick(
     }
 
     // Configuration is validated before any delivery is claimed.
-    let registry = SinkRegistry::load(project_root)?;
+    let Some(registry) = SinkRegistry::load_optional(project_root)? else {
+        report.dispatch_deferred_no_sink_config = true;
+        return Ok(report);
+    };
+    if registry.sinks.is_empty() {
+        report.dispatch_deferred_no_sink_config = true;
+        return Ok(report);
+    }
     let claims = store
         .claim_due_deliveries(now, limit, lease)
         .map_err(|error| error.to_string())?;

@@ -127,7 +127,11 @@ struct UiArgs {
 
 #[derive(Args)]
 struct TickArgs {
-    #[arg(long, default_value_t = 100, help = "Maximum deliveries claimed in one run")]
+    #[arg(
+        long,
+        default_value_t = 100,
+        help = "Maximum deliveries claimed in one run"
+    )]
     limit: usize,
     #[arg(
         long = "lease-seconds",
@@ -2035,9 +2039,7 @@ fn run_sqlite(cli: Cli) {
                 std::time::Duration::from_secs(args.lease_seconds),
                 args.plan_only,
             )
-            .unwrap_or_else(|error| {
-                cli_failure(json_output, "tick_failed", 70, error, true)
-            });
+            .unwrap_or_else(|error| cli_failure(json_output, "tick_failed", 70, error, true));
             let data = serde_json::to_value(&report).unwrap_or_else(|error| {
                 cli_failure(json_output, "internal_error", 70, error.to_string(), false)
             });

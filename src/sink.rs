@@ -97,14 +97,17 @@ struct ExecResponse {
 }
 
 impl SinkRegistry {
-    pub fn load(project_root: &Path) -> Result<Self, String> {
+    pub fn load_optional(project_root: &Path) -> Result<Option<Self>, String> {
         let path = project_root.join(".todoing").join("sinks.toml");
-        let source = fs::read_to_string(&path)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+        };
         let registry: Self = toml::from_str(&source)
             .map_err(|error| format!("invalid sink registry {}: {error}", path.display()))?;
         registry.validate()?;
-        Ok(registry)
+        Ok(Some(registry))
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -273,6 +276,7 @@ fn validate_webhook_config(
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.fragment().is_some()
+        || parsed.query().is_some()
     {
         return Err(format!("webhook sink {sink_id} must use a clean HTTPS URL"));
     }
@@ -349,23 +353,20 @@ fn dispatch_exec(
             );
         }
     };
-    let Some(mut stdin) = child.stdin.take() else {
+    let Some(stdin) = child.stdin.take() else {
         let _ = child.kill();
         let _ = child.wait();
         return permanent("sink_protocol_error", "sink stdin pipe is unavailable");
     };
-    if stdin.write_all(&payload).is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-        return transient("sink_stdin_failed", "could not write request to sink");
-    }
-    drop(stdin);
-
+    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
+    let stdin_writer = thread::spawn(move || {
+        let mut stdin = stdin;
+        stdin.write_all(&payload)
+    });
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let stdout_reader = read_bounded(stdout, MAX_RESPONSE_BYTES);
     let stderr_reader = read_bounded(stderr, MAX_RESPONSE_BYTES);
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {
@@ -382,10 +383,14 @@ fn dispatch_exec(
             }
         }
     };
+    let stdin_written = stdin_writer.join().ok().and_then(Result::ok).is_some();
     let stdout = stdout_reader.join().ok().and_then(Result::ok).unwrap_or_default();
     let _stderr = stderr_reader.join().ok().and_then(Result::ok).unwrap_or_default();
     if timed_out {
         return transient("sink_timeout", "configured sink exceeded its timeout");
+    }
+    if !stdin_written {
+        return transient("sink_stdin_failed", "could not write request to sink");
     }
     if stdout.len() > MAX_RESPONSE_BYTES {
         return permanent("sink_response_too_large", "sink response exceeds 16 KiB");
@@ -456,6 +461,9 @@ fn dispatch_webhook(
     let port = parsed.port_or_known_default().unwrap_or(443);
     let addresses = match resolve_public_addresses(host, port) {
         Ok(addresses) => addresses,
+        Err(error) if error.starts_with("webhook DNS resolution failed") => {
+            return transient("webhook_dns", &error);
+        }
         Err(error) => return permanent("webhook_address_rejected", &error),
     };
     let client = match Client::builder()
@@ -576,8 +584,12 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
         || ip.is_multicast()
         || ip.is_unicast_link_local()
         || ip.is_unique_local()
-        || (segments[0] & 0xffc0) == 0x2000 && segments[0] == 0x2001 && segments[1] == 0x0db8
+        || segments[0] == 0x2001 && segments[1] <= 0x01ff
+        || segments[0] == 0x2001 && segments[1] == 0x0db8
+        || segments[0] == 0x2001 && (segments[1] & 0xfff0) == 0x0010
+        || segments[0] == 0x2001 && (segments[1] & 0xfff0) == 0x0020
         || segments[0] == 0x2002
+        || segments[0] == 0x3fff && (segments[1] & 0xfff0) == 0
         || segments[0] == 0x0064 && segments[1] == 0xff9b)
 }
 
