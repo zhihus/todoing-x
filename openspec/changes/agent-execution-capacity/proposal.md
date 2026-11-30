@@ -9,7 +9,7 @@ Todoing must also distinguish requests originating from its command-line interfa
 ## What changes
 
 - Establish a trusted client-origin model that distinguishes at least `cli` and `gui` at the Todoing process/API boundary. A caller-supplied request field is not proof of origin.
-- Implement and enforce the trusted CLI path in this change. Agent execution initiated through CLI is subject to capacity limits and execution ownership.
+- Enforce capacity for every CLI-origin task execution in this change. Authorization roles are separate from client origin and do not exempt CLI execution.
 - Define the GUI origin as a reserved, separately identifiable client type, but do not implement GUI authentication/session integration or GUI capacity integration in this change. A later change must connect the GUI and verify that human GUI operations remain unrestricted.
 - Add a configurable maximum number of concurrent agent task executions per Todoing store. The default is **1** when the setting is absent; a user may override it with a positive integer.
 - Add a generic read-only API operation that reports the capacity of the current Todoing store, identified by the existing `project_id`. It is not Manifest-specific.
@@ -23,7 +23,7 @@ Todoing must also distinguish requests originating from its command-line interfa
 - Todoing owns the capacity setting, trusted client-origin classification, and enforcement.
 - Capacity is scoped to the specific project-local Todoing store.
 - Default capacity is 1 concurrent agent task; a user may override it with a positive integer.
-- The limit applies to agent execution, not to human task work in the GUI.
+- In phase 1, CLI-origin task execution is capacity-limited. In the later GUI phase, authenticated human GUI work is exempt.
 - The generic capacity-query API may be used by Manifest and any other consumer; it contains no Manifest-specific policy.
 - Consumers may query capacity for planning, but only a successful atomic admission grants permission to start.
 - Todoing explicitly refuses admission when capacity is exhausted; it does not silently wait, queue, or retry.
