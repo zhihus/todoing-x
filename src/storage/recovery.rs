@@ -2,7 +2,7 @@ use super::{Store, StoreError};
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{TransactionBehavior, params};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -175,6 +175,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::{domain::ProjectId, storage::Store};
+    use serde_json::Value;
     use tempfile::tempdir;
 
     fn instant(value: &str) -> DateTime<Utc> {
