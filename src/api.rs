@@ -6928,21 +6928,37 @@ mod tests {
                 .all(|segment| segment["segment_active"] == 0)
         );
 
-        let inactive_expand = execute(
-            request(
-                "api-test-project",
-                "recurrence.series.expand",
-                json!({
-                    "series_id":new_series_id,
-                    "range_start":"2027-03-29",
-                    "range_end":"2027-04-25"
-                }),
-            ),
-            root.path(),
-        )
-        .unwrap();
+        let inactive_request = request(
+            "api-test-project",
+            "recurrence.series.expand",
+            json!({
+                "series_id":new_series_id,
+                "range_start":"2027-03-29",
+                "range_end":"2027-04-25"
+            }),
+        );
+        let inactive_request_id = inactive_request.request_id.clone().unwrap();
+        let inactive_expand = execute(inactive_request, root.path()).unwrap();
         assert_eq!(inactive_expand["status"], "needs_input");
+        assert_eq!(inactive_expand["api_version"], 1);
+        assert_eq!(inactive_expand["request_id"], inactive_request_id);
+        assert_eq!(inactive_expand["context"]["series_id"], new_series_id);
+        assert_eq!(inactive_expand["options"][0]["id"], "expand_root_series");
         assert_eq!(inactive_expand["mutation_applied"], false);
+
+        let store = Store::open(root.path(), None).unwrap();
+        let os_actor_id = os_actor_identity().unwrap();
+        let remaining_claims: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests
+                 WHERE project_id=?1 AND actor_id=?2 AND operation='recurrence.series.expand' AND request_id=?3",
+                rusqlite::params!["api-test-project", os_actor_id, inactive_request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_claims, 0);
 
         let root_expand = execute(
             request(
