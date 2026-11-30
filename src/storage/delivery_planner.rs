@@ -505,7 +505,7 @@ mod tests {
             [],
         ).unwrap();
         connection.execute(
-            "UPDATE alarm_recipients SET recipient_snapshot_json='{"channel":"local","route":"two"}' WHERE alarm_id='alarm-1'",
+            "UPDATE alarm_recipients SET recipient_snapshot_json='{\"channel\":\"local\",\"route\":\"two\"}' WHERE alarm_id='alarm-1'",
             [],
         ).unwrap();
         drop(connection);

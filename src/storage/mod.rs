@@ -1,5 +1,5 @@
-mod delivery_planner;
 mod delivery_claim;
+mod delivery_planner;
 mod error;
 mod lock;
 mod scheduler_state;
