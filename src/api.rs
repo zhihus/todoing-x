@@ -3869,9 +3869,9 @@ pub fn run() {
 /// Execute a JSON API v1 request (the same format `todoing api` reads from
 /// stdin) and return the HTTP status code plus the response body.
 ///
-/// On success the body is the `data` field of the API response; on failure it
-/// is `{"error": message}`. This lets the embedded UI server reuse the exact
-/// same business logic as the CLI without spawning a subprocess.
+/// On success the body is the `data` field of the API response; a clarification
+/// response is returned at the top level. This lets the embedded UI server reuse
+/// the exact same business logic as the CLI without spawning a subprocess.
 pub fn handle(input: &str, root: &Path) -> (u16, Value) {
     let parsed: Result<Request, _> = serde_json::from_str(input);
     let (request_id, result) = match parsed {
@@ -4018,7 +4018,7 @@ mod tests {
         assert_eq!(schema["oneOf"].as_array().unwrap().len(), API_OPERATIONS.len());
         for operation in API_OPERATIONS {
             let key = operation.replace('.', "_");
-            let definition = &schema["$defs"][key];
+            let definition = schema["$defs"].get(&key).expect("operation schema is missing");
             assert_eq!(definition["properties"]["operation"]["const"], *operation);
             let required = definition["required"].as_array().unwrap();
             assert!(required.iter().any(|field| field == "args"));
