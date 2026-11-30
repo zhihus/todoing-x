@@ -25,7 +25,6 @@ pub struct RecoveryCommitResult {
     pub batches: Vec<RecoveryBatch>,
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RecoveryBatchClaim {
     pub batch_id: String,
@@ -501,7 +500,6 @@ mod tests {
         Store::initialize(&path, ProjectId::new("recovery-test").unwrap()).unwrap()
     }
 
-
     #[test]
     fn recovery_claims_are_fenced_and_retry_with_stable_identity() {
         let store = store();
@@ -523,39 +521,56 @@ mod tests {
         assert_eq!(first.claimed.len(), 1);
         let first_claim = first.claimed[0].clone();
         assert_eq!(first_claim.idempotency_key, "stable-key");
-        assert!(store.complete_recovery_batch_claim(
-            &first_claim,
-            end + chrono::Duration::seconds(31)
-        ).unwrap() == false);
+        assert!(
+            store
+                .complete_recovery_batch_claim(&first_claim, end + chrono::Duration::seconds(31))
+                .unwrap()
+                == false
+        );
 
-        let reclaimed = store.claim_recovery_batches(
-            end + chrono::Duration::seconds(31),
-            10,
-            Duration::from_secs(30),
-        ).unwrap();
+        let reclaimed = store
+            .claim_recovery_batches(
+                end + chrono::Duration::seconds(31),
+                10,
+                Duration::from_secs(30),
+            )
+            .unwrap();
         assert_eq!(reclaimed.reclaimed_expired, 1);
         assert_eq!(reclaimed.claimed.len(), 1);
         let second = reclaimed.claimed[0].clone();
         assert_eq!(second.batch_id, first_claim.batch_id);
         assert_eq!(second.idempotency_key, first_claim.idempotency_key);
         assert_ne!(second.claim_token, first_claim.claim_token);
-        assert!(store.complete_recovery_batch_claim(
-            &first_claim,
-            end + chrono::Duration::seconds(32)
-        ).unwrap() == false);
-        assert!(store.complete_recovery_batch_claim(
-            &second,
-            end + chrono::Duration::seconds(33)
-        ).unwrap());
-        let status: String = store.connection().unwrap().query_row(
-            "SELECT status FROM recovery_batches WHERE batch_id='batch-1'",
-            [], |row| row.get(0),
-        ).unwrap();
+        assert!(
+            store
+                .complete_recovery_batch_claim(&first_claim, end + chrono::Duration::seconds(32))
+                .unwrap()
+                == false
+        );
+        assert!(
+            store
+                .complete_recovery_batch_claim(&second, end + chrono::Duration::seconds(33))
+                .unwrap()
+        );
+        let status: String = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT status FROM recovery_batches WHERE batch_id='batch-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(status, "delivered");
-        let attempts: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM recovery_batch_attempts WHERE batch_id='batch-1'",
-            [], |row| row.get(0),
-        ).unwrap();
+        let attempts: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM recovery_batch_attempts WHERE batch_id='batch-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(attempts, 2);
     }
 
@@ -579,28 +594,55 @@ mod tests {
             .claim_recovery_batches(now, 10, Duration::from_secs(60))
             .unwrap();
         assert_eq!(claims.claimed.len(), 2);
-        let a = claims.claimed.iter().find(|c| c.recipient_key == "recipient-a").unwrap().clone();
-        let b = claims.claimed.iter().find(|c| c.recipient_key == "recipient-b").unwrap().clone();
-        let failure = store.fail_recovery_batch_claim(
-            &a, now + chrono::Duration::seconds(1),
-            DeliveryFailureClassification::Transient,
-            "sink_timeout", "recipient a timed out",
-        ).unwrap();
+        let a = claims
+            .claimed
+            .iter()
+            .find(|c| c.recipient_key == "recipient-a")
+            .unwrap()
+            .clone();
+        let b = claims
+            .claimed
+            .iter()
+            .find(|c| c.recipient_key == "recipient-b")
+            .unwrap()
+            .clone();
+        let failure = store
+            .fail_recovery_batch_claim(
+                &a,
+                now + chrono::Duration::seconds(1),
+                DeliveryFailureClassification::Transient,
+                "sink_timeout",
+                "recipient a timed out",
+            )
+            .unwrap();
         assert!(failure.accepted);
         assert_eq!(failure.status.as_deref(), Some("pending"));
-        assert!(store.complete_recovery_batch_claim(
-            &b, now + chrono::Duration::seconds(1)
-        ).unwrap());
-        let due_before_backoff = store.claim_recovery_batches(
-            now + chrono::Duration::seconds(30), 10, Duration::from_secs(60)
-        ).unwrap();
+        assert!(
+            store
+                .complete_recovery_batch_claim(&b, now + chrono::Duration::seconds(1))
+                .unwrap()
+        );
+        let due_before_backoff = store
+            .claim_recovery_batches(
+                now + chrono::Duration::seconds(30),
+                10,
+                Duration::from_secs(60),
+            )
+            .unwrap();
         assert!(due_before_backoff.claimed.is_empty());
-        let due_after_backoff = store.claim_recovery_batches(
-            now + chrono::Duration::minutes(2), 10, Duration::from_secs(60)
-        ).unwrap();
+        let due_after_backoff = store
+            .claim_recovery_batches(
+                now + chrono::Duration::minutes(2),
+                10,
+                Duration::from_secs(60),
+            )
+            .unwrap();
         assert_eq!(due_after_backoff.claimed.len(), 1);
         assert_eq!(due_after_backoff.claimed[0].batch_id, a.batch_id);
-        assert_eq!(due_after_backoff.claimed[0].idempotency_key, a.idempotency_key);
+        assert_eq!(
+            due_after_backoff.claimed[0].idempotency_key,
+            a.idempotency_key
+        );
     }
 
     #[test]
