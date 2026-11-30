@@ -1183,7 +1183,11 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 13 {
-            verify_migration_checksum(&transaction, 13, delivery_recipient_snapshot_schema_checksum())?;
+            verify_migration_checksum(
+                &transaction,
+                13,
+                delivery_recipient_snapshot_schema_checksum(),
+            )?;
             transaction.execute_batch(RECOVERY_SUMMARIES_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '14' WHERE key = 'schema_version'",
@@ -1191,7 +1195,10 @@ fn migrate_schema(
             )?;
             transaction.execute(
                 "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (14, ?1, ?2)",
-                params![recovery_summaries_schema_checksum(), Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)],
+                params![
+                    recovery_summaries_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
             )?;
         } else if locked_version > SCHEMA_VERSION {
             return Err(StoreError::UnsupportedSchemaVersion(locked_version));

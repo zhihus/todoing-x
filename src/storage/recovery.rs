@@ -34,7 +34,9 @@ impl Store {
         let start = expected_window_start.to_rfc3339_opts(SecondsFormat::Micros, true);
         let end = completed_at.to_rfc3339_opts(SecondsFormat::Micros, true);
         if completed_at < expected_window_start {
-            return Err(StoreError::InvalidConfig("scheduler watermark cannot move backwards".into()));
+            return Err(StoreError::InvalidConfig(
+                "scheduler watermark cannot move backwards".into(),
+            ));
         }
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -43,11 +45,18 @@ impl Store {
             [], |row| row.get(0),
         )?;
         if current.as_deref() != Some(start.as_str()) {
-            return Ok(RecoveryCommitResult { watermark_advanced: false, missed: 0, batches: Vec::new() });
+            return Ok(RecoveryCommitResult {
+                watermark_advanced: false,
+                missed: 0,
+                batches: Vec::new(),
+            });
         }
 
-        let downtime = completed_at.signed_duration_since(expected_window_start)
-            .to_std().map(|elapsed| elapsed > recovery_threshold).unwrap_or(false);
+        let downtime = completed_at
+            .signed_duration_since(expected_window_start)
+            .to_std()
+            .map(|elapsed| elapsed > recovery_threshold)
+            .unwrap_or(false);
         let rows = if downtime {
             let mut statement = transaction.prepare(
                 "SELECT d.delivery_id,d.recipient_key,d.recipient_snapshot_json,d.scheduled_at
@@ -55,24 +64,39 @@ impl Store {
                  WHERE d.status='pending'
                    AND julianday(d.scheduled_at)>julianday(?1)
                    AND julianday(d.scheduled_at)<=julianday(?2)
-                 ORDER BY d.recipient_key,d.delivery_id",
+                 ORDER BY d.recipient_key,julianday(d.scheduled_at),d.delivery_id",
             )?;
             let mapped = statement.query_map(params![start, end], |row| {
-                Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
             })?;
-            mapped.collect::<Result<Vec<_>,_>>()?
+            mapped.collect::<Result<Vec<_>, _>>()?
         } else {
             Vec::new()
         };
 
-        let mut grouped: BTreeMap<(String,String), Vec<(String,String)>> = BTreeMap::new();
+        let mut grouped: BTreeMap<String, (String, Vec<(String, String)>)> = BTreeMap::new();
         for (delivery_id, recipient_key, snapshot, scheduled_at) in &rows {
-            grouped.entry((recipient_key.clone(), snapshot.clone()))
-                .or_default().push((delivery_id.clone(), scheduled_at.clone()));
+            let entry = grouped
+                .entry(recipient_key.clone())
+                .or_insert_with(|| (snapshot.clone(), Vec::new()));
+            // Rows are ordered by scheduled time; use the latest immutable recipient snapshot.
+            entry.0 = snapshot.clone();
+            entry.1.push((delivery_id.clone(), scheduled_at.clone()));
         }
         let mut batches = Vec::new();
-        for ((recipient_key, snapshot), missed) in &grouped {
-            let identity = format!("{}|{}|{}|{}|{}", self.project_id().as_str(), start, end, recipient_key, snapshot);
+        for (recipient_key, (snapshot, missed)) in &grouped {
+            let identity = format!(
+                "{}|{}|{}|{}",
+                self.project_id().as_str(),
+                start,
+                end,
+                recipient_key
+            );
             let digest = hex::encode(Sha256::digest(identity.as_bytes()));
             let batch_id = format!("r-{}", digest);
             let idempotency_key = format!("todoing:recovery:v1:{}", digest);
@@ -84,17 +108,32 @@ impl Store {
                 "window_start": start,
                 "window_end": end
             });
-            let summary_json = serde_json::to_string(&summary)
-                .map_err(|error| StoreError::InvalidMetadata(format!("recovery_summary: {error}")))?;
+            let summary_json = serde_json::to_string(&summary).map_err(|error| {
+                StoreError::InvalidMetadata(format!("recovery_summary: {error}"))
+            })?;
             transaction.execute(
                 "INSERT OR IGNORE INTO recovery_batches(
                     batch_id,recipient_key,window_start,window_end,summary_json,idempotency_key,
                     status,created_at,updated_at,recipient_snapshot_json,attempt_count
                  ) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?7,?8,0)",
-                params![batch_id, recipient_key, start, end, summary_json, idempotency_key, end, snapshot],
+                params![
+                    batch_id,
+                    recipient_key,
+                    start,
+                    end,
+                    summary_json,
+                    idempotency_key,
+                    end,
+                    snapshot
+                ],
             )?;
-            batches.push(RecoveryBatch { batch_id, recipient_key: recipient_key.clone(),
-                recipient_snapshot_json: snapshot.clone(), idempotency_key, summary_json });
+            batches.push(RecoveryBatch {
+                batch_id,
+                recipient_key: recipient_key.clone(),
+                recipient_snapshot_json: snapshot.clone(),
+                idempotency_key,
+                summary_json,
+            });
         }
         for (delivery_id, recipient_key, snapshot, scheduled_at) in &rows {
             transaction.execute(
@@ -117,10 +156,18 @@ impl Store {
             params![end, start],
         )?;
         if changed != 1 {
-            return Ok(RecoveryCommitResult { watermark_advanced: false, missed: 0, batches: Vec::new() });
+            return Ok(RecoveryCommitResult {
+                watermark_advanced: false,
+                missed: 0,
+                batches: Vec::new(),
+            });
         }
         transaction.commit()?;
-        Ok(RecoveryCommitResult { watermark_advanced: true, missed: rows.len(), batches })
+        Ok(RecoveryCommitResult {
+            watermark_advanced: true,
+            missed: rows.len(),
+            batches,
+        })
     }
 }
 
@@ -131,7 +178,9 @@ mod tests {
     use tempfile::tempdir;
 
     fn instant(value: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     fn store() -> Store {
@@ -166,25 +215,42 @@ mod tests {
         connection.execute(
             r#"INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
              VALUES ('d1','a','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1),
-                    ('d2','a','r1','{"sink_id":"local"}','k2','pending','2026-01-01T11:00:00Z','c2',0,?1,?1),
+                    ('d2','a','r1','{"sink_id":"local-new"}','k2','pending','2026-01-01T11:00:00Z','c2',0,?1,?1),
                     ('d3','a','r1','{"sink_id":"local"}','k3','pending','2026-01-01T10:00:00Z','c3',0,?1,?1),
                     ('d4','a','r2','{"sink_id":"local"}','k4','pending','2026-01-01T10:45:00Z','c4',0,?1,?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         drop(connection);
 
-        let result = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
+        let result = store
+            .commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600))
+            .unwrap();
         assert!(result.watermark_advanced);
         assert_eq!(result.missed, 3);
         assert_eq!(result.batches.len(), 2);
-        let summaries = result.batches.iter().map(|batch| {
-            let summary: Value = serde_json::from_str(&batch.summary_json).unwrap();
-            (batch.recipient_key.as_str(), summary["count"].as_u64().unwrap())
-        }).collect::<BTreeMap<_, _>>();
+        let summaries = result
+            .batches
+            .iter()
+            .map(|batch| {
+                let summary: Value = serde_json::from_str(&batch.summary_json).unwrap();
+                (
+                    batch.recipient_key.as_str(),
+                    summary["count"].as_u64().unwrap(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
         assert_eq!(summaries.get("r1"), Some(&2));
         assert_eq!(summaries.get("r2"), Some(&1));
+        let r1_batch = result.batches.iter().find(|batch| batch.recipient_key == "r1").unwrap();
+        assert_eq!(r1_batch.recipient_snapshot_json, r#"{"sink_id":"local-new"}"#);
         let connection = store.connection().unwrap();
-        let audited: i64 = connection.query_row("SELECT COUNT(*) FROM recovery_missed_deliveries", [], |row| row.get(0)).unwrap();
+        let audited: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM recovery_missed_deliveries",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(audited, 3);
         let statuses: i64 = connection.query_row("SELECT COUNT(*) FROM deliveries WHERE status='cancelled' AND missed_at IS NOT NULL", [], |row| row.get(0)).unwrap();
         assert_eq!(statuses, 3);
@@ -219,16 +285,24 @@ mod tests {
         ).unwrap();
         drop(connection);
 
-        let result = store.commit_scheduler_tick_with_recovery(
-            start, instant("2026-01-01T10:05:00Z"), std::time::Duration::from_secs(600)
-        ).unwrap();
+        let result = store
+            .commit_scheduler_tick_with_recovery(
+                start,
+                instant("2026-01-01T10:05:00Z"),
+                std::time::Duration::from_secs(600),
+            )
+            .unwrap();
         assert!(result.watermark_advanced);
         assert_eq!(result.missed, 0);
         assert!(result.batches.is_empty());
         let connection = store.connection().unwrap();
-        let status: String = connection.query_row(
-            "SELECT status FROM deliveries WHERE delivery_id='d1'", [], |row| row.get(0)
-        ).unwrap();
+        let status: String = connection
+            .query_row(
+                "SELECT status FROM deliveries WHERE delivery_id='d1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(status, "pending");
     }
 
@@ -263,14 +337,24 @@ mod tests {
         drop(connection);
 
         let end = instant("2026-01-01T11:00:00Z");
-        let first = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
+        let first = store
+            .commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600))
+            .unwrap();
         assert!(first.watermark_advanced);
         assert_eq!(first.missed, 1);
         assert_eq!(first.batches.len(), 1);
-        let retry = store.commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600)).unwrap();
+        let retry = store
+            .commit_scheduler_tick_with_recovery(start, end, std::time::Duration::from_secs(600))
+            .unwrap();
         assert!(!retry.watermark_advanced);
         assert!(retry.batches.is_empty());
-        let count: i64 = store.connection().unwrap().query_row("SELECT COUNT(*) FROM recovery_batches", [], |row| row.get(0)).unwrap();
+        let count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM recovery_batches", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(count, 1);
     }
 }

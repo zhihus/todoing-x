@@ -37,8 +37,12 @@ pub fn run_tick(
     recovery_threshold: Duration,
     plan_only: bool,
 ) -> Result<TickReport, String> {
-    if limit == 0 || lease < Duration::from_secs(10) || lease > Duration::from_secs(600)
-        || recovery_threshold.is_zero() || recovery_threshold > Duration::from_secs(604_800) {
+    if limit == 0
+        || lease < Duration::from_secs(10)
+        || lease > Duration::from_secs(600)
+        || recovery_threshold.is_zero()
+        || recovery_threshold > Duration::from_secs(604_800)
+    {
         return Err(
             "tick limit must be positive, lease must be 10..=600 seconds, and recovery threshold must be 1..=604800 seconds".into(),
         );
@@ -218,8 +222,16 @@ mod tests {
         let now = DateTime::parse_from_rfc3339("2026-01-01T09:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        let report =
-            run_tick(&store, root.path(), now, 10, Duration::from_secs(120), Duration::from_secs(600), true).unwrap();
+        let report = run_tick(
+            &store,
+            root.path(),
+            now,
+            10,
+            Duration::from_secs(120),
+            Duration::from_secs(600),
+            true,
+        )
+        .unwrap();
         assert_eq!(report.planned_created, 1);
         assert!(report.watermark_advanced);
         assert_eq!(report.claimed, 0);
