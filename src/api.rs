@@ -3748,7 +3748,7 @@ mod tests {
     #[test]
     fn mutating_api_requests_require_valid_uuid_v4_or_v7_before_mutation() {
         let root = setup_project();
-        for request_id in [None, Some("not-a-uuid"), Some("00000000-0000-4000-7000-000000000001".into()), Some("00000000-0000-5000-8000-000000000001".into())] {
+        for request_id in [None, Some("not-a-uuid"), Some("00000000-0000-4000-7000-000000000001"), Some("00000000-0000-5000-8000-000000000001")] {
             let mut mutation = request(
                 "api-test-project",
                 "task.create",
