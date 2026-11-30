@@ -1,4 +1,5 @@
 -- Durable scheduler claims, fencing and delivery lifecycle metadata.
+ALTER TABLE deliveries ADD COLUMN recipient_snapshot_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(recipient_snapshot_json));
 ALTER TABLE deliveries ADD COLUMN claim_token TEXT;
 ALTER TABLE deliveries ADD COLUMN lease_until TEXT;
 ALTER TABLE deliveries ADD COLUMN fencing_generation INTEGER NOT NULL DEFAULT 0 CHECK(fencing_generation >= 0);
