@@ -203,15 +203,13 @@ fn ensure_access_file(directory: &Path) -> Result<(), String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let principal = current_os_principal()?;
             let contents = format!("[principals]\n\"{principal}\" = \"owner\"\n");
-            let mut file = match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
+            let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => file,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     let metadata = fs::symlink_metadata(&path).map_err(|inspect_error| {
-                        format!("cannot inspect concurrently created security policy: {inspect_error}")
+                        format!(
+                            "cannot inspect concurrently created security policy: {inspect_error}"
+                        )
                     })?;
                     if is_link_or_reparse(&metadata) {
                         return Err("security policy must not be a symlink or reparse point".into());
