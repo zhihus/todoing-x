@@ -307,6 +307,7 @@ mod tests {
 
         let event_request = serde_json::json!({
             "api_version": 1,
+            "request_id": "00000000-0000-4000-8000-000000000301",
             "project_id": "tick-test",
             "actor_id": "scheduler-test",
             "operation": "calendar.event.create",
@@ -324,6 +325,7 @@ mod tests {
 
         let alarm_request = serde_json::json!({
             "api_version": 1,
+            "request_id": "00000000-0000-4000-8000-000000000302",
             "project_id": "tick-test",
             "actor_id": "scheduler-test",
             "operation": "alarm.create",
@@ -373,6 +375,7 @@ mod tests {
 
         let event_request = serde_json::json!({
             "api_version": 1,
+            "request_id": "00000000-0000-4000-8000-000000000303",
             "project_id": "tick-recovery-test",
             "actor_id": "scheduler-test",
             "operation": "calendar.event.create",
@@ -389,6 +392,7 @@ mod tests {
         assert_eq!(event_status, 200);
         let alarm_request = serde_json::json!({
             "api_version": 1,
+            "request_id": "00000000-0000-4000-8000-000000000304",
             "project_id": "tick-recovery-test",
             "actor_id": "scheduler-test",
             "operation": "alarm.create",
