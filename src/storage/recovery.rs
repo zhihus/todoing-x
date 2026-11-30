@@ -61,7 +61,7 @@ impl Store {
             let mut statement = transaction.prepare(
                 "SELECT d.delivery_id,d.recipient_key,d.recipient_snapshot_json,d.scheduled_at
                  FROM deliveries d
-                 WHERE d.status='pending'
+                 WHERE d.status='pending' AND d.delivery_kind='reminder'
                    AND julianday(d.scheduled_at)>julianday(?1)
                    AND julianday(d.scheduled_at)<=julianday(?2)
                  ORDER BY d.recipient_key,julianday(d.scheduled_at),d.delivery_id",
@@ -145,7 +145,7 @@ impl Store {
             transaction.execute(
                 "UPDATE deliveries SET status='cancelled',missed_at=?1,missed_reason='machine_unavailable',
                     failure_reason='recovered_in_summary',updated_at=?1
-                 WHERE delivery_id=?2 AND status='pending'",
+                 WHERE delivery_id=?2 AND status='pending' AND delivery_kind='reminder'",
                 params![end, delivery_id],
             )?;
         }

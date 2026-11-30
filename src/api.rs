@@ -211,6 +211,28 @@ struct EventIdArgs {
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+
+fn valid_fallback_snapshot(snapshot: &Value) -> bool {
+    let Some(fallback) = snapshot.get("fallback") else {
+        return true;
+    };
+    let Some(primary_sink_id) = snapshot.get("sink_id").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(fallback_sink_id) = fallback.get("sink_id").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(fallback_snapshot) = fallback.get("recipient_snapshot") else {
+        return false;
+    };
+    !fallback_sink_id.trim().is_empty()
+        && fallback_sink_id.len() <= 128
+        && fallback_sink_id != primary_sink_id
+        && fallback_snapshot.is_object()
+        && fallback_snapshot.get("sink_id").and_then(Value::as_str) == Some(fallback_sink_id)
+        && fallback_snapshot.get("fallback").is_none()
+}
+
 struct AlarmRecipientInput {
     recipient_key: String,
     recipient_snapshot: Value,
@@ -877,6 +899,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 recipient.recipient_key.trim().is_empty()
                     || recipient.recipient_key.len() > 256
                     || !recipient.recipient_snapshot.is_object()
+                    || !valid_fallback_snapshot(&recipient.recipient_snapshot)
                     || recipient.recipient_snapshot.to_string().len() > 16 * 1024
             ) {
                 return Err(invalid("At least one recipient with a JSON object snapshot (maximum 16 KiB) is required".into()));
@@ -929,7 +952,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 tx.execute(
                     "UPDATE deliveries
                      SET status='cancelled', failure_reason='alarm_disabled', updated_at=?1
-                     WHERE alarm_id=?2 AND status='pending'",
+                     WHERE alarm_id=?2 AND status='pending' AND delivery_kind='reminder'",
                     rusqlite::params![now, args.alarm_id],
                 ).map_err(|error| store_error(error.into()))?;
             }

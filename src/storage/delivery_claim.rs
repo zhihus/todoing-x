@@ -2,6 +2,8 @@ use super::{Store, StoreError};
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{TransactionBehavior, params};
 use serde::Serialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 const MAX_ATTEMPTS_PER_CYCLE: i64 = 10;
@@ -15,6 +17,9 @@ pub struct DeliveryClaim {
     pub recipient_key: String,
     pub recipient_snapshot_json: String,
     pub idempotency_key: String,
+    pub delivery_kind: String,
+    pub parent_delivery_id: Option<String>,
+    pub failure_reason: Option<String>,
     pub scheduled_at: String,
     pub cycle_id: String,
     pub attempt_count: u32,
@@ -68,7 +73,8 @@ impl Store {
 
         let expired_claims = {
             let mut statement = transaction.prepare(
-                "SELECT delivery_id, cycle_id, attempt_count, updated_at
+                "SELECT delivery_id, cycle_id, attempt_count, updated_at, delivery_kind,
+                        alarm_id, occurrence_id, recipient_key, recipient_snapshot_json
                  FROM deliveries
                  WHERE status='sending'
                    AND (claim_expires_at IS NULL OR claim_expires_at<=?1)
@@ -80,12 +86,17 @@ impl Store {
                     row.get::<_, String>(1)?,
                     row.get::<_, i64>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
                 ))
             })?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
-        for (delivery_id, cycle_id, attempt_count, started_at) in &expired_claims {
+        for (delivery_id, cycle_id, attempt_count, started_at, delivery_kind, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json) in &expired_claims {
             if *attempt_count > 0 {
                 transaction.execute(
                     "INSERT OR IGNORE INTO delivery_attempts(
@@ -110,6 +121,18 @@ impl Store {
                  WHERE delivery_id=?4 AND status='sending'",
                 params![status, retry_at, now_text, delivery_id],
             )?;
+            if status == "dead_letter" && delivery_kind == "reminder" {
+                enqueue_fallback_delivery(
+                    &transaction,
+                    delivery_id,
+                    alarm_id,
+                    occurrence_id.as_deref(),
+                    recipient_key,
+                    recipient_snapshot_json,
+                    &now_text,
+                    "claim_expired",
+                )?;
+            }
         }
         let reclaimed_expired = expired_claims.len();
 
@@ -120,28 +143,35 @@ impl Store {
                    AND attempt_count < ?3
                    AND julianday(scheduled_at)<=julianday(?1)
                    AND (next_attempt_at IS NULL OR julianday(next_attempt_at)<=julianday(?1))
-                   AND EXISTS (
-                       SELECT 1 FROM alarms a
-                       WHERE a.alarm_id=deliveries.alarm_id AND a.enabled=1
-                         AND (a.task_id IS NULL OR EXISTS (
-                             SELECT 1 FROM tasks t
-                             WHERE t.task_id=a.task_id AND t.outcome IS NULL AND t.archived_at IS NULL
-                         ))
-                         AND (a.event_id IS NULL OR EXISTS (
-                             SELECT 1 FROM calendar_events e
-                             WHERE e.event_id=a.event_id AND e.status='active'
-                         ))
-                         AND (a.occurrence_id IS NULL OR EXISTS (
-                             SELECT 1 FROM occurrences o
-                             WHERE o.occurrence_id=a.occurrence_id
-                               AND o.status NOT IN ('cancelled','skipped','completed')
-                         ))
+                   AND (
+                       deliveries.delivery_kind='fallback_notice'
+                       OR EXISTS (
+                           SELECT 1 FROM alarms a
+                           WHERE a.alarm_id=deliveries.alarm_id AND a.enabled=1
+                             AND (a.task_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM tasks t
+                                 WHERE t.task_id=a.task_id AND t.outcome IS NULL AND t.archived_at IS NULL
+                             ))
+                             AND (a.event_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM calendar_events e
+                                 WHERE e.event_id=a.event_id AND e.status='active'
+                             ))
+                             AND (a.occurrence_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM occurrences o
+                                 WHERE o.occurrence_id=a.occurrence_id
+                                   AND o.status NOT IN ('cancelled','skipped','completed')
+                             ))
+                       )
                    )
-                   AND (deliveries.occurrence_id IS NULL OR EXISTS (
-                       SELECT 1 FROM occurrences o
-                       WHERE o.occurrence_id=deliveries.occurrence_id
-                         AND o.status NOT IN ('cancelled','skipped')
-                   ))
+                   AND (
+                       deliveries.delivery_kind='fallback_notice'
+                       OR deliveries.occurrence_id IS NULL
+                       OR EXISTS (
+                           SELECT 1 FROM occurrences o
+                           WHERE o.occurrence_id=deliveries.occurrence_id
+                             AND o.status NOT IN ('cancelled','skipped')
+                       )
+                   )
                  ORDER BY julianday(COALESCE(next_attempt_at, scheduled_at)), delivery_id
                  LIMIT ?2",
             )?;
@@ -196,7 +226,8 @@ impl Store {
                 let row = transaction.query_row(
                     "SELECT delivery_id, alarm_id, occurrence_id, recipient_key,
                             idempotency_key, recipient_snapshot_json, scheduled_at, cycle_id,
-                            attempt_count, claim_generation, updated_at
+                            attempt_count, claim_generation, updated_at, delivery_kind,
+                            parent_delivery_id, failure_reason
                      FROM deliveries WHERE delivery_id=?1 AND claim_token=?2",
                     params![delivery_id, token],
                     |row| {
@@ -212,6 +243,9 @@ impl Store {
                             row.get::<_, i64>(8)?,
                             row.get::<_, i64>(9)?,
                             row.get::<_, String>(10)?,
+                            row.get::<_, String>(11)?,
+                            row.get::<_, Option<String>>(12)?,
+                            row.get::<_, Option<String>>(13)?,
                         ))
                     },
                 )?;
@@ -233,6 +267,9 @@ impl Store {
                     })?,
                     claim_started_at: row.10,
                     claim_expires_at: expires_text.clone(),
+                    delivery_kind: row.11,
+                    parent_delivery_id: row.12,
+                    failure_reason: row.13,
                 });
             }
         }
@@ -364,6 +401,18 @@ impl Store {
                 diagnostic
             ],
         )?;
+        if claim.delivery_kind == "reminder" && matches!(status, "failed" | "dead_letter") {
+            enqueue_fallback_delivery(
+                &transaction,
+                &claim.delivery_id,
+                &claim.alarm_id,
+                claim.occurrence_id.as_deref(),
+                &claim.recipient_key,
+                &claim.recipient_snapshot_json,
+                &timestamp,
+                error_code,
+            )?;
+        }
         transaction.commit()?;
         Ok(DeliveryFailureResult {
             accepted: true,
@@ -372,6 +421,70 @@ impl Store {
         })
     }
 }
+
+fn enqueue_fallback_delivery(
+    transaction: &rusqlite::Transaction<'_>,
+    primary_delivery_id: &str,
+    alarm_id: &str,
+    occurrence_id: Option<&str>,
+    recipient_key: &str,
+    primary_snapshot_json: &str,
+    failed_at: &str,
+    error_code: &str,
+) -> Result<(), StoreError> {
+    let snapshot: Value = match serde_json::from_str(primary_snapshot_json) {
+        Ok(snapshot) => snapshot,
+        Err(_) => return Ok(()),
+    };
+    let Some(fallback) = snapshot.get("fallback") else {
+        return Ok(());
+    };
+    let Some(fallback_sink_id) = fallback.get("sink_id").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let Some(fallback_snapshot) = fallback.get("recipient_snapshot") else {
+        return Ok(());
+    };
+    let primary_sink_id = snapshot.get("sink_id").and_then(Value::as_str);
+    if fallback_sink_id.trim().is_empty()
+        || fallback_sink_id.len() > 128
+        || primary_sink_id == Some(fallback_sink_id)
+        || fallback_snapshot.get("sink_id").and_then(Value::as_str) != Some(fallback_sink_id)
+        || fallback_snapshot.get("fallback").is_some()
+        || !fallback_snapshot.is_object()
+    {
+        return Ok(());
+    }
+
+    let identity = format!("{primary_delivery_id}|{fallback_sink_id}");
+    let digest = hex::encode(Sha256::digest(identity.as_bytes()));
+    let fallback_delivery_id = format!("f-{digest}");
+    let idempotency_key = format!("todoing:fallback:v1:{digest}");
+    let cycle_id = format!("fallback-{}", &digest[..32]);
+    let recipient_snapshot_json = serde_json::to_string(fallback_snapshot)
+        .map_err(|error| StoreError::InvalidMetadata(format!("fallback_snapshot: {error}")))?;
+    transaction.execute(
+        "INSERT OR IGNORE INTO deliveries(
+            delivery_id,alarm_id,occurrence_id,recipient_key,recipient_snapshot_json,
+            idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at,
+            delivery_kind,parent_delivery_id,failure_reason
+         ) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?8,0,?7,?7,'fallback_notice',?9,?10)",
+        params![
+            fallback_delivery_id,
+            alarm_id,
+            occurrence_id,
+            recipient_key,
+            recipient_snapshot_json,
+            idempotency_key,
+            failed_at,
+            cycle_id,
+            primary_delivery_id,
+            error_code
+        ],
+    )?;
+    Ok(())
+}
+
 
 fn retry_at_after_failure(attempt_count: i64, failed_at: DateTime<Utc>) -> Option<String> {
     let delay = RETRY_BACKOFF_MINUTES.get(usize::try_from(attempt_count - 1).ok()?)?;
