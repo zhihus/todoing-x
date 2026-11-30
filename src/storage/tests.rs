@@ -149,7 +149,8 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
          ALTER TABLE recovery_batches DROP COLUMN claim_generation;
          ALTER TABLE recovery_batches DROP COLUMN claim_expires_at;
          ALTER TABLE recovery_batches DROP COLUMN claim_token;
-         DELETE FROM schema_migrations WHERE version=12;
+         ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
+         DELETE FROM schema_migrations WHERE version IN (12,13);
          UPDATE store_metadata SET value='11' WHERE key='schema_version';"
     ).unwrap();
     drop(connection);
@@ -161,7 +162,12 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
         .filter_map(Result::ok).map(|entry| entry.path())
         .filter(|path| path.file_name().unwrap().to_string_lossy().contains("pre-upgrade-v11-to-v12"))
         .collect::<Vec<_>>();
-    assert_eq!(manifests.len(), 4, "both schema upgrades must have database and manifest backups");
+    assert_eq!(manifests.len(), 2, "v11-to-v12 backup database and manifest must exist");
+    let next_manifests = std::fs::read_dir(backup_dir).unwrap()
+        .filter_map(Result::ok).map(|entry| entry.path())
+        .filter(|path| path.file_name().unwrap().to_string_lossy().contains("pre-upgrade-v12-to-v13"))
+        .collect::<Vec<_>>();
+    assert_eq!(next_manifests.len(), 2, "v12-to-v13 backup database and manifest must exist");
 }
 
 #[test]
