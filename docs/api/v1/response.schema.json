@@ -92,7 +92,9 @@
                 "holiday.invalid_range",
                 "holiday.invalid_year",
                 "holiday.region_required",
-                "holiday.source_unavailable"
+                "holiday.source_unavailable",
+                "actor_identity_unavailable",
+                "idempotency_key_legacy_scope"
               ]
             },
             "message": {
