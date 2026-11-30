@@ -223,6 +223,33 @@ pub fn busy(
     Ok(items)
 }
 
+pub fn continuous_busy_end(
+    connection: &Connection,
+    instant: DateTime<Utc>,
+    exclusion: &Exclusion,
+) -> Result<Option<DateTime<Utc>>, ScheduleQueryError> {
+    let mut intervals = load_items(connection)?
+        .into_iter()
+        .filter(|item| item.busy && !exclusion.excludes(item))
+        .filter_map(|item| item.interval)
+        .filter(|interval| interval.end > instant)
+        .collect::<Vec<_>>();
+    intervals.sort_by_key(|interval| interval.start);
+    Ok(merge_busy_end(&intervals, instant))
+}
+
+fn merge_busy_end(intervals: &[Interval], instant: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let mut end = intervals.iter()
+        .filter(|interval| interval.start <= instant && interval.end > instant)
+        .map(|interval| interval.end)
+        .max()?;
+    for interval in intervals.iter().filter(|interval| interval.start > instant) {
+        if interval.start > end { break; }
+        if interval.end > end { end = interval.end; }
+    }
+    Some(end)
+}
+
 pub fn overlaps(
     connection: &Connection,
     proposed: &Interval,
@@ -579,6 +606,43 @@ fn parse_instant(value: &str, field: &str) -> Result<DateTime<Utc>, ScheduleQuer
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continuous_busy_end_merges_overlapping_and_adjacent_intervals() {
+        let at = parse_instant("2026-12-01T10:00:00Z", "instant").unwrap();
+        let intervals = vec![
+            Interval::new(
+                parse_instant("2026-12-01T09:00:00Z", "start").unwrap(),
+                parse_instant("2026-12-01T10:30:00Z", "end").unwrap(),
+            ).unwrap(),
+            Interval::new(
+                parse_instant("2026-12-01T10:30:00Z", "start").unwrap(),
+                parse_instant("2026-12-01T11:00:00Z", "end").unwrap(),
+            ).unwrap(),
+            Interval::new(
+                parse_instant("2026-12-01T10:45:00Z", "start").unwrap(),
+                parse_instant("2026-12-01T12:00:00Z", "end").unwrap(),
+            ).unwrap(),
+            Interval::new(
+                parse_instant("2026-12-01T12:01:00Z", "start").unwrap(),
+                parse_instant("2026-12-01T13:00:00Z", "end").unwrap(),
+            ).unwrap(),
+        ];
+        assert_eq!(
+            merge_busy_end(&intervals, at).unwrap(),
+            parse_instant("2026-12-01T12:00:00Z", "expected").unwrap()
+        );
+    }
+
+    #[test]
+    fn continuous_busy_end_returns_none_when_instant_is_free() {
+        let at = parse_instant("2026-12-01T10:00:00Z", "instant").unwrap();
+        let intervals = vec![Interval::new(
+            parse_instant("2026-12-01T10:00:01Z", "start").unwrap(),
+            parse_instant("2026-12-01T11:00:00Z", "end").unwrap(),
+        ).unwrap()];
+        assert_eq!(merge_busy_end(&intervals, at), None);
+    }
 
     #[test]
     fn interval_overlap_uses_half_open_semantics() {

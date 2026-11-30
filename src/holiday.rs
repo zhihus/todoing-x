@@ -623,6 +623,35 @@ fn validate_region(country_code: &str, subdivision_code: Option<&str>) -> Result
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn install_test_dataset(
+    root: &Path,
+    country_code: &str,
+    year: i32,
+    holiday_dates: &[(&str, &str)],
+) -> Result<(), HolidayError> {
+    let source_payload_json = "todoing-test-holiday-fixture".to_string();
+    let mut holidays = holiday_dates.iter().map(|(date, name)| HolidayDate {
+        date: (*date).to_string(),
+        name: (*name).to_string(),
+    }).collect::<Vec<_>>();
+    holidays.sort_by(|left, right| (&left.date, &left.name).cmp(&(&right.date, &right.name)));
+    let dataset = HolidayDataset {
+        format_version: 1,
+        source: SOURCE_ID.into(),
+        country_code: country_code.to_string(),
+        subdivision_code: None,
+        year,
+        dataset_version: hex::encode(Sha256::digest(source_payload_json.as_bytes())),
+        source_payload_json,
+        fetched_at: Utc::now().to_rfc3339(),
+        coverage_start: format!("{year:04}-01-01"),
+        coverage_end: format!("{year:04}-12-31"),
+        holidays,
+    };
+    install_dataset(root, dataset).map(|_| ())
+}
+
 fn validate_year(year: i32) -> Result<(), HolidayError> {
     if !(1..=9999).contains(&year)
         || NaiveDate::from_ymd_opt(year, 1, 1).is_none()

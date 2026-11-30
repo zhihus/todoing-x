@@ -2,13 +2,13 @@ use crate::{
     config::ProjectConfig,
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
     recurrence::{
-        self, LeapDayPolicy, MonthlyMissingDayPolicy, RecurrenceRule, TimedExpansionOptions,
+        self, Frequency, HolidayCalendar, LeapDayPolicy, MonthlyMissingDayPolicy, RecurrenceRule, TimedExpansionOptions,
         UntilBoundary,
     },
     schedule_queries::{self, Exclusion},
     storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
 };
-use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, NaiveDateTime, SecondsFormat, Utc};
 use rusqlite::{OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -853,6 +853,14 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
 
     match execute_once(request, root) {
         Ok(response) => {
+            if response.get("status").and_then(Value::as_str) == Some("needs_input") {
+                let connection = store.connection().map_err(store_error)?;
+                connection.execute(
+                    "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3 AND state='processing'",
+                    rusqlite::params![project_id.as_str(), actor_id, request_id],
+                ).map_err(|error| store_error(error.into()))?;
+                return Ok(response);
+            }
             let response_json = serde_json::to_string(&response).map_err(|error| ApiError {
                 code: "internal_error",
                 message: format!("Cannot persist API response: {error}"),
@@ -1315,7 +1323,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             let attempts = rows.collect::<Result<Vec<_>,_>>().map_err(|error| store_error(error.into()))?;
             let delivery = connection.query_row(
                 "SELECT status,delivery_kind,scheduled_at,next_attempt_at,attempt_count,
-                        error_classification,failure_reason,parent_delivery_id
+                        error_classification,failure_reason,parent_delivery_id,skipped_at
                  FROM deliveries WHERE delivery_id=?1",
                 [&args.delivery_id],
                 |row| Ok(json!({
@@ -1326,9 +1334,15 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     "attempt_count":row.get::<_,i64>(4)?,
                     "error_classification":row.get::<_,Option<String>>(5)?,
                     "failure_reason":row.get::<_,Option<String>>(6)?,
-                    "parent_delivery_id":row.get::<_,Option<String>>(7)?
+                    "parent_delivery_id":row.get::<_,Option<String>>(7)?,
+                    "skipped_at":row.get::<_,Option<String>>(8)?
                 }))
             ).map_err(|error| store_error(error.into()))?;
+            let delivery = if delivery["skipped_at"].is_string() {
+                let mut value = delivery;
+                value["status"] = json!("skipped");
+                value
+            } else { delivery };
             Ok(json!({"delivery_id":args.delivery_id,"delivery":delivery,"attempts":attempts}))
         }
         "delivery.retry" => {
@@ -1506,12 +1520,20 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 let range_end = chrono::NaiveDate::parse_from_str(&args.range_end, "%Y-%m-%d")
                     .map_err(|error| invalid(format!("all-day range_end must be YYYY-MM-DD: {error}")))?;
                 let exdates = HashSet::new();
+                let inclusive_range_end = range_end.pred_opt()
+                    .ok_or_else(|| invalid("all-day range_end is out of range".into()))?;
+                let holidays = match unpack_holiday_expansion(load_recurrence_holidays(
+                    root, &rule, dtstart, range_start, inclusive_range_end
+                )?) {
+                    Ok(value) => value,
+                    Err(response) => return Ok(response),
+                };
                 let (expanded, holiday_dataset_version) = recurrence::expand_all_day(
                     &rule, dtstart, args.duration_days.expect("validated duration_days"),
                     recurrence::ExpansionOptions {
                         range_start, range_end, exdates: &exdates,
                         monthly_missing_day_policy: monthly_policy, leap_day_policy: leap_policy,
-                        holidays: None, max_results: args.max_results,
+                        holidays: holidays.as_ref(), max_results: args.max_results,
                     },
                 ).map_err(|error| invalid(error.to_string()))?;
                 let until_at = match &rule.until {
@@ -1576,9 +1598,18 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             let range_start = DateTime::parse_from_rfc3339(&args.range_start).map_err(|e| invalid(format!("range_start must be RFC3339: {e}")))?.with_timezone(&Utc);
             let range_end = DateTime::parse_from_rfc3339(&args.range_end).map_err(|e| invalid(format!("range_end must be RFC3339: {e}")))?.with_timezone(&Utc);
             let exdates = HashSet::new();
+            let timezone = crate::timezone::parse_timezone(&args.timezone_id)
+                .map_err(|error| invalid(format!("invalid recurrence timezone: {error}")))?;
+            let holidays = match unpack_holiday_expansion(load_recurrence_holidays(
+                root, &rule, dtstart.date(), range_start.with_timezone(&timezone).date_naive(),
+                range_end.with_timezone(&timezone).date_naive()
+            )?) {
+                Ok(value) => value,
+                Err(response) => return Ok(response),
+            };
             let expanded = recurrence::expand_timed(&rule, dtstart, &args.timezone_id, TimedExpansionOptions {
                 range_start, range_end, exdates: &exdates, monthly_missing_day_policy: monthly_policy,
-                leap_day_policy: leap_policy, holidays: None, max_results: args.max_results,
+                leap_day_policy: leap_policy, holidays: holidays.as_ref(), max_results: args.max_results,
             }).map_err(|error| invalid(error.to_string()))?;
             let until_at = match &rule.until {
                 Some(UntilBoundary::Date(date)) => Some(date.to_string()),
@@ -1626,7 +1657,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             let mut connection = store.connection().map_err(store_error)?;
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)
                 .map_err(|error| store_error(StoreError::from(error)))?;
-            let preview = recurrence_series_edit_preview(&transaction, &args)?;
+            let preview = recurrence_series_edit_preview(&transaction, root, &args)?;
             transaction.commit().map_err(|error| store_error(StoreError::from(error)))?;
             Ok(preview)
         }
@@ -1793,12 +1824,20 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                         "february_28" => LeapDayPolicy::February28, "march_1" => LeapDayPolicy::March1,
                         _ => return Err(invalid("stored leap-day policy is invalid".into())),
                     };
+                    let inclusive_range_end = range_end.pred_opt()
+                        .ok_or_else(|| invalid("all-day range_end is out of range".into()))?;
+                    let holidays = match unpack_holiday_expansion(load_recurrence_holidays(
+                        root, &rule, dtstart, range_start, inclusive_range_end
+                    )?) {
+                        Ok(value) => value,
+                        Err(response) => return Ok(response),
+                    };
                     let (expanded, holiday_dataset_version) = recurrence::expand_all_day(
                         &rule, dtstart, u32::try_from(series.2).map_err(|_| invalid("stored all-day duration is invalid".into()))?,
                         recurrence::ExpansionOptions {
                             range_start, range_end, exdates: &exdates,
                             monthly_missing_day_policy: monthly_policy, leap_day_policy: leap_policy,
-                            holidays: None, max_results: args.max_results,
+                            holidays: holidays.as_ref(), max_results: args.max_results,
                         },
                     ).map_err(|e| invalid(e.to_string()))?;
                     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
@@ -1887,9 +1926,18 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "february_28" => LeapDayPolicy::February28,"march_1" => LeapDayPolicy::March1,
                 _ => return Err(invalid("stored leap-day policy is invalid".into())),
             };
+            let timezone = crate::timezone::parse_timezone(&series.1)
+                .map_err(|error| invalid(format!("invalid recurrence timezone: {error}")))?;
+            let holidays = match unpack_holiday_expansion(load_recurrence_holidays(
+                root, &rule, dtstart.date(), range_start.with_timezone(&timezone).date_naive(),
+                range_end.with_timezone(&timezone).date_naive()
+            )?) {
+                Ok(value) => value,
+                Err(response) => return Ok(response),
+            };
             let expanded = recurrence::expand_timed(&rule,dtstart,&series.1,TimedExpansionOptions {
                 range_start,range_end,exdates:&exdates,monthly_missing_day_policy:monthly_policy,
-                leap_day_policy:leap_policy,holidays:None,max_results:args.max_results,
+                leap_day_policy:leap_policy,holidays:holidays.as_ref(),max_results:args.max_results,
             }).map_err(|e| invalid(e.to_string()))?;
             let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros,true);
             let mut inserted = Vec::new();
@@ -2738,6 +2786,79 @@ fn task_value(repository: &TaskRepository, task: &Task) -> Result<Value, ApiErro
     Ok(value)
 }
 
+
+#[derive(Debug)]
+enum HolidayExpansion {
+    NotRequired,
+    Ready(HolidayCalendar),
+    NeedsInput(Value),
+}
+
+/// Loads only immutable local holiday datasets. The range end is inclusive.
+/// COUNT consumes candidates before the query window, so coverage begins at DTSTART.
+fn load_recurrence_holidays(
+    root: &Path,
+    rule: &RecurrenceRule,
+    dtstart: chrono::NaiveDate,
+    range_start: chrono::NaiveDate,
+    range_end: chrono::NaiveDate,
+) -> Result<HolidayExpansion, ApiError> {
+    if !matches!(&rule.frequency, Frequency::Weekdays) {
+        return Ok(HolidayExpansion::NotRequired);
+    }
+    if range_start > range_end {
+        return Err(invalid("holiday coverage window is invalid".into()));
+    }
+    let required_start = if rule.count.is_some() { dtstart } else { dtstart.max(range_start) };
+    if required_start > range_end {
+        return Ok(HolidayExpansion::NotRequired);
+    }
+    match crate::holiday::read_project_calendar_range(root, required_start, range_end) {
+        Ok(calendar) => Ok(HolidayExpansion::Ready(calendar)),
+        Err(error) if matches!(
+            &error,
+            &crate::holiday::HolidayError::RegionRequired
+                | &crate::holiday::HolidayError::CoverageMissing
+        ) => {
+            let required_years = (required_start.year()..=range_end.year()).collect::<Vec<_>>();
+            Ok(HolidayExpansion::NeedsInput(json!({
+                "status": "needs_input",
+                "code": error.code(),
+                "message": error.to_string(),
+                "options": [
+                    {"id": "set_project_region", "label": "Set or confirm the project country and subdivision"},
+                    {"id": "refresh_holiday_datasets", "label": "Install the missing local holiday datasets"}
+                ],
+                "context": {
+                    "required_from": required_start.to_string(),
+                    "required_through": range_end.to_string(),
+                    "required_years": required_years
+                },
+                "mutation_applied": false
+            })))
+        }
+        Err(error) => Err(ApiError {
+            code: error.code(),
+            message: error.to_string(),
+            retryable: false,
+            details: json!({
+                "required_from": required_start.to_string(),
+                "required_through": range_end.to_string()
+            }),
+        }),
+    }
+}
+
+fn unpack_holiday_expansion(
+    expansion: HolidayExpansion,
+) -> Result<Option<HolidayCalendar>, Value> {
+    match expansion {
+        HolidayExpansion::NotRequired => Ok(None),
+        HolidayExpansion::Ready(calendar) => Ok(Some(calendar)),
+        HolidayExpansion::NeedsInput(response) => Err(response),
+    }
+}
+
 fn series_edit_needs_input(code: &str, message: impl Into<String>) -> Value {
     json!({
         "status": "needs_input",
@@ -2749,6 +2870,7 @@ fn series_edit_needs_input(code: &str, message: impl Into<String>) -> Value {
 
 fn recurrence_series_edit_preview(
     connection: &rusqlite::Connection,
+    root: &Path,
     args: &RecurrenceSeriesEditArgs,
 ) -> Result<Value, ApiError> {
     if args.series_id.trim().is_empty()
@@ -2942,6 +3064,12 @@ fn recurrence_series_edit_preview(
         let boundary_end = parsed_boundary_date
             .succ_opt()
             .ok_or_else(|| invalid("boundary date is out of range".into()))?;
+        let old_holidays = match unpack_holiday_expansion(load_recurrence_holidays(
+            root, &old_rule, original_start_date, original_start_date, parsed_boundary_date
+        )?) {
+            Ok(value) => value,
+            Err(response) => return Ok(response),
+        };
         let empty_exdates = HashSet::new();
         let old_candidates = recurrence::expand_dates(
             &old_rule,
@@ -2952,7 +3080,7 @@ fn recurrence_series_edit_preview(
                 exdates: &empty_exdates,
                 monthly_missing_day_policy: monthly_policy,
                 leap_day_policy: leap_policy,
-                holidays: None,
+                holidays: old_holidays.as_ref(),
                 max_results: 5000,
             },
         );
@@ -3016,6 +3144,12 @@ fn recurrence_series_edit_preview(
     } else {
         expansion_start
     };
+    let new_holidays = match unpack_holiday_expansion(load_recurrence_holidays(
+        root, &new_rule, expansion_start, candidate_range_start, range_end_date
+    )?) {
+        Ok(value) => value,
+        Err(response) => return Ok(response),
+    };
     let empty_exdates = HashSet::new();
     let expanded = recurrence::expand_dates(
         &new_rule,
@@ -3026,7 +3160,7 @@ fn recurrence_series_edit_preview(
             exdates: &empty_exdates,
             monthly_missing_day_policy: monthly_policy,
             leap_day_policy: leap_policy,
-            holidays: None,
+            holidays: new_holidays.as_ref(),
             max_results: args.max_results,
         },
     );
@@ -3749,6 +3883,66 @@ mod tests {
             );
         }
         assert_eq!(seen.len(), API_OPERATIONS.len());
+    }
+
+    #[test]
+    fn weekdays_recurrence_requires_coverage_and_retries_after_local_refresh() {
+        let root = setup_project();
+        crate::region::set_project_region(root.path(), "ES", None).unwrap();
+        let task = execute(
+            request("api-test-project", "task.create", json!({"title":"Holiday-aware task"})),
+            root.path(),
+        ).unwrap();
+        let task_id = task["task"]["id"].as_i64().unwrap();
+        let mut create = request("api-test-project", "recurrence.series.create", json!({
+            "series_id":"holiday-series",
+            "task_id":task_id,
+            "recurrence_rule":"WEEKDAYS",
+            "timezone_id":"Europe/Madrid",
+            "dtstart":"2026-12-24",
+            "all_day":true,
+            "duration_days":1,
+            "range_start":"2026-12-24",
+            "range_end":"2026-12-29"
+        }));
+        create.request_id = Some("00000000-0000-4000-8000-000000000777".into());
+
+        let missing = execute(create.clone(), root.path()).unwrap();
+        assert_eq!(missing["status"], "needs_input");
+        assert_eq!(missing["code"], "holiday.coverage_missing");
+        assert_eq!(missing["mutation_applied"], false);
+        assert_eq!(missing["context"]["required_from"], "2026-12-24");
+        let store = Store::open(root.path(), None).unwrap();
+        let before: i64 = store.connection().unwrap()
+            .query_row("SELECT COUNT(*) FROM recurrence_series", [], |row| row.get(0)).unwrap();
+        assert_eq!(before, 0);
+
+        crate::holiday::install_test_dataset(
+            root.path(), "ES", 2026, &[("2026-12-25", "Christmas Day")]
+        ).unwrap();
+        let created = execute(create, root.path()).unwrap();
+        assert_eq!(created["all_day"], true);
+        assert_eq!(created["materialized_count"], 2);
+        let dates = created["occurrences"].as_array().unwrap().iter()
+            .map(|item| item["start_date"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(dates, vec!["2026-12-24", "2026-12-28"]);
+        assert!(created["holiday_dataset_version"].as_str().is_some());
+
+        let mut expand = request("api-test-project", "recurrence.series.expand", json!({
+            "series_id":"holiday-series",
+            "range_start":"2027-01-01",
+            "range_end":"2027-01-06"
+        }));
+        expand.request_id = Some("00000000-0000-4000-8000-000000000778".into());
+        let missing_next_year = execute(expand.clone(), root.path()).unwrap();
+        assert_eq!(missing_next_year["status"], "needs_input");
+        assert_eq!(missing_next_year["code"], "holiday.coverage_missing");
+        crate::holiday::install_test_dataset(
+            root.path(), "ES", 2027, &[("2027-01-01", "New Year's Day")]
+        ).unwrap();
+        let next_year = execute(expand, root.path()).unwrap();
+        assert_eq!(next_year["materialized_count"], 2);
+        assert!(next_year["holiday_dataset_version"].as_str().is_some());
     }
 
     #[test]

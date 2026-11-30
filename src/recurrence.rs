@@ -300,13 +300,6 @@ pub fn expand_dates(
     if matches!(&rule.until, Some(UntilBoundary::Instant(_))) {
         return Err(RecurrenceError::InvalidBoundary("date-only expansion requires a date UNTIL boundary".into()));
     }
-    if matches!(&rule.frequency, Frequency::Weekdays) {
-        let calendar = holidays.ok_or(RecurrenceError::HolidayCoverageMissing)?;
-        calendar.validate()?;
-        if !calendar.covers(range_start, range_end) {
-            return Err(RecurrenceError::HolidayCoverageMissing);
-        }
-    }
     if dtstart > range_end {
         return Ok(ExpandedDates {
             dates: Vec::new(),
@@ -314,6 +307,14 @@ pub fn expand_dates(
             holiday_subdivision_code: None,
             holiday_dataset_version: None,
         });
+    }
+    if matches!(&rule.frequency, Frequency::Weekdays) {
+        let calendar = holidays.ok_or(RecurrenceError::HolidayCoverageMissing)?;
+        calendar.validate()?;
+        let required_start = if rule.count.is_some() { dtstart } else { dtstart.max(range_start) };
+        if !calendar.covers(required_start, range_end) {
+            return Err(RecurrenceError::HolidayCoverageMissing);
+        }
     }
 
     let until = match &rule.until { Some(UntilBoundary::Date(date)) => Some(*date), _ => None };
