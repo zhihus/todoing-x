@@ -9,6 +9,9 @@
 - [ ] Add capacity-query API contract tests: empty/occupied stores, accurate remaining capacity, no reservation side effect, and secret redaction.
 - [ ] Add Agent admission tests for available/exhausted capacity and structured `capacity_exceeded` details.
 - [ ] Add multi-process race tests proving exactly one winner for the final slot.
+- [ ] Add idempotent retry tests when an admission commits but its response is lost.
+- [ ] Add tests distinguishing capacity exhaustion from SQLite busy/timeout and proving bounded retry behavior.
+- [ ] Add consistent-snapshot tests for capacity limit, occupancy, free slots, and active execution details.
 - [ ] Add tests proving every CLI Agent task mutation path requires a valid execution lock/reservation, including when the task is otherwise unlocked.
 - [ ] Add lease expiry, recovery grace, fencing, stale-owner, release, heartbeat, and crash/restart accounting tests.
 - [ ] Add API v1 schema, stable error-code, CLI output, and backward-compatibility tests.
@@ -20,7 +23,7 @@
 
 - [ ] Resolve the open decisions in `design.md` before selecting public config/API names or recovery semantics.
 - [ ] Implement a trusted client-origin foundation with distinct CLI and reserved GUI origin values; do not trust request-supplied origin/role fields.
-- [ ] Fully implement trusted CLI origin and Agent-versus-human/operator role propagation using a verified local trust boundary.
+- [ ] Fully implement trusted CLI-origin classification using a verified local trust boundary; keep authorization roles separate from capacity policy.
 - [ ] Keep GUI authentication/session issuance and GUI request integration explicitly out of scope; document the follow-up integration contract.
 - [ ] Add the per-store capacity setting with effective default 1 and validation.
 - [ ] Add the generic read-only capacity query to API v1 (or the explicitly approved API version).
