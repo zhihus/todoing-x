@@ -609,6 +609,70 @@ fn store_error(error: StoreError) -> ApiError {
     }
 }
 
+const API_OPERATIONS: &[&str] = &[
+    "store.init",
+    "store.info",
+    "store.verify",
+    "store.migrate",
+    "store.snapshot",
+    "store.snapshot.verify",
+    "store.snapshot.restore",
+    "task.temporal.set",
+    "alarm.create",
+    "alarm.update",
+    "alarm.get",
+    "alarm.list",
+    "delivery.history.list",
+    "delivery.retry",
+    "calendar.event.create",
+    "calendar.event.update",
+    "calendar.event.get",
+    "calendar.event.list",
+    "calendar.event.cancel",
+    "schedule.agenda",
+    "schedule.busy",
+    "schedule.overlaps",
+    "recurrence.series.create",
+    "recurrence.series.get",
+    "recurrence.series.expand",
+    "recurrence.series.edit.preview",
+    "recurrence.series.edit.commit",
+    "recurrence.occurrence.exclude",
+    "recurrence.occurrence.override",
+    "recurrence.occurrence.status.set",
+    "task.create",
+    "task.list",
+    "task.get",
+    "task.archive",
+    "task.restore",
+    "task.update",
+    "task.status.set",
+    "task.complete",
+    "task.cancel",
+    "task.reopen",
+    "task.label.add",
+    "task.label.remove",
+    "task.commit.add",
+    "task.dependency.add",
+    "task.dependency.remove",
+    "task.dependency.list",
+    "task.history.list",
+    "task.version.list",
+    "task.version.get",
+    "task.version.compare",
+    "task.version.approve",
+    "task.lock.acquire",
+    "task.lock.heartbeat",
+    "task.lock.release",
+    "task.lock.recover",
+    "task.external-ref.add",
+    "task.external-ref.list",
+    "task.external-ref.remove",
+    "task.review.add",
+    "task.review.list",
+    "task.commit.finalize",
+];
+
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if request.request_id.is_none()
         || request.operation == "store.init"
@@ -746,69 +810,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             details: json!({}),
         });
     }
-    const OPERATIONS: &[&str] = &[
-        "store.init",
-        "store.info",
-        "store.verify",
-        "store.migrate",
-        "store.snapshot",
-        "store.snapshot.verify",
-        "store.snapshot.restore",
-        "task.temporal.set",
-        "alarm.create",
-        "alarm.update",
-        "alarm.get",
-        "alarm.list",
-        "delivery.history.list",
-        "delivery.retry",
-        "calendar.event.create",
-        "calendar.event.update",
-        "calendar.event.get",
-        "calendar.event.list",
-        "calendar.event.cancel",
-        "schedule.agenda",
-        "schedule.busy",
-        "schedule.overlaps",
-        "recurrence.series.create",
-        "recurrence.series.get",
-        "recurrence.series.expand",
-        "recurrence.series.edit.preview",
-        "recurrence.series.edit.commit",
-        "recurrence.occurrence.exclude",
-        "recurrence.occurrence.override",
-        "recurrence.occurrence.status.set",
-        "task.create",
-        "task.list",
-        "task.get",
-        "task.archive",
-        "task.restore",
-        "task.update",
-        "task.status.set",
-        "task.complete",
-        "task.cancel",
-        "task.reopen",
-        "task.label.add",
-        "task.label.remove",
-        "task.commit.add",
-        "task.dependency.add",
-        "task.dependency.remove",
-        "task.dependency.list",
-        "task.history.list",
-        "task.version.list",
-        "task.version.get",
-        "task.version.compare",
-        "task.version.approve",
-        "task.lock.acquire",
-        "task.lock.heartbeat",
-        "task.lock.release",
-        "task.lock.recover",
-        "task.external-ref.add",
-        "task.external-ref.list",
-        "task.external-ref.remove",
-        "task.review.add",
-        "task.review.list",
-        "task.commit.finalize",
-    ];
+    if !API_OPERATIONS.contains(&request.operation.as_str()) {
     if !OPERATIONS.contains(&request.operation.as_str()) {
         return Err(invalid(format!(
             "Unknown operation '{}'",
@@ -3561,6 +3563,26 @@ mod tests {
             args,
             lock_token: None,
         }
+    }
+
+    #[test]
+    fn every_registered_api_v1_operation_reaches_its_dispatch_handler() {
+        let root = setup_project();
+        let mut seen = HashSet::new();
+        for operation in API_OPERATIONS {
+            assert!(seen.insert(*operation), "duplicate operation: {operation}");
+            let result = execute(
+                request("api-test-project",operation,json!({"__contract_probe__":true})),
+                root.path(),
+            );
+            if let Err(error) = result {
+                assert!(
+                    !error.message.contains("Unknown operation"),
+                    "registered operation has no dispatch handler: {operation}"
+                );
+            }
+        }
+        assert_eq!(seen.len(), API_OPERATIONS.len());
     }
 
     #[test]
