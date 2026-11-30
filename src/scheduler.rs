@@ -168,7 +168,11 @@ pub fn run_tick(
                     report.recovery_stale_claims += 1;
                 }
             }
-            SinkOutcome::Failure { classification, error_code, diagnostic } => {
+            SinkOutcome::Failure {
+                classification,
+                error_code,
+                diagnostic,
+            } => {
                 let classification = match classification {
                     SinkFailureClass::Transient => DeliveryFailureClassification::Transient,
                     SinkFailureClass::Permanent => DeliveryFailureClassification::Permanent,
