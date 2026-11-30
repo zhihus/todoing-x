@@ -21,7 +21,7 @@ use std::{
     process::Command,
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct Request {
     api_version: u32,
@@ -630,7 +630,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         Ok(store) => store,
         Err(_) => return execute_once(request, root),
     };
-    let request_id = request.request_id.as_deref().unwrap_or_default();
+    let request_id = request.request_id.clone().unwrap_or_default();
+    let actor_id = request.actor_id.clone();
     let canonical_request = serde_json::to_vec(&json!({
         "api_version": request.api_version,
         "project_id": request.project_id,
@@ -707,7 +708,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             connection.execute(
                 "UPDATE api_requests SET state='completed',response_json=?1,completed_at=?2
                  WHERE project_id=?3 AND actor_id=?4 AND request_id=?5 AND state='processing'",
-                rusqlite::params![response_json,now,project_id.as_str(),request.actor_id,request_id],
+                rusqlite::params![response_json,now,project_id.as_str(),actor_id,request_id],
             ).map_err(|error| store_error(error.into()))?;
             Ok(response)
         }
