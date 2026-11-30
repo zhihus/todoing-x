@@ -369,7 +369,7 @@ Required:
 
 Optional:
 - enabled: boolean, default true.
-- busy_policy: deliver (default), skip, or defer.
+- busy_policy: deliver_anyway (default), skip, or defer_until_free.
 
 Updating an alarm replaces its recipient routing set for future delivery planning. Existing delivery rows retain their immutable recipient snapshot and idempotency key. A source must exist and be active. Todoing stores routing data opaquely; it does not interpret provider-specific fields.
 

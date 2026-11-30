@@ -243,7 +243,15 @@ fn default_alarm_enabled() -> bool {
 }
 
 fn default_busy_policy() -> String {
-    "deliver".into()
+    "deliver_anyway".into()
+}
+
+fn public_busy_policy(value: &str) -> &'static str {
+    match value {
+        "deliver" => "deliver_anyway",
+        "defer" => "defer_until_free",
+        _ => "skip",
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -849,12 +857,18 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 return Err(invalid("Exactly one of task_id, event_id or occurrence_id is required".into()));
             }
             if !matches!(args.trigger_type.as_str(), "absolute" | "before_start" | "before_end")
-                || !matches!(args.busy_policy.as_str(), "deliver" | "skip" | "defer")
+                || !matches!(args.busy_policy.as_str(), "deliver_anyway" | "skip" | "defer_until_free")
                 || (args.trigger_type == "absolute" && (args.trigger_at.is_none() || args.offset_seconds.is_some()))
                 || (args.trigger_type != "absolute" && (args.trigger_at.is_some() || args.offset_seconds.is_none_or(|value| value < 0)))
             {
                 return Err(invalid("Invalid alarm trigger or busy policy".into()));
             }
+            let stored_busy_policy = match args.busy_policy.as_str() {
+                "deliver_anyway" => "deliver",
+                "skip" => "skip",
+                "defer_until_free" => "defer",
+                _ => return Err(invalid("Invalid busy policy".into())),
+            };
             if let Some(trigger_at) = args.trigger_at.as_deref() {
                 chrono::DateTime::parse_from_rfc3339(trigger_at)
                     .map_err(|_| invalid("trigger_at must be RFC3339".into()))?;
@@ -900,16 +914,24 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 tx.execute(
                     "INSERT INTO alarms(alarm_id,task_id,event_id,occurrence_id,trigger_type,trigger_at,offset_seconds,enabled,busy_policy,created_at,updated_at)
                      VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10)",
-                    rusqlite::params![args.alarm_id,args.task_id,args.event_id,args.occurrence_id,args.trigger_type,args.trigger_at,args.offset_seconds,args.enabled as i64,args.busy_policy,now],
+                    rusqlite::params![args.alarm_id,args.task_id,args.event_id,args.occurrence_id,args.trigger_type,args.trigger_at,args.offset_seconds,args.enabled as i64,stored_busy_policy,now],
                 ).map_err(|error| store_error(error.into()))?;
             } else {
                 tx.execute(
                     "UPDATE alarms SET task_id=?1,event_id=?2,occurrence_id=?3,trigger_type=?4,trigger_at=?5,offset_seconds=?6,enabled=?7,busy_policy=?8,updated_at=?9 WHERE alarm_id=?10",
-                    rusqlite::params![args.task_id,args.event_id,args.occurrence_id,args.trigger_type,args.trigger_at,args.offset_seconds,args.enabled as i64,args.busy_policy,now,args.alarm_id],
+                    rusqlite::params![args.task_id,args.event_id,args.occurrence_id,args.trigger_type,args.trigger_at,args.offset_seconds,args.enabled as i64,stored_busy_policy,now,args.alarm_id],
                 ).map_err(|error| store_error(error.into()))?;
                 // Existing deliveries retain their persisted recipient snapshot.
                 tx.execute("DELETE FROM alarm_recipients WHERE alarm_id=?1", [&args.alarm_id])
                     .map_err(|error| store_error(error.into()))?;
+            }
+            if !args.enabled {
+                tx.execute(
+                    "UPDATE deliveries
+                     SET status='cancelled', skipped_at=?1, failure_reason='alarm_disabled', updated_at=?1
+                     WHERE alarm_id=?2 AND status='pending'",
+                    rusqlite::params![now, args.alarm_id],
+                ).map_err(|error| store_error(error.into()))?;
             }
             for recipient in &args.recipients {
                 tx.execute(
@@ -976,7 +998,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 alarms.push(json!({
                     "alarm_id":row.0,"task_id":row.1,"event_id":row.2,"occurrence_id":row.3,
                     "trigger_type":row.4,"trigger_at":row.5,"offset_seconds":row.6,
-                    "enabled":row.7,"busy_policy":row.8,"recipients":recipients
+                    "enabled":row.7,"busy_policy":public_busy_policy(&row.8),"recipients":recipients
                 }));
             }
             if request.operation == "alarm.get" && alarms.is_empty() {
@@ -3381,8 +3403,8 @@ mod contract_tests {
 
         let alarm = execute(request("api-test-project", "alarm.create", json!({
             "alarm_id":"alarm-one","event_id":"alarm-event","trigger_type":"absolute",
-            "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver",
-            "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local","address":"opaque:1"}}]
+            "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver_anyway",
+            "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local","address":"opaque:1"}}],"busy_policy":"deliver_anyway"
         })), root.path()).unwrap();
         assert_eq!(
             alarm["recipients"][0]["recipient_snapshot"]["channel"],
