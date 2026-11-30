@@ -1018,16 +1018,35 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
         "api.capabilities" => {
             parse_args::<EmptyArgs>(request.args).map_err(invalid)?;
             let schema_version = store.verify().map_err(store_error)?.schema_version;
+            let holiday_coverage = crate::holiday::list_project_calendars(root).map_err(|error| ApiError {
+                code: error.code(),
+                message: error.to_string(),
+                retryable: false,
+                details: json!({}),
+            })?;
             Ok(json!({
                 "api_version": 1,
                 "schema_version": schema_version,
+                "schema_versions": {"request": 1, "response": 1},
                 "operations": API_OPERATIONS,
+                "limits": {
+                    "request_id_max_length": 128,
+                    "actor_id_max_length": 128
+                },
+                "recurrence_grammar_version": "unversioned",
+                "project_timezone": timezone_status,
+                "holiday_coverage": holiday_coverage,
+                "sink_contract": {"version": null, "status": "not_implemented"},
+                "platform_security": {
+                    "actor_identity": "request_body_untrusted",
+                    "os_acl": "not_enforced"
+                },
                 "features": {
                     "request_idempotency": true,
-                    "idempotency_scope": "mutating_operations",
+                    "idempotency_scope": "project_actor_operation_request_id",
                     "delivery_history": true,
                     "manual_delivery_retry": true,
-                    "structured_needs_input": true,
+                    "structured_needs_input": false,
                     "response_replay": true
                 }
             }))
@@ -3695,7 +3714,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(capabilities["api_version"], 1);
-        assert_eq!(capabilities["schema_version"], 16);
+        assert_eq!(capabilities["schema_version"], 17);
         assert_eq!(capabilities["features"]["request_idempotency"], true);
         assert_eq!(capabilities["features"]["delivery_history"], true);
         assert_eq!(capabilities["features"]["manual_delivery_retry"], true);
