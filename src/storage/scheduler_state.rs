@@ -138,9 +138,9 @@ mod tests {
                 .unwrap()
         );
         assert!(
-            store
+            !store
                 .commit_scheduler_tick(first.window_start, instant("2026-01-01T10:04:00Z"))
-                .is_err()
+                .unwrap()
         );
     }
 }

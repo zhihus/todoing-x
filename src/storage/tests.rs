@@ -477,14 +477,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '12' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '14' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(12))
+        Err(StoreError::UnsupportedSchemaVersion(14))
     ));
 }
 
