@@ -3579,12 +3579,16 @@ mod tests {
                 request("api-test-project",operation,json!({"__contract_probe__":true})),
                 root.path(),
             );
-            if let Err(error) = result {
-                assert!(
-                    !error.message.contains("Unknown operation"),
-                    "registered operation has no dispatch handler: {operation}"
-                );
-            }
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.code,
+                "invalid_request",
+                "operation {operation} must reject unknown argument properties"
+            );
+            assert!(
+                !error.message.contains("Unknown operation"),
+                "registered operation has no dispatch handler: {operation}"
+            );
         }
         assert_eq!(seen.len(), API_OPERATIONS.len());
     }
