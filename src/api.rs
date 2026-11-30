@@ -3677,13 +3677,16 @@ mod tests {
     fn every_registered_api_v1_operation_reaches_its_dispatch_handler() {
         let schema: Value =
             serde_json::from_str(include_str!("../schemas/api-v1.schema.json")).unwrap();
-        let schema_operations = schema["properties"]["operation"]["enum"]
+        let mut schema_operations = schema["properties"]["operation"]["enum"]
             .as_array()
             .unwrap()
             .iter()
             .map(|value| value.as_str().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(schema_operations.as_slice(), API_OPERATIONS);
+        let mut registered_operations = API_OPERATIONS.to_vec();
+        schema_operations.sort_unstable();
+        registered_operations.sort_unstable();
+        assert_eq!(schema_operations, registered_operations);
         assert!(
             API_IDEMPOTENT_WRITE_OPERATIONS
                 .iter()
@@ -3746,7 +3749,7 @@ mod tests {
         .unwrap();
         store.connection().unwrap().execute(
             "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-             VALUES ('api-test-project','contract-test-agent','interrupted-1',?1,'processing','2026-01-01T00:00:00Z')",
+             VALUES ('api-test-project','api-test-agent','interrupted-1',?1,'processing','2026-01-01T00:00:00Z')",
             [request_hash],
         ).unwrap();
 
@@ -4597,7 +4600,7 @@ mod tests {
         .unwrap();
         assert_eq!(archived["no_op"], false);
         assert!(archived["task"]["archived_at"].is_string());
-        assert_eq!(archived["task"]["archived_by"], "contract-test-agent");
+        assert_eq!(archived["task"]["archived_by"], "api-test-agent");
 
         let active = execute(
             request("api-test-project", "task.list", json!({})),
