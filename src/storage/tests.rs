@@ -593,6 +593,63 @@ fn verify_rejects_migration_checksum_drift() {
 }
 
 #[test]
+fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let database = store.database_path().to_path_buf();
+    drop(store);
+
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE api_requests;
+             DROP TABLE api_requests_legacy_v16;
+             DELETE FROM schema_migrations WHERE version=17;
+             UPDATE store_metadata SET value='16' WHERE key='schema_version';",
+        )
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../../migrations/0016_api_request_idempotency.sql"))
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO api_requests(
+                project_id,actor_id,request_id,request_hash,state,response_json,started_at,completed_at
+             ) VALUES (
+                'legacy-project','legacy-actor','00000000-0000-4000-8000-000000000104',
+                'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                'completed','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'
+             )",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let migrated = Store::open(root.path(), None).unwrap();
+    assert_eq!(migrated.verify().unwrap().schema_version, 17);
+    let connection = migrated.connection().unwrap();
+    let legacy_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM api_requests_legacy_v16", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(legacy_count, 1);
+    let operation_column: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('api_requests') WHERE name='operation'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(operation_column, 1);
+    let backup_found = std::fs::read_dir(root.path().join(".todoing").join("backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry.file_name().to_string_lossy().contains("pre-upgrade-v16-to-v17")
+        });
+    assert!(backup_found, "v16-to-v17 migration must create a backup");
+}
+
+#[test]
 fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
