@@ -949,6 +949,9 @@ mod tests {
         };
         let request = SinkRequest {
             protocol_version: 1,
+            kind: "reminder".into(),
+            parent_delivery_id: None,
+            failure_code: None,
             delivery_id: "delivery-1".into(),
             idempotency_key: "key-1".into(),
             alarm_id: "alarm-1".into(),

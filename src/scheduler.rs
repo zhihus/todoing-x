@@ -116,10 +116,10 @@ pub fn run_tick(
             }
         };
         let mut dispatch_snapshot = snapshot;
-        if claim.delivery_kind == "reminder" {
-            if let Some(object) = dispatch_snapshot.as_object_mut() {
-                object.remove("fallback");
-            }
+        if claim.delivery_kind == "reminder"
+            && let Some(object) = dispatch_snapshot.as_object_mut()
+        {
+            object.remove("fallback");
         }
         let request = SinkRequest {
             protocol_version: 1,
