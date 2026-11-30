@@ -252,12 +252,12 @@ mod tests {
         ).unwrap();
         connection.execute(
             r#"INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
-             VALUES ('a','r1','{\"sink_id\":\"local\"}',?1)"#,
+             VALUES ('a','r1','{"sink_id":"local"}',?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         connection.execute(
             r#"INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
-             VALUES ('d1','a','r1','{\"sink_id\":\"local\"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1)"#,
+             VALUES ('d1','a','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
         drop(connection);
