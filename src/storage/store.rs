@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 12;
+const SCHEMA_VERSION: u32 = 13;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -35,6 +35,8 @@ const RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA: &str =
     include_str!("../../migrations/0011_recurrence_series_segment_activation.sql");
 const SCHEDULER_CLAIMS_SCHEMA: &str =
     include_str!("../../migrations/0012_scheduler_claims_and_watermark.sql");
+const DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA: &str =
+    include_str!("../../migrations/0013_delivery_recipient_snapshot.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -306,6 +308,15 @@ impl Store {
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (12, ?1, ?2)",
             params![scheduler_claims_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '13' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (13, ?1, ?2)",
+            params![delivery_recipient_snapshot_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -1124,6 +1135,32 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 12 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 12, 13)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 12 {
+            verify_migration_checksum(&transaction, 12, scheduler_claims_schema_checksum())?;
+            transaction.execute_batch(DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '13' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (13, ?1, ?2)",
+                params![
+                    delivery_recipient_snapshot_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -1372,6 +1409,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
         recurrence_series_segment_activation_schema_checksum(),
     )?;
     verify_migration_checksum(connection, 12, scheduler_claims_schema_checksum())?;
+    verify_migration_checksum(connection, 13, delivery_recipient_snapshot_schema_checksum())?;
     Ok(())
 }
 
@@ -1425,4 +1463,8 @@ fn recurrence_series_segment_activation_schema_checksum() -> String {
 
 fn scheduler_claims_schema_checksum() -> String {
     hex::encode(Sha256::digest(SCHEDULER_CLAIMS_SCHEMA.as_bytes()))
+}
+
+fn delivery_recipient_snapshot_schema_checksum() -> String {
+    hex::encode(Sha256::digest(DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA.as_bytes()))
 }
