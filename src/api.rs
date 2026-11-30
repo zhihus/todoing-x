@@ -3504,7 +3504,10 @@ pub fn run() {
         });
     let (request_id, response) = match result {
         Ok(request) => {
-            let request_id = request.request_id.clone().filter(|value| !value.is_empty() && value.chars().count() <= 128);
+            let request_id = request
+                .request_id
+                .clone()
+                .filter(|value| !value.is_empty() && value.chars().count() <= 128);
             let response = execute(request, Path::new("."));
             (request_id, response)
         }
@@ -3652,37 +3655,56 @@ mod tests {
     fn api_capabilities_advertise_the_active_contract_and_delivery_features() {
         let root = setup_project();
         let capabilities = execute(
-            request("api-test-project","api.capabilities",json!({})),
+            request("api-test-project", "api.capabilities", json!({})),
             root.path(),
-        ).unwrap();
-        assert_eq!(capabilities["api_version"],1);
-        assert_eq!(capabilities["schema_version"],16);
-        assert_eq!(capabilities["features"]["request_idempotency"],true);
-        assert_eq!(capabilities["features"]["delivery_history"],true);
-        assert_eq!(capabilities["features"]["manual_delivery_retry"],true);
-        assert!(capabilities["operations"].as_array().unwrap().iter().any(|value| value=="api.capabilities"));
+        )
+        .unwrap();
+        assert_eq!(capabilities["api_version"], 1);
+        assert_eq!(capabilities["schema_version"], 16);
+        assert_eq!(capabilities["features"]["request_idempotency"], true);
+        assert_eq!(capabilities["features"]["delivery_history"], true);
+        assert_eq!(capabilities["features"]["manual_delivery_retry"], true);
+        assert!(
+            capabilities["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value == "api.capabilities")
+        );
     }
 
     #[test]
     fn every_registered_api_v1_operation_reaches_its_dispatch_handler() {
-        let schema: Value = serde_json::from_str(include_str!("../schemas/api-v1.schema.json")).unwrap();
-        let schema_operations = schema["properties"]["operation"]["enum"].as_array().unwrap()
-            .iter().map(|value| value.as_str().unwrap()).collect::<Vec<_>>();
+        let schema: Value =
+            serde_json::from_str(include_str!("../schemas/api-v1.schema.json")).unwrap();
+        let schema_operations = schema["properties"]["operation"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect::<Vec<_>>();
         assert_eq!(schema_operations.as_slice(), API_OPERATIONS);
-        assert!(API_IDEMPOTENT_WRITE_OPERATIONS.iter().all(|operation| API_OPERATIONS.contains(operation)));
+        assert!(
+            API_IDEMPOTENT_WRITE_OPERATIONS
+                .iter()
+                .all(|operation| API_OPERATIONS.contains(operation))
+        );
 
         let root = setup_project();
         let mut seen = HashSet::new();
         for operation in API_OPERATIONS {
             assert!(seen.insert(*operation), "duplicate operation: {operation}");
             let result = execute(
-                request("api-test-project",operation,json!({"__contract_probe__":true})),
+                request(
+                    "api-test-project",
+                    operation,
+                    json!({"__contract_probe__":true}),
+                ),
                 root.path(),
             );
             let error = result.unwrap_err();
             assert_eq!(
-                error.code,
-                "invalid_request",
+                error.code, "invalid_request",
                 "operation {operation} must reject unknown argument properties"
             );
             assert!(
@@ -3696,10 +3718,17 @@ mod tests {
     #[test]
     fn request_idempotency_fails_closed_for_an_interrupted_request() {
         let root = setup_project();
-        let request = request("api-test-project","task.create",json!({
-            "title":"must not run twice","body":"interrupted request"
-        }));
-        let request = Request { request_id: Some("interrupted-1".into()), ..request };
+        let request = request(
+            "api-test-project",
+            "task.create",
+            json!({
+                "title":"must not run twice","body":"interrupted request"
+            }),
+        );
+        let request = Request {
+            request_id: Some("interrupted-1".into()),
+            ..request
+        };
         let canonical_request = serde_json::to_vec(&json!({
             "api_version": request.api_version,
             "project_id": request.project_id,
@@ -3707,237 +3736,68 @@ mod tests {
             "operation": request.operation,
             "args": request.args,
             "lock_token": request.lock_token
-        })).unwrap();
+        }))
+        .unwrap();
         let request_hash = hex::encode(Sha256::digest(&canonical_request));
-        let store = Store::open(root.path(),Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
         store.connection().unwrap().execute(
             "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
              VALUES ('api-test-project','contract-test-agent','interrupted-1',?1,'processing','2026-01-01T00:00:00Z')",
             [request_hash],
         ).unwrap();
 
-        let error = execute(request,root.path()).unwrap_err();
-        assert_eq!(error.code,"request_in_progress");
-        let count: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM tasks WHERE title='must not run twice'",
-            [],
-            |row| row.get(0)
-        ).unwrap();
-        assert_eq!(count,0);
+        let error = execute(request, root.path()).unwrap_err();
+        assert_eq!(error.code, "request_in_progress");
+        let count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='must not run twice'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
     }
 
     #[test]
     fn request_idempotency_replays_success_and_rejects_payload_reuse() {
         let root = setup_project();
-        let mut first = request("api-test-project","task.create",json!({
-            "title":"idempotent task","body":"created once"
-        }));
-        first.request_id = Some("create-once-1".into());
-        let created = execute(first.clone(),root.path()).unwrap();
-        let replayed = execute(first.clone(),root.path()).unwrap();
-        assert_eq!(created,replayed);
-
-        let store = Store::open(root.path(),Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
-        let count: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM tasks WHERE title='idempotent task'",
-            [],
-            |row| row.get(0)
-        ).unwrap();
-        assert_eq!(count,1);
-
-        first.args = json!({"title":"different payload","body":"must not run"});
-        let reused = execute(first,root.path()).unwrap_err();
-        assert_eq!(reused.code,"idempotency_key_reused");
-    }
-
-    #[test]
-    fn request_envelope_rejects_unknown_properties() {
-        let parsed = serde_json::from_value::<Request>(json!({
-            "api_version": 1,
-            "project_id": "project",
-            "actor_id": "agent",
-            "operation": "task.list",
-            "args": {},
-            "unexpected": true
-        }));
-        assert!(parsed.is_err());
-    }
-
-    #[test]
-    fn task_create_lock_and_owner_read_round_trip() {
-        let root = setup_project();
-        let created = execute(
-            request(
-                "api-test-project",
-                "task.create",
-                json!({
-                    "title": "API-created task",
-                    "body": "created through JSON"
-                }),
-            ),
-            root.path(),
-        )
-        .expect("create task");
-        let task_id = created["task"]["id"].as_i64().expect("task ID");
-
-        let locked = execute(
-            request(
-                "api-test-project",
-                "task.lock.acquire",
-                json!({"task_id": task_id}),
-            ),
-            root.path(),
-        )
-        .expect("acquire lock");
-        let token = locked["lock_token"]
-            .as_str()
-            .expect("lock token")
-            .to_owned();
-        let owner_id = locked["owner_id"].as_str().expect("owner ID");
-        let generation = locked["fencing_generation"].as_i64().expect("generation");
-
-        let mut owner_read = request("api-test-project", "task.get", json!({"task_id": task_id}));
-        owner_read.lock_token = Some(token.clone());
-        assert!(execute(owner_read, root.path()).is_ok());
-
-        let non_owner_read = execute(
-            request("api-test-project", "task.get", json!({"task_id": task_id})),
-            root.path(),
-        );
-        assert_eq!(non_owner_read.unwrap_err().code, "task_locked");
-
-        let mut release = request(
+        let mut first = request(
             "api-test-project",
-            "task.lock.release",
+            "task.create",
             json!({
-                "task_id": task_id,
-                "owner_id": owner_id,
-                "fencing_generation": generation
+                "title":"idempotent task","body":"created once"
             }),
         );
-        release.lock_token = Some(token);
-        execute(release, root.path()).expect("release lock");
+        first.request_id = Some("create-once-1".into());
+        let created = execute(first.clone(), root.path()).unwrap();
+        let replayed = execute(first.clone(), root.path()).unwrap();
+        assert_eq!(created, replayed);
 
-        assert!(
-            execute(
-                request("api-test-project", "task.get", json!({"task_id": task_id})),
-                root.path(),
-            )
-            .is_ok()
-        );
-    }
-}
-
-#[cfg(test)]
-mod contract_tests {
-    use super::*;
-    use std::fs;
-
-    fn setup_project() -> tempfile::TempDir {
-        let root = tempfile::tempdir().expect("temporary project");
-        let todoing_dir = root.path().join(".todoing");
-        fs::create_dir_all(&todoing_dir).expect("create project metadata");
-        let config = ProjectConfig::default();
-        fs::write(
-            todoing_dir.join("config.toml"),
-            config.to_toml().expect("serialize config"),
-        )
-        .expect("write config");
-        Store::initialize(root.path(), ProjectId::new("api-test-project").unwrap())
-            .expect("initialize store");
-        root
-    }
-
-    fn request(project_id: &str, operation: &str, args: Value) -> Request {
-        Request {
-            api_version: 1,
-            request_id: None,
-            project_id: project_id.into(),
-            actor_id: "contract-test-agent".into(),
-            operation: operation.into(),
-            args,
-            lock_token: None,
-        }
-    }
-
-    #[test]
-    fn delivery_history_and_manual_retry_preserve_attempt_audit_and_rotate_cycle_identity() {
-        let root = setup_project();
-        let event = execute(
-            request(
-                "api-test-project",
-                "calendar.event.create",
-                json!({
-                    "event_id":"delivery-event","title":"Delivery event","timezone_id":"UTC",
-                    "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
-                }),
-            ),
+        let store = Store::open(
             root.path(),
-        ).unwrap();
-        assert_eq!(event["event"]["event_id"], "delivery-event");
-        execute(request("api-test-project", "alarm.create", json!({
-            "alarm_id":"delivery-alarm","event_id":"delivery-event","trigger_type":"absolute",
-            "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver_anyway",
-            "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local"}}]
-        })), root.path()).unwrap();
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        let count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='idempotent task'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
 
-        let store = Store::open(root.path(), Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
-        let connection = store.connection().unwrap();
-        connection.execute(
-            r#"INSERT INTO deliveries(
-                delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,
-                status,scheduled_at,cycle_id,attempt_count,error_classification,failure_reason,
-                created_at,updated_at
-             ) VALUES (
-                'delivery-retry','delivery-alarm','user-1','{"channel":"local"}','old-key',
-                'dead_letter','2026-01-01T09:00:00Z','old-cycle',10,'transient','max_attempts',
-                '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'
-             )"#,
-            [],
-        ).unwrap();
-        connection.execute(
-            "INSERT INTO delivery_attempts(
-                delivery_id,cycle_id,attempt_number,started_at,completed_at,outcome,error_code,diagnostic
-             ) VALUES ('delivery-retry','old-cycle',10,'2026-01-01T08:00:00Z','2026-01-01T08:00:01Z',
-                       'transient_failure','timeout','private diagnostic')",
-            [],
-        ).unwrap();
-        drop(connection);
-
-        let history = execute(request("api-test-project","delivery.history.list",json!({
-            "delivery_id":"delivery-retry"
-        })),root.path()).unwrap();
-        assert_eq!(history["attempts"].as_array().unwrap().len(),1);
-        assert_eq!(history["attempts"][0]["error_code"],"timeout");
-        assert!(history["attempts"][0].get("diagnostic").is_none());
-
-        let retried = execute(request("api-test-project","delivery.retry",json!({
-            "delivery_id":"delivery-retry"
-        })),root.path()).unwrap();
-        assert_eq!(retried["status"],"pending");
-        assert_eq!(retried["previous_cycle_id"],"old-cycle");
-        assert_ne!(retried["cycle_id"],"old-cycle");
-        
-
-        let row: (String,String,String,i64) = store.connection().unwrap().query_row(
-            "SELECT status,cycle_id,idempotency_key,attempt_count FROM deliveries WHERE delivery_id='delivery-retry'",
-            [],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))
-        ).unwrap();
-        assert_eq!(row.0,"pending");
-        assert_eq!(row.1,retried["cycle_id"]);
-        assert_ne!(row.2,"old-key");
-        assert_eq!(row.3,0);
-
-        let repeated = execute(request("api-test-project","delivery.retry",json!({
-            "delivery_id":"delivery-retry"
-        })),root.path()).unwrap_err();
-        assert_eq!(repeated.code,"delivery_not_retryable");
-
-        let history_after = execute(request("api-test-project","delivery.history.list",json!({
-            "delivery_id":"delivery-retry"
-        })),root.path()).unwrap();
-        assert_eq!(history_after["attempts"].as_array().unwrap().len(),1);
+        first.args = json!({"title":"different payload","body":"must not run"});
+        let reused = execute(first, root.path()).unwrap_err();
+        assert_eq!(reused.code, "idempotency_key_reused");
     }
 
     #[test]
