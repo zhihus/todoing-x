@@ -17,6 +17,9 @@ use todoing::{
     },
 };
 
+mod scheduler;
+mod sink;
+
 #[cfg(not(windows))]
 const GIT_HOOK_UNIX: &str = include_str!("../hooks/before-done-git");
 #[cfg(not(windows))]
