@@ -689,7 +689,7 @@ fn json_api_store_init_creates_a_project_store() {
     let response: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(response["request_id"], "bootstrap-1");
     assert_eq!(response["data"]["project_id"], "api-project");
-    assert_eq!(response["data"]["schema_version"], 14);
+    assert_eq!(response["data"]["schema_version"], 15);
 
     let info = serde_json::json!({
         "api_version": 1,
