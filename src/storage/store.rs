@@ -1653,5 +1653,7 @@ fn api_request_idempotency_schema_checksum() -> String {
 }
 
 fn api_request_operation_scope_schema_checksum() -> String {
-    hex::encode(Sha256::digest(API_REQUEST_OPERATION_SCOPE_SCHEMA.as_bytes()))
+    hex::encode(Sha256::digest(
+        API_REQUEST_OPERATION_SCOPE_SCHEMA.as_bytes(),
+    ))
 }
