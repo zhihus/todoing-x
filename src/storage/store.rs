@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 14;
+const SCHEMA_VERSION: u32 = 15;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -39,6 +39,8 @@ const DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA: &str =
     include_str!("../../migrations/0013_delivery_recipient_snapshot.sql");
 const RECOVERY_SUMMARIES_SCHEMA: &str =
     include_str!("../../migrations/0014_recovery_summaries.sql");
+const FALLBACK_DELIVERIES_SCHEMA: &str =
+    include_str!("../../migrations/0015_fallback_delivery.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -114,6 +116,10 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("index", "idx_delivery_attempts_cycle"),
     ("index", "idx_recovery_batches_recipient_status"),
     ("index", "idx_deliveries_claim_expiry"),
+    ("index", "idx_deliveries_fallback_parent"),
+    ("index", "idx_deliveries_kind_due"),
+    ("trigger", "deliveries_validate_kind_insert"),
+    ("trigger", "deliveries_validate_kind_update"),
     ("index", "idx_recovery_batches_claim_expiry"),
     ("index", "idx_recovery_missed_window"),
     ("index", "idx_recovery_attempts_batch"),
@@ -332,6 +338,15 @@ impl Store {
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (14, ?1, ?2)",
             params![recovery_summaries_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(FALLBACK_DELIVERIES_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '15' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (15, ?1, ?2)",
+            params![fallback_deliveries_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -1206,6 +1221,32 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 14 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 14, 15)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 14 {
+            verify_migration_checksum(&transaction, 14, recovery_summaries_schema_checksum())?;
+            transaction.execute_batch(FALLBACK_DELIVERIES_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '15' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (15, ?1, ?2)",
+                params![
+                    fallback_deliveries_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -1460,6 +1501,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
         delivery_recipient_snapshot_schema_checksum(),
     )?;
     verify_migration_checksum(connection, 14, recovery_summaries_schema_checksum())?;
+    verify_migration_checksum(connection, 15, fallback_deliveries_schema_checksum())?;
     Ok(())
 }
 
@@ -1523,4 +1565,8 @@ fn delivery_recipient_snapshot_schema_checksum() -> String {
 
 fn recovery_summaries_schema_checksum() -> String {
     hex::encode(Sha256::digest(RECOVERY_SUMMARIES_SCHEMA.as_bytes()))
+}
+
+fn fallback_deliveries_schema_checksum() -> String {
+    hex::encode(Sha256::digest(FALLBACK_DELIVERIES_SCHEMA.as_bytes()))
 }
