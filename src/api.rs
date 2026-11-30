@@ -3889,6 +3889,17 @@ mod tests {
     }
 
     #[test]
+    fn os_actor_identity_is_stable_and_comes_from_the_process() {
+        let first = os_actor_identity().unwrap();
+        let second = os_actor_identity().unwrap();
+        assert_eq!(first, second);
+        #[cfg(unix)]
+        assert!(first.starts_with("uid:"));
+        #[cfg(windows)]
+        assert!(first.starts_with("sid:S-1-"));
+    }
+
+    #[test]
     fn mutating_api_requests_require_valid_uuid_v4_or_v7_before_mutation() {
         let root = setup_project();
         for request_id in [
