@@ -204,7 +204,10 @@ impl Store {
         lease: Duration,
     ) -> Result<RecoveryClaimResult, StoreError> {
         if limit == 0 || lease.is_zero() {
-            return Ok(RecoveryClaimResult { claimed: Vec::new(), reclaimed_expired: 0 });
+            return Ok(RecoveryClaimResult {
+                claimed: Vec::new(),
+                reclaimed_expired: 0,
+            });
         }
         let now_text = now.to_rfc3339_opts(SecondsFormat::Micros, true);
         let expires_at = now
@@ -241,12 +244,21 @@ impl Store {
                 params![now_text, batch_id, attempt_count],
             )?;
             let retry_at = recovery_retry_at(*attempt_count, now);
-            let status = if *attempt_count >= MAX_RECOVERY_ATTEMPTS { "failed" } else { "pending" };
+            let status = if *attempt_count >= MAX_RECOVERY_ATTEMPTS {
+                "failed"
+            } else {
+                "pending"
+            };
             transaction.execute(
                 "UPDATE recovery_batches
                  SET status=?1,updated_at=?2,claim_token=NULL,claim_expires_at=NULL
                  WHERE batch_id=?3 AND status='sending' AND claim_generation=?4",
-                params![status, retry_at.unwrap_or_else(|| now_text.clone()), batch_id, generation],
+                params![
+                    status,
+                    retry_at.unwrap_or_else(|| now_text.clone()),
+                    batch_id,
+                    generation
+                ],
             )?;
         }
         let reclaimed_expired = expired.len();
@@ -258,7 +270,11 @@ impl Store {
                  ORDER BY julianday(window_end),batch_id LIMIT ?3",
             )?;
             let rows = statement.query_map(
-                params![MAX_RECOVERY_ATTEMPTS, now_text, i64::try_from(limit).unwrap_or(i64::MAX)],
+                params![
+                    MAX_RECOVERY_ATTEMPTS,
+                    now_text,
+                    i64::try_from(limit).unwrap_or(i64::MAX)
+                ],
                 |row| row.get::<_, String>(0),
             )?;
             rows.collect::<Result<Vec<_>, _>>()?
@@ -273,20 +289,34 @@ impl Store {
                      claim_generation=claim_generation+1,attempt_count=attempt_count+1,updated_at=?3
                  WHERE batch_id=?4 AND status='pending' AND attempt_count<?5
                    AND julianday(updated_at)<=julianday(?3)",
-                params![token, expires_text, now_text, batch_id, MAX_RECOVERY_ATTEMPTS],
+                params![
+                    token,
+                    expires_text,
+                    now_text,
+                    batch_id,
+                    MAX_RECOVERY_ATTEMPTS
+                ],
             )?;
-            if changed != 1 { continue; }
+            if changed != 1 {
+                continue;
+            }
             let row = transaction.query_row(
                 "SELECT batch_id,recipient_key,recipient_snapshot_json,idempotency_key,
                         summary_json,window_end,attempt_count,claim_generation
                  FROM recovery_batches WHERE batch_id=?1 AND claim_token=?2",
                 params![batch_id, token],
-                |row| Ok((
-                    row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?, row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?, row.get::<_, String>(5)?,
-                    row.get::<_, i64>(6)?, row.get::<_, i64>(7)?,
-                )),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, i64>(7)?,
+                    ))
+                },
             )?;
             transaction.execute(
                 "INSERT INTO recovery_batch_attempts(batch_id,attempt_number,started_at)
@@ -300,17 +330,22 @@ impl Store {
                 idempotency_key: row.3,
                 summary_json: row.4,
                 window_end: row.5,
-                attempt_count: u32::try_from(row.6)
-                    .map_err(|_| StoreError::InvalidMetadata("recovery_batches.attempt_count".into()))?,
+                attempt_count: u32::try_from(row.6).map_err(|_| {
+                    StoreError::InvalidMetadata("recovery_batches.attempt_count".into())
+                })?,
                 claim_token: token,
-                claim_generation: u64::try_from(row.7)
-                    .map_err(|_| StoreError::InvalidMetadata("recovery_batches.claim_generation".into()))?,
+                claim_generation: u64::try_from(row.7).map_err(|_| {
+                    StoreError::InvalidMetadata("recovery_batches.claim_generation".into())
+                })?,
                 claim_started_at: now_text.clone(),
                 claim_expires_at: expires_text.clone(),
             });
         }
         transaction.commit()?;
-        Ok(RecoveryClaimResult { claimed, reclaimed_expired })
+        Ok(RecoveryClaimResult {
+            claimed,
+            reclaimed_expired,
+        })
     }
 
     /// Completes a recovery summary only if the lease and fencing generation are current.
@@ -331,7 +366,9 @@ impl Store {
                AND claim_generation=?4 AND claim_expires_at>?1",
             params![timestamp, claim.batch_id, claim.claim_token, generation],
         )?;
-        if changed == 0 { return Ok(false); }
+        if changed == 0 {
+            return Ok(false);
+        }
         let attempt_changed = transaction.execute(
             "UPDATE recovery_batch_attempts
              SET completed_at=?1,outcome='success'
@@ -339,7 +376,9 @@ impl Store {
             params![timestamp, claim.batch_id, claim.attempt_count],
         )?;
         if attempt_changed != 1 {
-            return Err(StoreError::InvalidMetadata("recovery_batch_attempts.current_attempt".into()));
+            return Err(StoreError::InvalidMetadata(
+                "recovery_batch_attempts.current_attempt".into(),
+            ));
         }
         transaction.commit()?;
         Ok(true)
@@ -355,11 +394,15 @@ impl Store {
         error_code: &str,
         diagnostic: &str,
     ) -> Result<DeliveryFailureResult, StoreError> {
-        if error_code.trim().is_empty() || error_code.len() > 128
-            || diagnostic.len() > 2048 || claim.attempt_count == 0
+        if error_code.trim().is_empty()
+            || error_code.len() > 128
+            || diagnostic.len() > 2048
+            || claim.attempt_count == 0
             || i64::from(claim.attempt_count) > MAX_RECOVERY_ATTEMPTS
         {
-            return Err(StoreError::InvalidConfig("invalid recovery failure metadata".into()));
+            return Err(StoreError::InvalidConfig(
+                "invalid recovery failure metadata".into(),
+            ));
         }
         let timestamp = failed_at.to_rfc3339_opts(SecondsFormat::Micros, true);
         let (status, next_attempt_at, outcome) = match classification {
@@ -381,17 +424,34 @@ impl Store {
              SET status=?1,updated_at=?2,claim_token=NULL,claim_expires_at=NULL
              WHERE batch_id=?3 AND status='sending' AND claim_token=?4
                AND claim_generation=?5 AND claim_expires_at>?6",
-            params![status, next_attempt_at.as_deref().unwrap_or(&timestamp),
-                claim.batch_id, claim.claim_token, generation, timestamp],
+            params![
+                status,
+                next_attempt_at.as_deref().unwrap_or(&timestamp),
+                claim.batch_id,
+                claim.claim_token,
+                generation,
+                timestamp
+            ],
         )?;
         if changed == 0 {
-            return Ok(DeliveryFailureResult { accepted: false, status: None, next_attempt_at: None });
+            return Ok(DeliveryFailureResult {
+                accepted: false,
+                status: None,
+                next_attempt_at: None,
+            });
         }
         let attempt_changed = transaction.execute(
             "UPDATE recovery_batch_attempts
              SET completed_at=?1,outcome=?2,error_code=?3,diagnostic=?4
              WHERE batch_id=?5 AND attempt_number=?6 AND outcome IS NULL",
-            params![timestamp, outcome, error_code, diagnostic, claim.batch_id, claim.attempt_count],
+            params![
+                timestamp,
+                outcome,
+                error_code,
+                diagnostic,
+                claim.batch_id,
+                claim.attempt_count
+            ],
         )?;
         if attempt_changed != 1 {
             return Err(StoreError::InvalidMetadata("recovery_batch_attempts.current_attempt".into()));
@@ -408,12 +468,17 @@ impl Store {
 
 fn recovery_retry_at(attempt_count: i64, failed_at: DateTime<Utc>) -> Option<String> {
     let delay = RECOVERY_RETRY_BACKOFF_MINUTES.get(usize::try_from(attempt_count - 1).ok()?)?;
-    Some((failed_at + chrono::Duration::minutes(*delay)).to_rfc3339_opts(SecondsFormat::Micros, true))
+    Some(
+        (failed_at + chrono::Duration::minutes(*delay))
+            .to_rfc3339_opts(SecondsFormat::Micros, true),
+    )
 }
 
 fn recovery_claim_token() -> Result<String, StoreError> {
     let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(|error| StoreError::InvalidConfig(format!("cannot create recovery claim token: {error}")))?;
+    getrandom::fill(&mut bytes).map_err(|error| {
+        StoreError::InvalidConfig(format!("cannot create recovery claim token: {error}"))
+    })?;
     Ok(hex::encode(bytes))
 }
 
@@ -452,7 +517,9 @@ mod tests {
         ).unwrap();
         drop(connection);
 
-        let first = store.claim_recovery_batches(end, 10, Duration::from_secs(30)).unwrap();
+        let first = store
+            .claim_recovery_batches(end, 10, Duration::from_secs(30))
+            .unwrap();
         assert_eq!(first.claimed.len(), 1);
         let first_claim = first.claimed[0].clone();
         assert_eq!(first_claim.idempotency_key, "stable-key");
@@ -508,7 +575,9 @@ mod tests {
         ).unwrap();
         drop(connection);
 
-        let claims = store.claim_recovery_batches(now, 10, Duration::from_secs(60)).unwrap();
+        let claims = store
+            .claim_recovery_batches(now, 10, Duration::from_secs(60))
+            .unwrap();
         assert_eq!(claims.claimed.len(), 2);
         let a = claims.claimed.iter().find(|c| c.recipient_key == "recipient-a").unwrap().clone();
         let b = claims.claimed.iter().find(|c| c.recipient_key == "recipient-b").unwrap().clone();
