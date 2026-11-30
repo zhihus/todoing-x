@@ -209,6 +209,50 @@ struct EventWriteArgs {
 struct EventIdArgs {
     event_id: String,
 }
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlarmRecipientInput {
+    recipient_key: String,
+    recipient_snapshot: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlarmWriteArgs {
+    alarm_id: String,
+    #[serde(default)]
+    task_id: Option<i64>,
+    #[serde(default)]
+    event_id: Option<String>,
+    #[serde(default)]
+    occurrence_id: Option<String>,
+    trigger_type: String,
+    #[serde(default)]
+    trigger_at: Option<String>,
+    #[serde(default)]
+    offset_seconds: Option<i64>,
+    #[serde(default = "default_true")]
+    enabled: bool,
+    #[serde(default = "default_busy_policy")]
+    busy_policy: String,
+    recipients: Vec<AlarmRecipientInput>,
+}
+
+fn default_busy_policy() -> String { "deliver".into() }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlarmQueryArgs {
+    #[serde(default)]
+    alarm_id: Option<String>,
+    #[serde(default)]
+    task_id: Option<i64>,
+    #[serde(default)]
+    event_id: Option<String>,
+    #[serde(default)]
+    occurrence_id: Option<String>,
+}
+
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -544,6 +588,10 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "store.snapshot.verify",
         "store.snapshot.restore",
         "task.temporal.set",
+        "alarm.create",
+        "alarm.update",
+        "alarm.get",
+        "alarm.list",
         "calendar.event.create",
         "calendar.event.update",
         "calendar.event.get",
@@ -783,6 +831,154 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 .map_err(|e| store_error(e.into()))?;
             tx.commit().map_err(|e| store_error(e.into()))?;
             Ok(json!({"task_id":task_id,"temporal":temporal,"warning":if conflicts.is_empty(){Value::Null}else{json!("schedule_overlap")},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
+        }
+        "alarm.create" | "alarm.update" => {
+            let args: AlarmWriteArgs = parse_args(request.args).map_err(invalid)?;
+            if args.alarm_id.trim().is_empty() || args.alarm_id.len() > 128 {
+                return Err(invalid("alarm_id must contain 1 to 128 characters".into()));
+            }
+            let source_count = args.task_id.is_some() as u8
+                + args.event_id.is_some() as u8
+                + args.occurrence_id.is_some() as u8;
+            if source_count != 1 {
+                return Err(invalid("Exactly one of task_id, event_id or occurrence_id is required".into()));
+            }
+            if !matches!(args.trigger_type.as_str(), "absolute" | "before_start" | "before_end")
+                || !matches!(args.busy_policy.as_str(), "deliver" | "skip" | "defer")
+                || (args.trigger_type == "absolute" && (args.trigger_at.is_none() || args.offset_seconds.is_some()))
+                || (args.trigger_type != "absolute" && (args.trigger_at.is_some() || args.offset_seconds.is_none_or(|value| value < 0)))
+            {
+                return Err(invalid("Invalid alarm trigger or busy policy".into()));
+            }
+            if let Some(trigger_at) = args.trigger_at.as_deref() {
+                chrono::DateTime::parse_from_rfc3339(trigger_at)
+                    .map_err(|_| invalid("trigger_at must be RFC3339".into()))?;
+            }
+            if args.recipients.is_empty() || args.recipients.iter().any(|recipient|
+                recipient.recipient_key.trim().is_empty()
+                    || recipient.recipient_key.len() > 256
+                    || !recipient.recipient_snapshot.is_object()
+                    || recipient.recipient_snapshot.to_string().len() > 16 * 1024
+            ) {
+                return Err(invalid("At least one recipient with a JSON object snapshot (maximum 16 KiB) is required".into()));
+            }
+            let mut recipient_keys = HashSet::new();
+            if args.recipients.iter().any(|recipient| !recipient_keys.insert(recipient.recipient_key.as_str())) {
+                return Err(invalid("Recipient keys must be unique within an alarm".into()));
+            }
+            let mut connection = store.connection().map_err(store_error)?;
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(error.into()))?;
+            let source_exists: bool = if let Some(task_id) = args.task_id {
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id=?1)", [task_id], |row| row.get(0))
+            } else if let Some(event_id) = args.event_id.as_deref() {
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM calendar_events WHERE event_id=?1 AND status='active')", [event_id], |row| row.get(0))
+            } else {
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM occurrences WHERE occurrence_id=?1 AND status NOT IN ('cancelled','skipped'))", [args.occurrence_id.as_deref().unwrap()], |row| row.get(0))
+            }.map_err(|error| store_error(error.into()))?;
+            if !source_exists {
+                return Err(invalid("Alarm source entity does not exist or is inactive".into()));
+            }
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM alarms WHERE alarm_id=?1)",
+                [&args.alarm_id], |row| row.get(0)
+            ).map_err(|error| store_error(error.into()))?;
+            let creating = request.operation == "alarm.create";
+            if creating && exists {
+                return Err(ApiError { code: "alarm_already_exists", message: "Alarm already exists".into(), retryable: false, details: json!({}) });
+            }
+            if !creating && !exists {
+                return Err(ApiError { code: "alarm_not_found", message: "Alarm not found".into(), retryable: false, details: json!({}) });
+            }
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+            if creating {
+                tx.execute(
+                    "INSERT INTO alarms(alarm_id,task_id,event_id,occurrence_id,trigger_type,trigger_at,offset_seconds,enabled,busy_policy,created_at,updated_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10)",
+                    rusqlite::params![args.alarm_id,args.task_id,args.event_id,args.occurrence_id,args.trigger_type,args.trigger_at,args.offset_seconds,args.enabled as i64,args.busy_policy,now],
+                ).map_err(|error| store_error(error.into()))?;
+            } else {
+                tx.execute(
+                    "UPDATE alarms SET task_id=?1,event_id=?2,occurrence_id=?3,trigger_type=?4,trigger_at=?5,offset_seconds=?6,enabled=?7,busy_policy=?8,updated_at=?9 WHERE alarm_id=?10",
+                    rusqlite::params![args.task_id,args.event_id,args.occurrence_id,args.trigger_type,args.trigger_at,args.offset_seconds,args.enabled as i64,args.busy_policy,now,args.alarm_id],
+                ).map_err(|error| store_error(error.into()))?;
+                // Existing deliveries retain their persisted recipient snapshot.
+                tx.execute("DELETE FROM alarm_recipients WHERE alarm_id=?1", [&args.alarm_id])
+                    .map_err(|error| store_error(error.into()))?;
+            }
+            for recipient in &args.recipients {
+                tx.execute(
+                    "INSERT INTO alarm_recipients(alarm_id,recipient_key,recipient_snapshot_json,created_at)
+                     VALUES (?1,?2,?3,?4)",
+                    rusqlite::params![args.alarm_id,recipient.recipient_key,recipient.recipient_snapshot.to_string(),now],
+                ).map_err(|error| store_error(error.into()))?;
+            }
+            let recipients: Vec<Value> = args.recipients.iter()
+                .map(|recipient| json!({"recipient_key":recipient.recipient_key,"recipient_snapshot":recipient.recipient_snapshot}))
+                .collect();
+            tx.commit().map_err(|error| store_error(error.into()))?;
+            Ok(json!({
+                "alarm_id":args.alarm_id,
+                "task_id":args.task_id,
+                "event_id":args.event_id,
+                "occurrence_id":args.occurrence_id,
+                "trigger_type":args.trigger_type,
+                "trigger_at":args.trigger_at,
+                "offset_seconds":args.offset_seconds,
+                "enabled":args.enabled,
+                "busy_policy":args.busy_policy,
+                "recipients":recipients
+            }))
+        }
+        "alarm.get" | "alarm.list" => {
+            let args: AlarmQueryArgs = parse_args(request.args).map_err(invalid)?;
+            if args.alarm_id.is_none() && args.task_id.is_none() && args.event_id.is_none() && args.occurrence_id.is_none()
+                && request.operation == "alarm.get" {
+                return Err(invalid("alarm.get requires alarm_id or a source entity identifier".into()));
+            }
+            let connection = store.connection().map_err(store_error)?;
+            let mut statement = connection.prepare(
+                "SELECT alarm_id,task_id,event_id,occurrence_id,trigger_type,trigger_at,offset_seconds,enabled,busy_policy
+                 FROM alarms WHERE (?1 IS NULL OR alarm_id=?1)
+                   AND (?2 IS NULL OR task_id=?2)
+                   AND (?3 IS NULL OR event_id=?3)
+                   AND (?4 IS NULL OR occurrence_id=?4)
+                 ORDER BY created_at,alarm_id"
+            ).map_err(|error| store_error(error.into()))?;
+            let rows = statement.query_map(
+                rusqlite::params![args.alarm_id,args.task_id,args.event_id,args.occurrence_id],
+                |row| Ok((
+                    row.get::<_,String>(0)?,row.get::<_,Option<i64>>(1)?,row.get::<_,Option<String>>(2)?,
+                    row.get::<_,Option<String>>(3)?,row.get::<_,String>(4)?,row.get::<_,Option<String>>(5)?,
+                    row.get::<_,Option<i64>>(6)?,row.get::<_,bool>(7)?,row.get::<_,String>(8)?
+                ))
+            ).map_err(|error| store_error(error.into()))?;
+            let mut alarms = Vec::new();
+            for row in rows {
+                let row = row.map_err(|error| store_error(error.into()))?;
+                let recipients: Vec<Value> = {
+                    let mut recipient_statement = connection.prepare(
+                        "SELECT recipient_key,recipient_snapshot_json FROM alarm_recipients WHERE alarm_id=?1 ORDER BY recipient_key"
+                    ).map_err(|error| store_error(error.into()))?;
+                    let recipient_rows = recipient_statement.query_map([&row.0], |recipient| {
+                        Ok((recipient.get::<_,String>(0)?,recipient.get::<_,String>(1)?))
+                    }).map_err(|error| store_error(error.into()))?;
+                    recipient_rows.map(|recipient| {
+                        let (key,snapshot) = recipient.map_err(|error| store_error(error.into()))?;
+                        let snapshot: Value = serde_json::from_str(&snapshot).map_err(|error| invalid(format!("Stored recipient snapshot is invalid JSON: {error}")))?;
+                        Ok(json!({"recipient_key":key,"recipient_snapshot":snapshot}))
+                    }).collect::<Result<Vec<_>,ApiError>>()?
+                };
+                alarms.push(json!({
+                    "alarm_id":row.0,"task_id":row.1,"event_id":row.2,"occurrence_id":row.3,
+                    "trigger_type":row.4,"trigger_at":row.5,"offset_seconds":row.6,
+                    "enabled":row.7,"busy_policy":row.8,"recipients":recipients
+                }));
+            }
+            if request.operation == "alarm.get" && alarms.is_empty() {
+                return Err(ApiError { code: "alarm_not_found", message: "Alarm not found".into(), retryable: false, details: json!({}) });
+            }
+            if request.operation == "alarm.get" { Ok(alarms.remove(0)) } else { Ok(json!({"alarms":alarms})) }
         }
         "calendar.event.create" | "calendar.event.update" => {
             let args: EventWriteArgs = parse_args(request.args).map_err(invalid)?;
@@ -3160,6 +3356,46 @@ mod contract_tests {
             args,
             lock_token: None,
         }
+    }
+
+    #[test]
+    fn alarm_api_snapshots_recipients_and_keeps_existing_delivery_snapshot_immutable() {
+        let root = setup_project();
+        let event = execute(request("api-test-project", "calendar.event.create", json!({
+            "event_id":"alarm-event","title":"Alarm event","timezone_id":"UTC",
+            "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
+        })), root.path()).unwrap();
+        assert_eq!(event["event"]["event_id"], "alarm-event");
+
+        let alarm = execute(request("api-test-project", "alarm.create", json!({
+            "alarm_id":"alarm-one","event_id":"alarm-event","trigger_type":"absolute",
+            "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver",
+            "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local","address":"opaque:1"}}]
+        })), root.path()).unwrap();
+        assert_eq!(alarm["recipients"][0]["recipient_snapshot"]["channel"], "local");
+
+        let store = Store::open(root.path(), Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
+        store.connection().unwrap().execute(
+            "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
+             VALUES ('delivery-one','alarm-one','user-1','{\"channel\":\"local\",\"address\":\"opaque:1\"}','delivery-key','pending','2026-01-01T09:00:00Z','cycle-one',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+
+        execute(request("api-test-project", "alarm.update", json!({
+            "alarm_id":"alarm-one","event_id":"alarm-event","trigger_type":"absolute",
+            "trigger_at":"2026-01-01T09:05:00Z","busy_policy":"skip",
+            "recipients":[{"recipient_key":"user-2","recipient_snapshot":{"channel":"webhook","address":"opaque:2"}}]
+        })), root.path()).unwrap();
+
+        let connection = store.connection().unwrap();
+        let snapshot: String = connection.query_row(
+            "SELECT recipient_snapshot_json FROM deliveries WHERE delivery_id='delivery-one'",
+            [], |row| row.get(0)
+        ).unwrap();
+        assert!(snapshot.contains("opaque:1"));
+        let listed = execute(request("api-test-project", "alarm.list", json!({"event_id":"alarm-event"})), root.path()).unwrap();
+        assert_eq!(listed["alarms"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["alarms"][0]["recipients"][0]["recipient_key"], "user-2");
     }
 
     #[test]
