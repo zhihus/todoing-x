@@ -196,7 +196,8 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
          ALTER TABLE recovery_batches DROP COLUMN claim_expires_at;
          ALTER TABLE recovery_batches DROP COLUMN claim_token;
          ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
-         DELETE FROM schema_migrations WHERE version IN (12,13,14,15);
+         DROP TABLE api_requests;
+         DELETE FROM schema_migrations WHERE version IN (12,13,14,15,16);
          UPDATE store_metadata SET value='11' WHERE key='schema_version';",
         )
         .unwrap();
