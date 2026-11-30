@@ -3834,8 +3834,8 @@ mod tests {
         )
         .unwrap();
         store.connection().unwrap().execute(
-            "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-             VALUES ('api-test-project','api-test-agent','00000000-0000-4000-8000-000000000101',?1,'processing','2026-01-01T00:00:00Z')",
+            "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
+             VALUES ('api-test-project','api-test-agent','task.create','00000000-0000-4000-8000-000000000101',?1,'processing','2026-01-01T00:00:00Z')",
             [request_hash],
         ).unwrap();
 
