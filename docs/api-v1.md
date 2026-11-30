@@ -1,0 +1,57 @@
+# JSON API v1
+
+The JSON API accepts one request object per invocation.
+
+## Request envelope
+
+- `api_version`: required, exactly `1`.
+- `project_id`, `actor_id`, `operation`, `args`: required.
+- `request_id`: optional, 1–128 characters. Supply it to enable durable request de-duplication.
+- `lock_token`: optional; required for owner-scoped task writes when a lock is held.
+
+The complete operation registry and envelope constraints are defined in [api-v1.schema.json](../schemas/api-v1.schema.json). Response envelopes are defined in [api-v1-response.schema.json](../schemas/api-v1-response.schema.json). Operation-specific argument objects are strict: unknown properties are rejected by the Rust request types.
+
+## Request idempotency
+
+For initialized stores, requests with a `request_id` are scoped by `project_id + actor_id + request_id`.
+
+- The first accepted request records a durable processing claim before executing.
+- A completed request with the same canonical payload replays its stored successful response.
+- Reusing the key with a different payload returns `idempotency_key_reused`.
+- A duplicate while the original request is processing returns retryable `request_in_progress`.
+- Failed API operations remove the processing claim so the caller can correct and retry.
+
+The processing claim is deliberately fail-closed. If the process terminates after the claim is committed but before a final response is stored, the same request ID remains blocked with `request_in_progress`; the system will not blindly repeat a possibly completed mutation. This state requires operator investigation.
+
+`store.init` is the one-time bootstrap operation and is not recorded in the request ledger because the ledger is created with the store itself. It remains protected by the store's atomic create/no-overwrite behavior.
+
+## Delivery operations
+
+### `delivery.history.list`
+
+Arguments:
+
+- `delivery_id`: required.
+- `before_started_at`: optional RFC3339 cursor.
+- `limit`: optional, default 100, maximum 500.
+
+Returns current delivery state and attempt history. The response includes outcome, error code and timestamps, but deliberately omits free-form diagnostics.
+
+### `delivery.retry`
+
+Arguments:
+
+- `delivery_id`: required.
+
+Only `failed` and `dead_letter` deliveries can be retried. The operation atomically:
+- moves the existing delivery back to `pending`;
+- starts a new cycle with a new idempotency key;
+- resets the current-cycle attempt counter;
+- preserves all prior attempt records;
+- cancels a still-pending fallback notice for the same failed parent.
+
+A retry of a delivery that is already pending, sending, delivered or cancelled is rejected with `delivery_not_retryable`.
+
+## Structured clarification
+
+Some successful operations can return `data.status = "needs_input"`. This is a normal successful response, not an API error. The caller must collect the requested missing or ambiguous information and submit a new request.
