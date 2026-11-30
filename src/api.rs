@@ -2,8 +2,8 @@ use crate::{
     config::ProjectConfig,
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
     recurrence::{
-        self, Frequency, HolidayCalendar, LeapDayPolicy, MonthlyMissingDayPolicy, RecurrenceRule, TimedExpansionOptions,
-        UntilBoundary,
+        self, Frequency, HolidayCalendar, LeapDayPolicy, MonthlyMissingDayPolicy, RecurrenceRule,
+        TimedExpansionOptions, UntilBoundary,
     },
     schedule_queries::{self, Exclusion},
     storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
@@ -747,7 +747,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         };
         if let Err(message) = secured {
             crate::security::record_denial(root, "api", &request.operation, &message);
-            return Err(ApiError { code: "auth.store_acl_invalid", message, retryable: false, details: json!({}) });
+            return Err(ApiError {
+                code: "auth.store_acl_invalid",
+                message,
+                retryable: false,
+                details: json!({}),
+            });
         }
         if let Err(message) = crate::security::authorize_operation(root, &request.operation) {
             crate::security::record_denial(root, "api", &request.operation, &message);
@@ -758,7 +763,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             } else {
                 "auth.store_acl_invalid"
             };
-            return Err(ApiError { code, message, retryable: false, details: json!({}) });
+            return Err(ApiError {
+                code,
+                message,
+                retryable: false,
+                details: json!({}),
+            });
         }
     }
     if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
@@ -2845,7 +2855,11 @@ fn load_recurrence_holidays(
     if range_start > range_end {
         return Err(invalid("holiday coverage window is invalid".into()));
     }
-    let required_start = if rule.count.is_some() { dtstart } else { dtstart.max(range_start) };
+    let required_start = if rule.count.is_some() {
+        dtstart
+    } else {
+        dtstart.max(range_start)
+    };
     if required_start > range_end {
         return Ok(HolidayExpansion::NotRequired);
     }
@@ -4036,11 +4050,13 @@ mod tests {
         let store = Store::open(root.path(), None).unwrap();
         let connection = store.connection().unwrap();
 
-        let stored_actor: String = connection.query_row(
-            "SELECT actor_id FROM api_requests WHERE request_id=?1",
-            ["00000000-0000-4000-8000-000000000909"],
-            |row| row.get(0),
-        ).unwrap();
+        let stored_actor: String = connection
+            .query_row(
+                "SELECT actor_id FROM api_requests WHERE request_id=?1",
+                ["00000000-0000-4000-8000-000000000909"],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(stored_actor, expected_actor);
 
         let history_actor: String = connection.query_row(
@@ -4053,11 +4069,13 @@ mod tests {
         first.actor_id = "a-different-untrusted-label".into();
         let replayed = execute(first, root.path()).unwrap();
         assert_eq!(created, replayed);
-        let count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM tasks WHERE title='OS actor audit test'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='OS actor audit test'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(count, 1);
     }
 
