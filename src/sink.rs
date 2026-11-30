@@ -35,6 +35,8 @@ pub struct SinkRequest {
     pub recipient_key: String,
     pub scheduled_at: String,
     pub recipient_snapshot: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -740,6 +742,7 @@ mod tests {
             recipient_key: "recipient-1".into(),
             scheduled_at: "2026-01-01T10:00:00Z".into(),
             recipient_snapshot: serde_json::json!({"sink_id":"secondary"}),
+            payload: None,
         };
         let value = serde_json::to_value(request).unwrap();
         assert_eq!(value["kind"], "fallback_notice");
@@ -871,6 +874,7 @@ mod tests {
             recipient_key: "recipient-1".into(),
             scheduled_at: "2026-01-01T10:00:00Z".into(),
             recipient_snapshot: serde_json::json!({"sink_id":"local"}),
+            payload: None,
         };
         assert_eq!(registry.dispatch(&request), SinkOutcome::Success);
     }
@@ -929,6 +933,7 @@ mod tests {
             recipient_key: "recipient-timeout".into(),
             scheduled_at: "2026-01-01T10:00:00Z".into(),
             recipient_snapshot: serde_json::json!({"sink_id":"slow"}),
+            payload: None,
         };
         assert!(matches!(
             registry.dispatch(&request),
@@ -959,6 +964,7 @@ mod tests {
             recipient_key: "recipient-1".into(),
             scheduled_at: "2026-01-01T10:00:00Z".into(),
             recipient_snapshot: serde_json::json!({"sink_id":"not-configured"}),
+            payload: None,
         };
         assert!(matches!(
             registry.dispatch(&request),

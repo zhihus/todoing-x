@@ -1,10 +1,13 @@
-use super::{Store, StoreError};
+use super::{DeliveryFailureClassification, DeliveryFailureResult, Store, StoreError};
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
+
+const MAX_RECOVERY_ATTEMPTS: i64 = 10;
+const RECOVERY_RETRY_BACKOFF_MINUTES: [i64; 9] = [1, 5, 15, 30, 60, 120, 240, 480, 960];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RecoveryBatch {
@@ -20,6 +23,28 @@ pub struct RecoveryCommitResult {
     pub watermark_advanced: bool,
     pub missed: usize,
     pub batches: Vec<RecoveryBatch>,
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecoveryBatchClaim {
+    pub batch_id: String,
+    pub recipient_key: String,
+    pub recipient_snapshot_json: String,
+    pub idempotency_key: String,
+    pub summary_json: String,
+    pub window_end: String,
+    pub attempt_count: u32,
+    pub claim_token: String,
+    pub claim_generation: u64,
+    pub claim_started_at: String,
+    pub claim_expires_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecoveryClaimResult {
+    pub claimed: Vec<RecoveryBatchClaim>,
+    pub reclaimed_expired: usize,
 }
 
 impl Store {
@@ -169,6 +194,227 @@ impl Store {
             batches,
         })
     }
+
+    /// Claims pending recovery summaries with a durable lease and fencing generation.
+    /// Expired leases are recorded as failed attempts and become retryable with backoff.
+    pub fn claim_recovery_batches(
+        &self,
+        now: DateTime<Utc>,
+        limit: usize,
+        lease: Duration,
+    ) -> Result<RecoveryClaimResult, StoreError> {
+        if limit == 0 || lease.is_zero() {
+            return Ok(RecoveryClaimResult { claimed: Vec::new(), reclaimed_expired: 0 });
+        }
+        let now_text = now.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let expires_at = now
+            + chrono::Duration::from_std(lease).map_err(|error| {
+                StoreError::InvalidConfig(format!("invalid recovery lease: {error}"))
+            })?;
+        let expires_text = expires_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let expired = {
+            let mut statement = transaction.prepare(
+                "SELECT batch_id,attempt_count,claim_generation
+                 FROM recovery_batches
+                 WHERE status='sending'
+                   AND (claim_expires_at IS NULL OR claim_expires_at<=?1)
+                 ORDER BY batch_id",
+            )?;
+            let rows = statement.query_map(params![now_text], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for (batch_id, attempt_count, generation) in &expired {
+            transaction.execute(
+                "UPDATE recovery_batch_attempts
+                 SET completed_at=?1,outcome='transient_failure',error_code='claim_expired',
+                     diagnostic='recovery claim lease expired before a result was recorded'
+                 WHERE batch_id=?2 AND attempt_number=?3 AND outcome IS NULL",
+                params![now_text, batch_id, attempt_count],
+            )?;
+            let retry_at = recovery_retry_at(*attempt_count, now);
+            let status = if *attempt_count >= MAX_RECOVERY_ATTEMPTS { "failed" } else { "pending" };
+            transaction.execute(
+                "UPDATE recovery_batches
+                 SET status=?1,updated_at=?2,claim_token=NULL,claim_expires_at=NULL
+                 WHERE batch_id=?3 AND status='sending' AND claim_generation=?4",
+                params![status, retry_at.unwrap_or_else(|| now_text.clone()), batch_id, generation],
+            )?;
+        }
+        let reclaimed_expired = expired.len();
+
+        let ids = {
+            let mut statement = transaction.prepare(
+                "SELECT batch_id FROM recovery_batches
+                 WHERE status='pending' AND attempt_count<?1 AND julianday(updated_at)<=julianday(?2)
+                 ORDER BY julianday(window_end),batch_id LIMIT ?3",
+            )?;
+            let rows = statement.query_map(
+                params![MAX_RECOVERY_ATTEMPTS, now_text, i64::try_from(limit).unwrap_or(i64::MAX)],
+                |row| row.get::<_, String>(0),
+            )?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+
+        let mut claimed = Vec::with_capacity(ids.len());
+        for batch_id in ids {
+            let token = recovery_claim_token()?;
+            let changed = transaction.execute(
+                "UPDATE recovery_batches
+                 SET status='sending',claim_token=?1,claim_expires_at=?2,
+                     claim_generation=claim_generation+1,attempt_count=attempt_count+1,updated_at=?3
+                 WHERE batch_id=?4 AND status='pending' AND attempt_count<?5
+                   AND julianday(updated_at)<=julianday(?3)",
+                params![token, expires_text, now_text, batch_id, MAX_RECOVERY_ATTEMPTS],
+            )?;
+            if changed != 1 { continue; }
+            let row = transaction.query_row(
+                "SELECT batch_id,recipient_key,recipient_snapshot_json,idempotency_key,
+                        summary_json,window_end,attempt_count,claim_generation
+                 FROM recovery_batches WHERE batch_id=?1 AND claim_token=?2",
+                params![batch_id, token],
+                |row| Ok((
+                    row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?, row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?, row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)?, row.get::<_, i64>(7)?,
+                )),
+            )?;
+            transaction.execute(
+                "INSERT INTO recovery_batch_attempts(batch_id,attempt_number,started_at)
+                 VALUES (?1,?2,?3)",
+                params![row.0, row.6, now_text],
+            )?;
+            claimed.push(RecoveryBatchClaim {
+                batch_id: row.0,
+                recipient_key: row.1,
+                recipient_snapshot_json: row.2,
+                idempotency_key: row.3,
+                summary_json: row.4,
+                window_end: row.5,
+                attempt_count: u32::try_from(row.6)
+                    .map_err(|_| StoreError::InvalidMetadata("recovery_batches.attempt_count".into()))?,
+                claim_token: token,
+                claim_generation: u64::try_from(row.7)
+                    .map_err(|_| StoreError::InvalidMetadata("recovery_batches.claim_generation".into()))?,
+                claim_started_at: now_text.clone(),
+                claim_expires_at: expires_text.clone(),
+            });
+        }
+        transaction.commit()?;
+        Ok(RecoveryClaimResult { claimed, reclaimed_expired })
+    }
+
+    /// Completes a recovery summary only if the lease and fencing generation are current.
+    pub fn complete_recovery_batch_claim(
+        &self,
+        claim: &RecoveryBatchClaim,
+        completed_at: DateTime<Utc>,
+    ) -> Result<bool, StoreError> {
+        let timestamp = completed_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let generation = i64::try_from(claim.claim_generation)
+            .map_err(|_| StoreError::InvalidMetadata("recovery_batches.claim_generation".into()))?;
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = transaction.execute(
+            "UPDATE recovery_batches
+             SET status='delivered',updated_at=?1,claim_token=NULL,claim_expires_at=NULL
+             WHERE batch_id=?2 AND status='sending' AND claim_token=?3
+               AND claim_generation=?4 AND claim_expires_at>?1",
+            params![timestamp, claim.batch_id, claim.claim_token, generation],
+        )?;
+        if changed == 0 { return Ok(false); }
+        let attempt_changed = transaction.execute(
+            "UPDATE recovery_batch_attempts
+             SET completed_at=?1,outcome='success'
+             WHERE batch_id=?2 AND attempt_number=?3 AND outcome IS NULL",
+            params![timestamp, claim.batch_id, claim.attempt_count],
+        )?;
+        if attempt_changed != 1 {
+            return Err(StoreError::InvalidMetadata("recovery_batch_attempts.current_attempt".into()));
+        }
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    /// Records a summary dispatch failure. Transient errors retain the same batch/idempotency
+    /// identity and use bounded exponential backoff; permanent errors become terminal.
+    pub fn fail_recovery_batch_claim(
+        &self,
+        claim: &RecoveryBatchClaim,
+        failed_at: DateTime<Utc>,
+        classification: DeliveryFailureClassification,
+        error_code: &str,
+        diagnostic: &str,
+    ) -> Result<DeliveryFailureResult, StoreError> {
+        if error_code.trim().is_empty() || error_code.len() > 128
+            || diagnostic.len() > 2048 || claim.attempt_count == 0
+            || i64::from(claim.attempt_count) > MAX_RECOVERY_ATTEMPTS
+        {
+            return Err(StoreError::InvalidConfig("invalid recovery failure metadata".into()));
+        }
+        let timestamp = failed_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let (status, next_attempt_at, outcome) = match classification {
+            DeliveryFailureClassification::Permanent => ("failed", None, "permanent_failure"),
+            DeliveryFailureClassification::Transient => {
+                let retry_at = recovery_retry_at(i64::from(claim.attempt_count), failed_at);
+                match retry_at {
+                    Some(retry_at) => ("pending", Some(retry_at), "transient_failure"),
+                    None => ("failed", None, "transient_failure"),
+                }
+            }
+        };
+        let generation = i64::try_from(claim.claim_generation)
+            .map_err(|_| StoreError::InvalidMetadata("recovery_batches.claim_generation".into()))?;
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = transaction.execute(
+            "UPDATE recovery_batches
+             SET status=?1,updated_at=?2,claim_token=NULL,claim_expires_at=NULL
+             WHERE batch_id=?3 AND status='sending' AND claim_token=?4
+               AND claim_generation=?5 AND claim_expires_at>?6",
+            params![status, next_attempt_at.as_deref().unwrap_or(&timestamp),
+                claim.batch_id, claim.claim_token, generation, timestamp],
+        )?;
+        if changed == 0 {
+            return Ok(DeliveryFailureResult { accepted: false, status: None, next_attempt_at: None });
+        }
+        let attempt_changed = transaction.execute(
+            "UPDATE recovery_batch_attempts
+             SET completed_at=?1,outcome=?2,error_code=?3,diagnostic=?4
+             WHERE batch_id=?5 AND attempt_number=?6 AND outcome IS NULL",
+            params![timestamp, outcome, error_code, diagnostic, claim.batch_id, claim.attempt_count],
+        )?;
+        if attempt_changed != 1 {
+            return Err(StoreError::InvalidMetadata("recovery_batch_attempts.current_attempt".into()));
+        }
+        transaction.commit()?;
+        Ok(DeliveryFailureResult {
+            accepted: true,
+            status: Some(status.into()),
+            next_attempt_at,
+        })
+    }
+
+}
+
+fn recovery_retry_at(attempt_count: i64, failed_at: DateTime<Utc>) -> Option<String> {
+    let delay = RECOVERY_RETRY_BACKOFF_MINUTES.get(usize::try_from(attempt_count - 1).ok()?)?;
+    Some((failed_at + chrono::Duration::minutes(*delay)).to_rfc3339_opts(SecondsFormat::Micros, true))
+}
+
+fn recovery_claim_token() -> Result<String, StoreError> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes).map_err(|error| StoreError::InvalidConfig(format!("cannot create recovery claim token: {error}")))?;
+    Ok(hex::encode(bytes))
 }
 
 #[cfg(test)]
