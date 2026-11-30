@@ -355,7 +355,42 @@ No lock token is accepted. Recovery succeeds only after lease expiry plus the co
 
 Returns the new owner_id, lock_token, fencing_generation, and expires_at. There is no automatic takeover and no force-recovery operation in the MVP.
 
-## 9. Schedule queries
+## 9. Alarm operations
+
+### alarm.create / alarm.update
+
+Required:
+- alarm_id: stable non-empty ID, up to 128 characters.
+- Exactly one source: task_id, event_id, or occurrence_id.
+- trigger_type: absolute, before_start, or before_end.
+- For absolute: trigger_at (RFC3339); offset_seconds is omitted.
+- For before_start/before_end: offset_seconds (non-negative); trigger_at is omitted.
+- recipients: non-empty array of unique recipient_key and recipient_snapshot pairs. recipient_snapshot is an opaque JSON object, maximum 16 KiB.
+
+Optional:
+- enabled: boolean, default true.
+- busy_policy: deliver (default), skip, or defer.
+
+Updating an alarm replaces its recipient routing set for future delivery planning. Existing delivery rows retain their immutable recipient snapshot and idempotency key. A source must exist and be active. Todoing stores routing data opaquely; it does not interpret provider-specific fields.
+
+### alarm.get
+
+Required:
+- alarm_id.
+
+Returns the alarm configuration and its current recipient snapshots. Unknown IDs return alarm_not_found.
+
+### alarm.list
+
+Optional filters:
+- alarm_id
+- task_id
+- event_id
+- occurrence_id
+
+With no filters, returns all alarms ordered by creation time and ID. Recipient snapshots are returned as opaque JSON values.
+
+## 10. Schedule queries
 
 ### schedule.agenda / schedule.busy
 
@@ -375,13 +410,13 @@ Requires either `start_at`/`end_at` or `start_date`/`end_date`, plus `timezone_i
 
 `task.temporal.set` accepts optional `time_blocking`. If omitted, the current value is preserved. Setting it to true requires a complete interval. `calendar.event.create`, `calendar.event.update`, and blocking `task.temporal.set` always persist valid mutations, even when overlaps exist. Responses include `warning: "schedule_overlap"` and all matching `conflicts[]`; no conflict is a write rejection.
 
-## 10. No-op semantics
+## 11. No-op semantics
 
 A successful request that does not change task state (for example, adding an already-present label or commit reference) returns the current task and no_op=true. The accepted operation is recorded in operation history, but no task version is created because no task state was saved.
 
 Lock heartbeat is not a task save. Lock events are recorded in operation history but do not create task versions.
 
-## 11. Contract test requirements
+## 12. Contract test requirements
 
 For every operation, tests must cover:
 - Valid request and exact response schema.
