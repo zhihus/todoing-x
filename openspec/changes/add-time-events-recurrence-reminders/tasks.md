@@ -32,7 +32,7 @@ SQLite schema v4–v16, task temporal/calendar event API, IANA timezone initiali
 - [x] Add SQLite v3-to-v4 migration test with backup-gate and existing-data preservation. Windows/Linux CI Run #752 passed.
 - [ ] Add migration failure/restart and checksum-mismatch recovery tests.
 - [x] Add a representative schema-v3 database migration test with tasks, labels, commit refs, versions, external references, reviews and operation history; verify v3→v4→v5→v6→v7 backups and an unchanged independent source copy.
-- [ ] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry.
+- [ ] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry. Implementation added: request/response schemas, 62-operation registry/dispatch contract, capability discovery, write-idempotency ledger, delivery history and manual retry. Awaiting full CI validation.
 - [x] Add a legacy API v1 compatibility fixture covering the pre-existing store/task request envelope and response fields; the repository had no prior API contract fixture (the only existing fixture was unrelated Python index data).
 - [ ] Add authorization, OS actor identity, ACL and secret-redaction tests.
 - [ ] Add Windows and Linux integration tests for filesystem permissions, process locking and scheduler behavior.
@@ -65,7 +65,7 @@ SQLite schema v4–v16, task temporal/calendar event API, IANA timezone initiali
 - [ ] Implement the `todoing.sink.v1` command/webhook adapters and their execution, network and secret-handling protections.
 - [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
 - [ ] Implement trusted local actor context, role permissions, OS ACL enforcement and mutation audit.
-- [ ] Implement request-level idempotency and the complete non-interactive CLI/JSON API v1, including capability discovery and structured `needs_input`.
+- [ ] Implement request-level idempotency and the complete non-interactive CLI/JSON API v1, including capability discovery and structured `needs_input`. Partial: durable idempotency for mutating API operations, capability discovery and delivery history/retry are implemented; `store.init` remains the one-time bootstrap exception, and full CLI/API conformance still requires validation.
 - [ ] Finish user-facing documentation and migration/recovery guidance. API and architecture documentation now cover series preview/commit, schema v10/v11 segment behavior and the `time_blocking` prerequisite.
 
 ### 3. Verification and completion
