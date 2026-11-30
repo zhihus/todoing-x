@@ -48,6 +48,14 @@ pub fn claim_due(
         .to_rfc3339_opts(SecondsFormat::Micros, true);
     let mut connection = store.connection()?;
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute(
+        "UPDATE deliveries SET status='failed', claim_token=NULL, lease_until=NULL, \
+         last_error_code='lease_expired_retry_limit', \
+         last_error_diagnostic='Delivery claim expired after the maximum of ten attempts', \
+         completed_at=?1, updated_at=?1 \
+         WHERE status='sending' AND lease_until IS NOT NULL AND lease_until<=?1 AND attempt_count>=10",
+        params![now_text],
+    )?;
     let mut statement = tx.prepare(
         "SELECT delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key, scheduled_at, attempt_count, fencing_generation FROM deliveries          WHERE (status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?1))             OR (status = 'sending' AND lease_until IS NOT NULL AND lease_until <= ?1)          ORDER BY COALESCE(next_attempt_at, scheduled_at), delivery_id LIMIT ?2",
     )?;
