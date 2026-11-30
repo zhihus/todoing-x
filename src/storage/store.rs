@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 13;
+const SCHEMA_VERSION: u32 = 14;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -37,6 +37,8 @@ const SCHEDULER_CLAIMS_SCHEMA: &str =
     include_str!("../../migrations/0012_scheduler_claims_and_watermark.sql");
 const DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA: &str =
     include_str!("../../migrations/0013_delivery_recipient_snapshot.sql");
+const RECOVERY_SUMMARIES_SCHEMA: &str =
+    include_str!("../../migrations/0014_recovery_summaries.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -69,6 +71,8 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "deliveries"),
     ("table", "delivery_attempts"),
     ("table", "recovery_batches"),
+    ("table", "recovery_missed_deliveries"),
+    ("table", "recovery_batch_attempts"),
     ("table", "scheduler_state"),
     ("table", "holiday_dataset_versions"),
     ("table", "holiday_dates"),
@@ -111,6 +115,8 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("index", "idx_recovery_batches_recipient_status"),
     ("index", "idx_deliveries_claim_expiry"),
     ("index", "idx_recovery_batches_claim_expiry"),
+    ("index", "idx_recovery_missed_window"),
+    ("index", "idx_recovery_attempts_batch"),
     ("index", "idx_holiday_dates_date"),
     ("trigger", "tasks_no_delete"),
     ("trigger", "task_versions_no_update"),
@@ -317,6 +323,15 @@ impl Store {
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (13, ?1, ?2)",
             params![delivery_recipient_snapshot_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(RECOVERY_SUMMARIES_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '14' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (14, ?1, ?2)",
+            params![recovery_summaries_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -1161,6 +1176,29 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 13 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 13, 14)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 13 {
+            verify_migration_checksum(&transaction, 13, delivery_recipient_snapshot_schema_checksum())?;
+            transaction.execute_batch(RECOVERY_SUMMARIES_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '14' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (14, ?1, ?2)",
+                params![recovery_summaries_schema_checksum(), Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -1414,6 +1452,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
         13,
         delivery_recipient_snapshot_schema_checksum(),
     )?;
+    verify_migration_checksum(connection, 14, recovery_summaries_schema_checksum())?;
     Ok(())
 }
 
@@ -1473,4 +1512,8 @@ fn delivery_recipient_snapshot_schema_checksum() -> String {
     hex::encode(Sha256::digest(
         DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA.as_bytes(),
     ))
+}
+
+fn recovery_summaries_schema_checksum() -> String {
+    hex::encode(Sha256::digest(RECOVERY_SUMMARIES_SCHEMA.as_bytes()))
 }
