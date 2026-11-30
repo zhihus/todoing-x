@@ -811,7 +811,6 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
         });
     }
     if !API_OPERATIONS.contains(&request.operation.as_str()) {
-    if !OPERATIONS.contains(&request.operation.as_str()) {
         return Err(invalid(format!(
             "Unknown operation '{}'",
             request.operation
