@@ -42,7 +42,7 @@ The product needs a generic, store-scoped capacity contract: any authorized cons
 - `actor_id` is currently audit attribution, not authentication.
 - Existing lock operations are `task.lock.acquire`, `task.lock.heartbeat`, `task.lock.release`, and `task.lock.recover`.
 - Existing lock acquisition uses a SQLite EXCLUSIVE transaction; expired locks remain blocking until explicit recovery, and fencing generations prevent stale owners from acting.
-- The repository's security contract already defines an OS-derived trusted actor context and client type/role boundary, but its implementation and ACL tests remain incomplete. This change depends on that trust boundary: the caller's Agent vs human role must never be accepted from an arbitrary request field.
+- The repository's security contract already defines an OS-derived trusted actor context and client type/role boundary, but its implementation and ACL tests remain incomplete. This change depends on that trust boundary: the caller's Agent vs human role must never be accepted from an arbitrary request field. The same contract does not isolate processes running as the same OS user; if the UI and agents share an OS account, an additional trusted process/client boundary is required.
 - Existing task operations currently allow mutations without a lock when no active lock exists. This behavior must be tightened for authenticated Agent callers, otherwise capacity enforcement can be bypassed.
 
 ## Open questions — do not silently assume
