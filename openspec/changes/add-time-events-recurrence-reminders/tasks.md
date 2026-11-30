@@ -1,6 +1,6 @@
 ## Implementation tasks
 
-SQLite schema v4–v11, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 11`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed/all-day expansion, single-occurrence override, both series-edit scopes, segment lineage/activation, EXDATE/status, durable occurrences and agenda/busy integration are implemented. CI Run #46307350324 passed OpenSpec validation, formatting, Clippy, full Rust tests, SQLite locking, Linux/Windows release packaging and smoke tests. Architecture and product decisions are closed; single-occurrence override and series preview/commit responsibilities remain separate. The remaining work is in reminders/delivery, scheduler, security and other unchecked tasks; no further product approval is required for decisions already recorded.
+SQLite schema v4–v12, task temporal/calendar event API, IANA timezone initialization and DST resolution are implemented. The current migration head is `SCHEMA_VERSION = 12`; pre-upgrade SQLite Online Backup is implemented. Recurrence parsing, timed/all-day expansion, single-occurrence override, both series-edit scopes, segment lineage/activation, EXDATE/status, durable occurrences and agenda/busy integration are implemented. CI Run #46307350324 passed OpenSpec validation, formatting, Clippy, full Rust tests, SQLite locking, Linux/Windows release packaging and smoke tests. Architecture and product decisions are closed; single-occurrence override and series preview/commit responsibilities remain separate. Schema v12 adds durable delivery claim leases and fencing generations. Reusable claim/finish primitives now atomically claim due deliveries, fence expired workers, preserve stable idempotency keys and apply the bounded retry schedule. No external sink dispatch or complete `todoing tick` orchestration exists yet. The remaining work is in alarm planning, delivery adapters, recovery, scheduler orchestration, security and other unchecked tasks; no further product approval is required for decisions already recorded.
 
 ### 1. Tests first
 
@@ -25,7 +25,8 @@ SQLite schema v4–v11, task temporal/calendar event API, IANA timezone initiali
 - [x] Add focused agenda, busy interval, half-open overlap and non-blocking mutation-warning API tests. Continuous-defer behavior remains pending.
 - [ ] Add alarm planning, recipient snapshots, per-recipient partial-success and stable delivery-idempotency tests.
 - [ ] Add recovery-window, summary aggregation, atomic watermark and duplicate-summary prevention tests.
-- [ ] Add concurrent tick, atomic claim, lease expiry and stale-claim fencing tests.
+- [ ] Add concurrent tick, atomic claim, lease expiry and stale-claim fencing integration tests.
+- [x] Add delivery outbox unit tests for exclusive live claims, lease expiry, fencing of stale workers, immutable attempt records and initial transient retry scheduling.
 - [ ] Add crash/restart, retry schedule/classification, sink timeout, fallback and delivery-audit tests.
 - [x] Add pre-upgrade SQLite backup-gate tests for schema transitions v1→v2 and v2→v3, including backup manifests and integrity metadata. Verified in CI on Windows and Linux.
 - [x] Add SQLite v3-to-v4 migration test with backup-gate and existing-data preservation. Windows/Linux CI Run #752 passed.
@@ -59,12 +60,13 @@ SQLite schema v4–v11, task temporal/calendar event API, IANA timezone initiali
 - [x] Implement multi-year local holiday calendar range loading with a combined version and fail-closed coverage; verify that a missing year rejects the whole range.
 - [ ] Wire the verified multi-year local calendar loader into the eventual scheduler/tick execution path; missing any year must remain fail-closed.
 - [ ] Implement alarms, recipient snapshots and durable per-recipient delivery records.
-- [ ] Implement `todoing tick`: atomic planning/claims, dispatch, recovery summaries, deduplication and retry.
+- [ ] Implement `todoing tick`: alarm planning, dispatch, recovery summaries, deduplication and orchestration of the durable claim/finish primitives.
 - [ ] Implement the `todoing.sink.v1` command/webhook adapters and their execution, network and secret-handling protections.
+- [x] Add schema v12 for delivery claim tokens, lease expiry, monotonic fencing generation, delivery error/lifecycle timestamps and scheduler state, protected by the existing pre-upgrade backup/checksum migration pipeline.
 - [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
 - [ ] Implement trusted local actor context, role permissions, OS ACL enforcement and mutation audit.
 - [ ] Implement request-level idempotency and the complete non-interactive CLI/JSON API v1, including capability discovery and structured `needs_input`.
-- [ ] Finish user-facing documentation and migration/recovery guidance. API and architecture documentation now cover series preview/commit, schema v10/v11 segment behavior and the `time_blocking` prerequisite.
+- [ ] Finish user-facing documentation and migration/recovery guidance. API and architecture documentation now cover series preview/commit, schema v10/v11 segment behavior and schema v12 delivery-claim fencing and the `time_blocking` prerequisite.
 
 ### 3. Verification and completion
 
