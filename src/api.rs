@@ -717,7 +717,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             connection.execute(
                 "DELETE FROM api_requests
                  WHERE project_id=?1 AND actor_id=?2 AND request_id=?3 AND state='processing'",
-                rusqlite::params![project_id.as_str(),request.actor_id,request_id],
+                rusqlite::params![project_id.as_str(),actor_id,request_id],
             ).map_err(|storage_error| store_error(storage_error.into()))?;
             Err(error)
         }
