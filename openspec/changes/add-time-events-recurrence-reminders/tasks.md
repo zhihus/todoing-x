@@ -23,7 +23,7 @@ SQLite schema v4–v13, task temporal/calendar event API, IANA timezone initiali
 - [x] Add preview/commit tests for both series scopes (`this_and_following`, `series`), including all-day dates, DST gap resolution, bounded expansion, invalid boundary and stale-preview rejection.
 - [x] Add tests proving completed/in-progress history and materialized future occurrences/overrides are preserved during series edits; ambiguous edits return `needs_input` without mutation.
 - [x] Add focused agenda, busy interval, half-open overlap and non-blocking mutation-warning API tests. Continuous-defer behavior remains pending.
-- [ ] Add alarm planning, recipient snapshots, per-recipient partial-success and stable delivery-idempotency tests.
+- [x] Add alarm planning, recipient snapshots, per-recipient partial-success and stable delivery-idempotency tests. Verified by `multi_recipient_planning_is_idempotent_and_partial_success_is_isolated`; CI Run #1412 passed on Linux and Windows.
 - [ ] Add recovery-window, summary aggregation, atomic watermark and duplicate-summary prevention tests.
 - [ ] Add concurrent tick, atomic claim, lease expiry and stale-claim fencing tests.
 - [ ] Add crash/restart, retry schedule/classification, sink timeout, fallback and delivery-audit tests.
