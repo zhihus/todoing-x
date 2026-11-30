@@ -49,7 +49,7 @@ pub fn claim_due(
     let mut connection = store.connection()?;
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut statement = tx.prepare(
-        "SELECT delivery_id, alarm_id, occurrence_id, recipient_key, idempotency_key,          scheduled_at, attempt_count, fencing_generation          FROM deliveries          WHERE (status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?1))             OR (status = 'sending' AND lease_until IS NOT NULL AND lease_until <= ?1)          ORDER BY COALESCE(next_attempt_at, scheduled_at), delivery_id LIMIT ?2",
+        "SELECT delivery_id, alarm_id, occurrence_id, recipient_key, recipient_snapshot_json, idempotency_key, scheduled_at, attempt_count, fencing_generation FROM deliveries          WHERE (status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?1))             OR (status = 'sending' AND lease_until IS NOT NULL AND lease_until <= ?1)          ORDER BY COALESCE(next_attempt_at, scheduled_at), delivery_id LIMIT ?2",
     )?;
     let rows = statement.query_map(params![now_text, limit as i64], |row| {
         Ok((
