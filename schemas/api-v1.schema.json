@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://todoing.dev/schemas/api-v1.schema.json",
+  "title": "Todoing JSON API v1 request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "api_version",
+    "project_id",
+    "actor_id",
+    "operation",
+    "args"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "actor_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "store.init",
+        "store.info",
+        "store.verify",
+        "store.migrate",
+        "store.snapshot",
+        "store.snapshot.verify",
+        "store.snapshot.restore",
+        "task.temporal.set",
+        "alarm.create",
+        "alarm.update",
+        "alarm.get",
+        "alarm.list",
+        "delivery.history.list",
+        "delivery.retry",
+        "calendar.event.create",
+        "calendar.event.update",
+        "calendar.event.get",
+        "calendar.event.list",
+        "calendar.event.cancel",
+        "schedule.agenda",
+        "schedule.busy",
+        "schedule.overlaps",
+        "recurrence.series.create",
+        "recurrence.series.get",
+        "recurrence.series.expand",
+        "recurrence.series.edit.preview",
+        "recurrence.series.edit.commit",
+        "recurrence.occurrence.exclude",
+        "recurrence.occurrence.override",
+        "recurrence.occurrence.status.set",
+        "task.create",
+        "task.list",
+        "task.get",
+        "task.archive",
+        "task.restore",
+        "task.update",
+        "task.status.set",
+        "task.complete",
+        "task.cancel",
+        "task.reopen",
+        "task.label.add",
+        "task.label.remove",
+        "task.commit.add",
+        "task.dependency.add",
+        "task.dependency.remove",
+        "task.dependency.list",
+        "task.history.list",
+        "task.version.list",
+        "task.version.get",
+        "task.version.compare",
+        "task.version.approve",
+        "task.lock.acquire",
+        "task.lock.heartbeat",
+        "task.lock.release",
+        "task.lock.recover",
+        "task.external-ref.add",
+        "task.external-ref.list",
+        "task.external-ref.remove",
+        "task.review.add",
+        "task.review.list",
+        "task.commit.finalize"
+      ]
+    },
+    "args": {
+      "type": "object"
+    },
+    "lock_token": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    }
+  },
+  "description": "The operation-specific args are validated by the Rust API handler. Reusing request_id with an identical request replays the stored successful response; reusing it with a different payload is rejected. store.init is a one-time bootstrap operation and is not stored in the request ledger."
+}
