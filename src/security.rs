@@ -326,7 +326,7 @@ fn current_windows_sid() -> Result<String, String> {
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     stdout
-        .split(|ch: char| ch == ',' || ch == '"' || ch == '\r' || ch == '\n')
+        .split([',', '"', '\r', '\n'])
         .map(str::trim)
         .find(|value| value.starts_with("S-1-"))
         .map(str::to_owned)

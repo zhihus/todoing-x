@@ -809,8 +809,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            parse_instant(&deferred),
-            Ok(instant("2026-01-01T12:00:00Z"))
+            parse_instant(&deferred).unwrap(),
+            instant("2026-01-01T12:00:00Z")
         );
         let skipped: (String, Option<String>, Option<String>) = connection.query_row(
             "SELECT status,skipped_at,failure_reason FROM deliveries WHERE alarm_id='alarm-skip'",

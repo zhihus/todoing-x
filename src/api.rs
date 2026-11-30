@@ -28,6 +28,9 @@ struct Request {
     #[serde(default)]
     request_id: Option<String>,
     project_id: String,
+    // Retained in the v1 request envelope for backward compatibility. It is an
+    // untrusted client label and is deliberately never used for identity or ACL.
+    #[allow(dead_code)]
     actor_id: String,
     operation: String,
     args: Value,
