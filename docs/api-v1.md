@@ -25,6 +25,10 @@ The processing claim is deliberately fail-closed. If the operation returns an er
 
 `store.init` is the one-time bootstrap operation and is not recorded in the request ledger because the ledger is created with the store itself. It remains protected by the store's atomic create/no-overwrite behavior.
 
+## Capability discovery
+
+Call `api.capabilities` with an empty `args` object to retrieve the supported operation registry, current schema version and feature flags. Clients should use this response rather than infer support from the installed binary version.
+
 ## Delivery operations
 
 ### `delivery.history.list`
