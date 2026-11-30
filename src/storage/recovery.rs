@@ -346,11 +346,13 @@ mod tests {
              VALUES ('d1','a','r1','{"sink_id":"local"}','k1','pending','2026-01-01T10:30:00Z','c1',0,?1,?1)"#,
             [start.to_rfc3339()],
         ).unwrap();
-        connection.execute_batch(
-            "CREATE TRIGGER reject_recovery_audit
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_recovery_audit
              BEFORE INSERT ON recovery_missed_deliveries
-             BEGIN SELECT RAISE(ABORT, 'injected recovery audit failure'); END;"
-        ).unwrap();
+             BEGIN SELECT RAISE(ABORT, 'injected recovery audit failure'); END;",
+            )
+            .unwrap();
         drop(connection);
 
         let result = store.commit_scheduler_tick_with_recovery(
@@ -360,21 +362,33 @@ mod tests {
         );
         assert!(result.is_err());
         let connection = store.connection().unwrap();
-        let watermark: Option<String> = connection.query_row(
-            "SELECT last_successful_tick_at FROM scheduler_state WHERE singleton_id=1",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let watermark: Option<String> = connection
+            .query_row(
+                "SELECT last_successful_tick_at FROM scheduler_state WHERE singleton_id=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(watermark.as_deref(), Some("2026-01-01T10:00:00.000000Z"));
-        let batches: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM recovery_batches", [], |row| row.get(0)
-        ).unwrap();
-        let audited: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM recovery_missed_deliveries", [], |row| row.get(0)
-        ).unwrap();
-        let status: String = connection.query_row(
-            "SELECT status FROM deliveries WHERE delivery_id='d1'", [], |row| row.get(0)
-        ).unwrap();
+        let batches: i64 = connection
+            .query_row("SELECT COUNT(*) FROM recovery_batches", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let audited: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM recovery_missed_deliveries",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let status: String = connection
+            .query_row(
+                "SELECT status FROM deliveries WHERE delivery_id='d1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(batches, 0);
         assert_eq!(audited, 0);
         assert_eq!(status, "pending");
