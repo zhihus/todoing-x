@@ -909,7 +909,7 @@
             "recipients": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/AlarmRecipientInput"
+                "$ref": "urn:todoing:api:v1:operations#/$defs/AlarmRecipientInput"
               }
             }
           },
@@ -1014,7 +1014,7 @@
             "recipients": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/AlarmRecipientInput"
+                "$ref": "urn:todoing:api:v1:operations#/$defs/AlarmRecipientInput"
               }
             }
           },
@@ -1396,7 +1396,7 @@
             "participants": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/EventParticipantInput"
+                "$ref": "urn:todoing:api:v1:operations#/$defs/EventParticipantInput"
               }
             }
           },
@@ -1495,7 +1495,7 @@
             "participants": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/EventParticipantInput"
+                "$ref": "urn:todoing:api:v1:operations#/$defs/EventParticipantInput"
               }
             }
           },
@@ -3021,7 +3021,7 @@
               "type": "integer"
             },
             "patch": {
-              "$ref": "#/$defs/UpdatePatch"
+              "$ref": "urn:todoing:api:v1:operations#/$defs/UpdatePatch"
             }
           },
           "required": [
