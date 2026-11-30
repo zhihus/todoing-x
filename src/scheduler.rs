@@ -255,8 +255,6 @@ pub fn run_tick(
             } else {
                 None
             },
-            delivery_id: claim.delivery_id.clone(),
-            idempotency_key: claim.idempotency_key.clone(),
             alarm_id: claim.alarm_id.clone(),
             entity_id: claim.entity_id.clone(),
             occurrence_id: claim.occurrence_id.clone(),
