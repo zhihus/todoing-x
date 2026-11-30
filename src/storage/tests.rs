@@ -609,7 +609,9 @@ fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
         )
         .unwrap();
     connection
-        .execute_batch(include_str!("../../migrations/0016_api_request_idempotency.sql"))
+        .execute_batch(include_str!(
+            "../../migrations/0016_api_request_idempotency.sql"
+        ))
         .unwrap();
     connection
         .execute(
@@ -629,7 +631,9 @@ fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
     assert_eq!(migrated.verify().unwrap().schema_version, 17);
     let connection = migrated.connection().unwrap();
     let legacy_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM api_requests_legacy_v16", [], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM api_requests_legacy_v16", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(legacy_count, 1);
     let operation_column: i64 = connection
@@ -644,7 +648,10 @@ fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
         .unwrap()
         .filter_map(Result::ok)
         .any(|entry| {
-            entry.file_name().to_string_lossy().contains("pre-upgrade-v16-to-v17")
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("pre-upgrade-v16-to-v17")
         });
     assert!(backup_found, "v16-to-v17 migration must create a backup");
 }
