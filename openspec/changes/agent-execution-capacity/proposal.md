@@ -8,13 +8,19 @@ The limit belongs to a Todoing store, not to an OS account, individual agent, or
 
 The GUI must remain usable for ordinary human task work, including work with multiple tasks. Task administration is not execution and must not consume execution capacity.
 
+## Capabilities
+
+### New Capabilities
+
+- agent-execution-capacity: store-wide atomic admission and lifecycle management for concurrent CLI task execution.
+
 ## What changes
 
 - Add a store-wide maximum concurrent CLI execution setting, defaulting to 1.
 - Add a generic capacity query for the current Todoing store.
-- Add one canonical atomic execution-admission operation. It reserves capacity and obtains the task execution lock before execution may start.
+- Add one canonical atomic execution-admission operation. It reserves capacity and obtains the task execution lock before the CLI client may start external work.
 - Keep execution reservations distinct from ordinary task edit locks.
-- Make all execution lifecycle paths preserve reservation, lease, and fencing invariants.
+- Make all execution lifecycle paths preserve reservation, lease, and fencing invariants. Operator abort releases capacity only after the operator confirms that the external worker has stopped; Todoing does not claim to terminate arbitrary processes.
 - Establish request origin internally at Todoing entry points. Never trust caller-supplied origin or role fields.
 - Treat the current unauthenticated loopback UI as untrusted for execution admission until a later GUI-authentication change. Ordinary GUI task administration remains unrestricted because it does not consume capacity.
 - Return a stable capacity_exceeded error without silently queuing or waiting.
