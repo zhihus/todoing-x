@@ -125,7 +125,7 @@ Unknown or unverifiable caller roles MUST fail closed for operations that can st
 
 ## Requirement: Atomic Agent admission
 
-For a trusted CLI Agent caller, Todoing MUST check capacity and acquire the task's exclusive execution lock/reservation as one atomic operation.
+For every CLI-origin request that starts or resumes task execution, Todoing MUST check capacity and create a durable execution reservation as one atomic operation. A generic task edit lock alone MUST NOT consume execution capacity. If execution also requires exclusive task access, the task lock and execution reservation MUST be coordinated atomically but remain distinct concepts.
 
 The capacity check MUST be serialized against concurrent admission attempts for the same store. No two requests may both consume the final available slot.
 
@@ -154,40 +154,35 @@ A successful capacity query MUST NOT be treated as an admission grant.
 - **AND** all other requests receive `capacity_exceeded`
 - **AND** the store never exceeds its configured limit
 
-## Requirement: No CLI Agent mutation bypass
+## Requirement: No execution-admission bypass
 
-A trusted CLI Agent MUST NOT mutate an existing task unless it owns a valid, unexpired execution lock/reservation for that task, even when no lock row currently exists.
+Every CLI/API operation that starts or resumes task execution MUST require a valid execution reservation. No alternate command, direct status transition, or lower-level API may create an executing state without successful admission.
 
-This requirement MUST apply to every task mutation path exposed through JSON API and CLI, including status changes, completion, cancellation, labels, dependencies, references, reviews, commits, archive, and restore where applicable.
-
-Creating a task record is not itself execution and does not consume a slot. An Agent MUST acquire an execution lock before subsequent task-scoped work mutations. A workflow status label alone MUST NOT represent execution ownership.
+Ordinary task administration (for example, task creation, description edits, labels, dependencies, and references) MUST NOT require or consume an execution reservation unless the operation itself starts/resumes execution. Existing authorization, validation, history, and task-lock rules continue to apply. A status field alone MUST NOT create execution ownership; transitions into an executing state MUST be coupled to successful admission.
 
 Read-only operations MUST NOT consume capacity, subject to existing task-lock read exclusion. A task locked by another owner remains protected.
 
-CLI origin alone MUST NOT grant authorization, but it always selects the capacity-limited execution policy.
-
 #### Scenario: Agent creates a task record without starting execution
 
-- **WHEN** a trusted CLI Agent creates a task record without acquiring an execution lock
+- **WHEN** a CLI-origin client creates a task record without starting execution
 - **THEN** the task is created according to normal task-creation rules
-- **AND** no Agent execution slot is consumed
-- **AND** the Agent cannot perform subsequent task-scoped work mutations until it acquires an execution lock
+- **AND** no execution slot is consumed
 
-#### Scenario: Agent tries to mutate an unlocked task
+#### Scenario: CLI starts execution through an alternate path
 
-- **WHEN** a trusted CLI Agent attempts a task mutation without a valid execution lock/reservation
+- **WHEN** a CLI-origin client attempts to start/resume execution through any API or CLI route other than the canonical admission operation
 - **THEN** Todoing rejects the operation
-- **AND** leaves task state unchanged
+- **AND** leaves task execution state unchanged
 
-#### Scenario: Agent mutates a task it owns
+#### Scenario: CLI performs ordinary task administration
 
-- **GIVEN** a trusted CLI Agent owns a valid execution lock/reservation
-- **WHEN** it performs an allowed task mutation with the matching token and fencing generation
-- **THEN** Todoing applies the mutation under existing lock and history/version atomicity rules
+- **WHEN** an authorized CLI-origin client edits task metadata without starting/resuming execution
+- **THEN** ordinary authorization and task-lock rules apply
+- **AND** no execution slot is consumed
 
 ## Requirement: Capacity lifecycle and recovery
 
-An admitted CLI Agent execution MUST occupy capacity until its execution lock/reservation is released or recovered according to the existing lease and fencing contract.
+An admitted CLI-origin execution MUST occupy capacity until its dedicated execution reservation is released or recovered according to the lease and fencing contract.
 
 Heartbeat MUST renew the existing lease without consuming another slot. Release MUST free the slot. Expired locks MUST remain blocking until explicit recovery, consistent with the existing lock contract. Recovery MUST fence the former owner.
 
