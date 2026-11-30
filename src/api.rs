@@ -1895,7 +1895,12 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                         return Ok(series_edit_needs_input(
                             "recurrence.segment_inactive",
                             "This recurrence segment was superseded by a whole-series edit; expand the root series instead."
-                        ));
+                        , json!({
+                "series_id": args.series_id,
+                "range_start": args.range_start,
+                "range_end": args.range_end,
+                "max_results": args.max_results
+            })));
                     }
                     let root_series_id: String = transaction.query_row(
                         "SELECT COALESCE(parent_series_id, series_id) FROM recurrence_series WHERE series_id=?1",
@@ -1999,7 +2004,12 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 return Ok(series_edit_needs_input(
                     "recurrence.segment_inactive",
                     "This recurrence segment was superseded by a whole-series edit; expand the root series instead."
-                ));
+                , json!({
+                "series_id": args.series_id,
+                "range_start": args.range_start,
+                "range_end": args.range_end,
+                "max_results": args.max_results
+            })));
             }
             let root_series_id: String = transaction.query_row(
                 "SELECT COALESCE(parent_series_id, series_id) FROM recurrence_series WHERE series_id=?1",
@@ -2881,11 +2891,82 @@ fn task_value(repository: &TaskRepository, task: &Task) -> Result<Value, ApiErro
     Ok(value)
 }
 
-fn series_edit_needs_input(code: &str, message: impl Into<String>) -> Value {
+fn recurrence_needs_input_options(code: &str) -> Vec<Value> {
+    let (choice_id, choice_label) = match code {
+        "recurrence.segment_inactive" => (
+            "expand_root_series",
+            "Expand the active root series instead",
+        ),
+        "recurrence.boundary_mismatch" => (
+            "select_matching_boundary",
+            "Select a boundary with the original local time",
+        ),
+        "recurrence.boundary_invalid" | "recurrence.boundary_not_candidate" => (
+            "select_valid_boundary",
+            "Select a valid occurrence as the series boundary",
+        ),
+        "recurrence.dtstart_derived" => (
+            "derive_dtstart",
+            "Remove DTSTART and let Todoing derive it",
+        ),
+        "recurrence.segment_scope" => (
+            "target_root_series",
+            "Target the root series for a whole-series edit",
+        ),
+        "recurrence.segment_has_children" | "recurrence.segment_not_latest" => (
+            "target_latest_segment",
+            "Target the latest active recurrence segment",
+        ),
+        "recurrence.result_limit_exceeded" => (
+            "narrow_evaluation_window",
+            "Narrow the evaluation window or adjust max_results",
+        ),
+        "recurrence.identity_collision" => (
+            "revise_recurrence_rule",
+            "Revise the recurrence rule to avoid identity collisions",
+        ),
+        "recurrence.no_future_candidate" => (
+            "revise_rule_or_window",
+            "Revise the rule or widen the evaluation window",
+        ),
+        "timezone.local_time_unresolvable" => (
+            "choose_resolvable_local_time",
+            "Choose a local time that exists in the project timezone",
+        ),
+        _ => (
+            "revise_recurrence_parameters",
+            "Revise recurrence parameters and submit a new request",
+        ),
+    };
+    vec![
+        json!({"id": choice_id, "label": choice_label}),
+        json!({"id": "cancel_edit", "label": "Cancel this edit"}),
+    ]
+}
+
+fn recurrence_edit_context(args: &RecurrenceSeriesEditArgs) -> Value {
+    json!({
+        "series_id": args.series_id,
+        "scope": args.scope,
+        "boundary_recurrence_id": args.boundary_recurrence_id,
+        "recurrence_rule": args.recurrence_rule,
+        "range_start": args.range_start,
+        "range_end": args.range_end,
+        "max_results": args.max_results
+    })
+}
+
+fn series_edit_needs_input(
+    code: &str,
+    message: impl Into<String>,
+    context: Value,
+) -> Value {
     json!({
         "status": "needs_input",
         "code": code,
         "message": message.into(),
+        "context": context,
+        "options": recurrence_needs_input_options(code),
         "mutation_applied": false
     })
 }
@@ -2950,7 +3031,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.segment_inactive",
             "The selected recurrence segment has been superseded by a whole-series edit.",
-        ));
+        , recurrence_edit_context(args)));
     }
     let root_series_id = series.10.clone().unwrap_or_else(|| args.series_id.clone());
     let all_day = series.3 == 1;
@@ -3072,7 +3153,7 @@ fn recurrence_series_edit_preview(
                 return Ok(series_edit_needs_input(
                     "recurrence.boundary_mismatch",
                     "The boundary must retain the original series wall-clock time.",
-                ));
+                , recurrence_edit_context(args)));
             }
             local.date()
         };
@@ -3080,7 +3161,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.boundary_invalid",
                 "The selected boundary precedes the original series DTSTART.",
-            ));
+            , recurrence_edit_context(args)));
         }
         let boundary_end = parsed_boundary_date
             .succ_opt()
@@ -3101,13 +3182,13 @@ fn recurrence_series_edit_preview(
         );
         let old_candidates = match old_candidates {
             Ok(value) => value.dates,
-            Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string())),
+            Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string(), recurrence_edit_context(args))),
         };
         if old_candidates.last().copied() != Some(parsed_boundary_date) {
             return Ok(series_edit_needs_input(
                 "recurrence.boundary_not_candidate",
                 "The selected boundary is not a candidate under the original recurrence rule.",
-            ));
+            , recurrence_edit_context(args)));
         }
         old_count_through_boundary = old_rule.count.map(|_| old_candidates.len() as u32);
         boundary_date = Some(parsed_boundary_date);
@@ -3118,7 +3199,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
             "All-day DTSTART is derived from the series boundary and cannot be supplied separately.",
-        ));
+        , recurrence_edit_context(args)));
     }
     let proposed_local_start = if !all_day {
         args.dtstart
@@ -3142,7 +3223,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
             "Whole-series edits retain the original DTSTART.",
-        ));
+        , recurrence_edit_context(args)));
     }
     let time_of_day = proposed_local_start
         .map(|value| value.time())
@@ -3175,20 +3256,20 @@ fn recurrence_series_edit_preview(
     );
     let expanded = match expanded {
         Ok(value) => value.dates,
-        Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string())),
+        Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string(), recurrence_edit_context(args))),
     };
     if args.scope == "this_and_following" && expanded.is_empty() {
         return Ok(series_edit_needs_input(
             "recurrence.no_future_candidate",
             "The proposed rule has no valid candidate after the selected boundary inside the evaluation window.",
-        ));
+        , recurrence_edit_context(args)));
     }
     if args.scope == "this_and_following" {
         if proposed_local_start.is_some_and(|value| value.date() != expanded[0]) {
             return Ok(series_edit_needs_input(
                 "recurrence.dtstart_derived",
                 "The proposed timed DTSTART must be the first valid candidate after the selected boundary.",
-            ));
+            , recurrence_edit_context(args)));
         }
         effective_start_date = expanded[0];
     } else {
@@ -3215,13 +3296,13 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.segment_scope",
             "Whole-series edits must target the root series ID.",
-        ));
+        , recurrence_edit_context(args)));
     }
     if args.scope == "this_and_following" && child_count > 0 {
         return Ok(series_edit_needs_input(
             "recurrence.segment_has_children",
             "A segment with an active following segment cannot be split again.",
-        ));
+        , recurrence_edit_context(args)));
     }
     if args.scope == "this_and_following" && series.10.is_some() {
         let current_start: Option<String> = connection
@@ -3245,7 +3326,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.segment_not_latest",
                 "Only the latest active segment can be edited with this_and_following.",
-            ));
+            , recurrence_edit_context(args)));
         }
     }
 
@@ -3291,7 +3372,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.result_limit_exceeded",
             "The pinned occurrence set exceeds max_results; widen the bounded evaluation strategy.",
-        ));
+        , recurrence_edit_context(args)));
     }
     let pinned_json: String = connection
         .query_row(
@@ -3372,7 +3453,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.identity_collision",
                 "A new candidate falls on a date already represented by a pinned occurrence with a different recurrence identity.",
-            ));
+            , recurrence_edit_context(args)));
         }
         if all_day {
             new_candidates.push(json!({"recurrence_id": recurrence_id, "start_date": date}));
@@ -3386,7 +3467,7 @@ fn recurrence_series_edit_preview(
                     return Ok(series_edit_needs_input(
                         "timezone.local_time_unresolvable",
                         error.to_string(),
-                    ));
+                    , recurrence_edit_context(args)));
                 }
             };
             let instant = DateTime::parse_from_rfc3339(&resolved.instant)
