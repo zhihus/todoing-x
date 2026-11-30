@@ -1409,7 +1409,11 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
         recurrence_series_segment_activation_schema_checksum(),
     )?;
     verify_migration_checksum(connection, 12, scheduler_claims_schema_checksum())?;
-    verify_migration_checksum(connection, 13, delivery_recipient_snapshot_schema_checksum())?;
+    verify_migration_checksum(
+        connection,
+        13,
+        delivery_recipient_snapshot_schema_checksum(),
+    )?;
     Ok(())
 }
 
@@ -1466,5 +1470,7 @@ fn scheduler_claims_schema_checksum() -> String {
 }
 
 fn delivery_recipient_snapshot_schema_checksum() -> String {
-    hex::encode(Sha256::digest(DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA.as_bytes()))
+    hex::encode(Sha256::digest(
+        DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA.as_bytes(),
+    ))
 }

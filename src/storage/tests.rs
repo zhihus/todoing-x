@@ -104,24 +104,50 @@ fn schema_v12_adds_fenced_delivery_claims_and_scheduler_watermark() {
 
     let delivery_columns: Vec<String> = {
         let mut statement = connection.prepare("PRAGMA table_info(deliveries)").unwrap();
-        statement.query_map([], |row| row.get::<_, String>(1)).unwrap()
-            .collect::<Result<Vec<_>, _>>().unwrap()
+        statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
     };
-    for column in ["claim_token", "claim_expires_at", "claim_generation", "error_classification", "failure_reason", "acknowledged_at", "completed_at", "skipped_at"] {
-        assert!(delivery_columns.iter().any(|value| value == column), "missing {column}");
+    for column in [
+        "claim_token",
+        "claim_expires_at",
+        "claim_generation",
+        "error_classification",
+        "failure_reason",
+        "acknowledged_at",
+        "completed_at",
+        "skipped_at",
+    ] {
+        assert!(
+            delivery_columns.iter().any(|value| value == column),
+            "missing {column}"
+        );
     }
     let recovery_columns: Vec<String> = {
-        let mut statement = connection.prepare("PRAGMA table_info(recovery_batches)").unwrap();
-        statement.query_map([], |row| row.get::<_, String>(1)).unwrap()
-            .collect::<Result<Vec<_>, _>>().unwrap()
+        let mut statement = connection
+            .prepare("PRAGMA table_info(recovery_batches)")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
     };
     for column in ["claim_token", "claim_expires_at", "claim_generation"] {
-        assert!(recovery_columns.iter().any(|value| value == column), "missing {column}");
+        assert!(
+            recovery_columns.iter().any(|value| value == column),
+            "missing {column}"
+        );
     }
-    let scheduler_table: i64 = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduler_state')",
-        [], |row| row.get(0)
-    ).unwrap();
+    let scheduler_table: i64 = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduler_state')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(scheduler_table, 1);
     assert_eq!(store.verify().unwrap().schema_version, 13);
 }
@@ -134,8 +160,9 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
     drop(store);
 
     let connection = Connection::open(&database).unwrap();
-    connection.execute_batch(
-        "DROP TABLE scheduler_state;
+    connection
+        .execute_batch(
+            "DROP TABLE scheduler_state;
          DROP INDEX idx_deliveries_claim_expiry;
          DROP INDEX idx_recovery_batches_claim_expiry;
          ALTER TABLE deliveries DROP COLUMN skipped_at;
@@ -151,23 +178,46 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
          ALTER TABLE recovery_batches DROP COLUMN claim_token;
          ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
          DELETE FROM schema_migrations WHERE version IN (12,13);
-         UPDATE store_metadata SET value='11' WHERE key='schema_version';"
-    ).unwrap();
+         UPDATE store_metadata SET value='11' WHERE key='schema_version';",
+        )
+        .unwrap();
     drop(connection);
 
     let migrated = Store::open(root.path(), None).unwrap();
     assert_eq!(migrated.verify().unwrap().schema_version, 13);
     let backup_dir = root.path().join(".todoing").join("backups");
-    let manifests = std::fs::read_dir(backup_dir).unwrap()
-        .filter_map(Result::ok).map(|entry| entry.path())
-        .filter(|path| path.file_name().unwrap().to_string_lossy().contains("pre-upgrade-v11-to-v12"))
+    let manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-upgrade-v11-to-v12")
+        })
         .collect::<Vec<_>>();
-    assert_eq!(manifests.len(), 2, "v11-to-v12 backup database and manifest must exist");
-    let next_manifests = std::fs::read_dir(backup_dir).unwrap()
-        .filter_map(Result::ok).map(|entry| entry.path())
-        .filter(|path| path.file_name().unwrap().to_string_lossy().contains("pre-upgrade-v12-to-v13"))
+    assert_eq!(
+        manifests.len(),
+        2,
+        "v11-to-v12 backup database and manifest must exist"
+    );
+    let next_manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-upgrade-v12-to-v13")
+        })
         .collect::<Vec<_>>();
-    assert_eq!(next_manifests.len(), 2, "v12-to-v13 backup database and manifest must exist");
+    assert_eq!(
+        next_manifests.len(),
+        2,
+        "v12-to-v13 backup database and manifest must exist"
+    );
 }
 
 #[test]

@@ -238,9 +238,13 @@ struct AlarmWriteArgs {
     recipients: Vec<AlarmRecipientInput>,
 }
 
-fn default_alarm_enabled() -> bool { true }
+fn default_alarm_enabled() -> bool {
+    true
+}
 
-fn default_busy_policy() -> String { "deliver".into() }
+fn default_busy_policy() -> String {
+    "deliver".into()
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -254,7 +258,6 @@ struct AlarmQueryArgs {
     #[serde(default)]
     occurrence_id: Option<String>,
 }
-
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -3362,10 +3365,18 @@ mod contract_tests {
     #[test]
     fn alarm_api_snapshots_recipients_and_keeps_existing_delivery_snapshot_immutable() {
         let root = setup_project();
-        let event = execute(request("api-test-project", "calendar.event.create", json!({
-            "event_id":"alarm-event","title":"Alarm event","timezone_id":"UTC",
-            "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
-        })), root.path()).unwrap();
+        let event = execute(
+            request(
+                "api-test-project",
+                "calendar.event.create",
+                json!({
+                    "event_id":"alarm-event","title":"Alarm event","timezone_id":"UTC",
+                    "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
         assert_eq!(event["event"]["event_id"], "alarm-event");
 
         let alarm = execute(request("api-test-project", "alarm.create", json!({
@@ -3373,14 +3384,22 @@ mod contract_tests {
             "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver",
             "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local","address":"opaque:1"}}]
         })), root.path()).unwrap();
-        assert_eq!(alarm["recipients"][0]["recipient_snapshot"]["channel"], "local");
+        assert_eq!(
+            alarm["recipients"][0]["recipient_snapshot"]["channel"],
+            "local"
+        );
 
-        let store = Store::open(root.path(), Some(&ProjectId::new("api-test-project").unwrap())).unwrap();
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
         store.connection().unwrap().execute(
             "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
              VALUES ('delivery-one','alarm-one','user-1','{\"channel\":\"local\",\"address\":\"opaque:1\"}','delivery-key','pending','2026-01-01T09:00:00Z','cycle-one',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
             [],
-        ).unwrap();
+        )
+        .unwrap();
 
         execute(request("api-test-project", "alarm.update", json!({
             "alarm_id":"alarm-one","event_id":"alarm-event","trigger_type":"absolute",
@@ -3389,14 +3408,28 @@ mod contract_tests {
         })), root.path()).unwrap();
 
         let connection = store.connection().unwrap();
-        let snapshot: String = connection.query_row(
-            "SELECT recipient_snapshot_json FROM deliveries WHERE delivery_id='delivery-one'",
-            [], |row| row.get(0)
-        ).unwrap();
+        let snapshot: String = connection
+            .query_row(
+                "SELECT recipient_snapshot_json FROM deliveries WHERE delivery_id='delivery-one'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert!(snapshot.contains("opaque:1"));
-        let listed = execute(request("api-test-project", "alarm.list", json!({"event_id":"alarm-event"})), root.path()).unwrap();
+        let listed = execute(
+            request(
+                "api-test-project",
+                "alarm.list",
+                json!({"event_id":"alarm-event"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
         assert_eq!(listed["alarms"].as_array().unwrap().len(), 1);
-        assert_eq!(listed["alarms"][0]["recipients"][0]["recipient_key"], "user-2");
+        assert_eq!(
+            listed["alarms"][0]["recipients"][0]["recipient_key"],
+            "user-2"
+        );
     }
 
     #[test]

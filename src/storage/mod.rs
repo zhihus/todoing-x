@@ -1,7 +1,7 @@
-mod scheduler_state;
 mod delivery_claim;
 mod error;
 mod lock;
+mod scheduler_state;
 mod store;
 mod task_repository;
 
@@ -19,9 +19,9 @@ mod task_repository_tests;
 mod tests;
 
 pub use delivery_claim::{DeliveryClaim, DeliveryClaimResult};
-pub use scheduler_state::SchedulerWindow;
 pub use error::StoreError;
 pub use lock::{Clock, LockGrant, SystemClock, TaskLockService};
+pub use scheduler_state::SchedulerWindow;
 pub use store::{
     IntegrityReport, RestoreReport, SnapshotReport, SnapshotVerificationReport, Store,
 };

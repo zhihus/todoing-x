@@ -12,7 +12,10 @@ pub struct SchedulerWindow {
 
 impl Store {
     /// Initializes scheduler state once and returns the unprocessed half-open recovery window.
-    pub fn prepare_scheduler_tick(&self, now: DateTime<Utc>) -> Result<SchedulerWindow, StoreError> {
+    pub fn prepare_scheduler_tick(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<SchedulerWindow, StoreError> {
         let now_text = now.to_rfc3339_opts(SecondsFormat::Micros, true);
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -79,18 +82,28 @@ mod tests {
     }
 
     fn instant(value: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     #[test]
     fn first_tick_uses_initialization_time_as_empty_baseline() {
         let store = store();
-        let first = store.prepare_scheduler_tick(instant("2026-01-01T10:00:00Z")).unwrap();
+        let first = store
+            .prepare_scheduler_tick(instant("2026-01-01T10:00:00Z"))
+            .unwrap();
         assert!(first.first_run);
         assert_eq!(first.window_start, first.window_end);
-        assert!(store.commit_scheduler_tick(first.window_start, first.window_end).unwrap());
+        assert!(
+            store
+                .commit_scheduler_tick(first.window_start, first.window_end)
+                .unwrap()
+        );
 
-        let next = store.prepare_scheduler_tick(instant("2026-01-01T10:05:00Z")).unwrap();
+        let next = store
+            .prepare_scheduler_tick(instant("2026-01-01T10:05:00Z"))
+            .unwrap();
         assert!(!next.first_run);
         assert_eq!(next.window_start, instant("2026-01-01T10:00:00Z"));
         assert_eq!(next.window_end, instant("2026-01-01T10:05:00Z"));
@@ -101,13 +114,33 @@ mod tests {
         let store = store();
         let initial = instant("2026-01-01T10:00:00Z");
         let window = store.prepare_scheduler_tick(initial).unwrap();
-        assert!(store.commit_scheduler_tick(window.window_start, initial).unwrap());
+        assert!(
+            store
+                .commit_scheduler_tick(window.window_start, initial)
+                .unwrap()
+        );
 
-        let first = store.prepare_scheduler_tick(instant("2026-01-01T10:05:00Z")).unwrap();
-        let concurrent = store.prepare_scheduler_tick(instant("2026-01-01T10:06:00Z")).unwrap();
+        let first = store
+            .prepare_scheduler_tick(instant("2026-01-01T10:05:00Z"))
+            .unwrap();
+        let concurrent = store
+            .prepare_scheduler_tick(instant("2026-01-01T10:06:00Z"))
+            .unwrap();
         assert_eq!(first.window_start, concurrent.window_start);
-        assert!(store.commit_scheduler_tick(first.window_start, first.window_end).unwrap());
-        assert!(!store.commit_scheduler_tick(concurrent.window_start, concurrent.window_end).unwrap());
-        assert!(store.commit_scheduler_tick(first.window_start, instant("2026-01-01T10:04:00Z")).is_err());
+        assert!(
+            store
+                .commit_scheduler_tick(first.window_start, first.window_end)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .commit_scheduler_tick(concurrent.window_start, concurrent.window_end)
+                .unwrap()
+        );
+        assert!(
+            store
+                .commit_scheduler_tick(first.window_start, instant("2026-01-01T10:04:00Z"))
+                .is_err()
+        );
     }
 }
