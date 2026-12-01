@@ -380,13 +380,7 @@ fn secure_tree(directory: &Path) -> Result<(), String> {
     let system_grant = "*S-1-5-18:(OI)(CI)F";
     let output = Command::new(&icacls)
         .arg(directory)
-        .args([
-            "/grant:r",
-            &user_grant,
-            system_grant,
-            "/T",
-            "/C",
-        ])
+        .args(["/grant:r", &user_grant, system_grant, "/T", "/C"])
         .output()
         .map_err(|error| format!("cannot apply owner-only Windows ACL: {error}"))?;
     if !output.status.success() {
@@ -478,9 +472,8 @@ ConvertTo-Json -InputObject $rows -Compress -Depth 3
     for row in rows {
         let entry: WindowsAclEntry = serde_json::from_value(row)
             .map_err(|error| format!("Windows ACL entry is invalid: {error}"))?;
-        validate_private_windows_sddl(&entry.sddl, sid).map_err(|message| {
-            format!("Windows ACL for {} is invalid: {message}", entry.path)
-        })?;
+        validate_private_windows_sddl(&entry.sddl, sid)
+            .map_err(|message| format!("Windows ACL for {} is invalid: {message}", entry.path))?;
         verified += 1;
     }
     if verified == 0 {
@@ -534,10 +527,8 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         count += 1;
         remaining = &remaining[end + 1..];
     }
-    let mut expected = std::collections::BTreeSet::from([
-        user_sid.to_string(),
-        "S-1-5-18".to_string(),
-    ]);
+    let mut expected =
+        std::collections::BTreeSet::from([user_sid.to_string(), "S-1-5-18".to_string()]);
     if user_sid == "S-1-5-18" {
         expected = std::collections::BTreeSet::from(["S-1-5-18".to_string()]);
     }
@@ -653,7 +644,8 @@ mod tests {
         let valid = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
         assert!(validate_private_windows_sddl(valid, "S-1-5-21-1").is_ok());
 
-        let broad = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
+        let broad =
+            "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
         assert!(validate_private_windows_sddl(broad, "S-1-5-21-1").is_err());
 
         let inherited = "O:SYG:SYD:AI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
@@ -662,5 +654,4 @@ mod tests {
         let read_only = "O:SYG:SYD:PAI(A;OICI;FR;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
         assert!(validate_private_windows_sddl(read_only, "S-1-5-21-1").is_err());
     }
-
 }
