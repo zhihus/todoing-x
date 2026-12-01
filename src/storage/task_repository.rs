@@ -240,12 +240,6 @@ impl TaskRepository {
         repository
     }
 
-    pub fn set_api_response_metadata(&mut self, metadata: Value) {
-        if let Some(context) = self.api_idempotency.as_mut() {
-            context.response_metadata = metadata;
-        }
-    }
-
     fn persist_api_response(
         &self,
         transaction: &Transaction<'_>,
@@ -362,6 +356,19 @@ impl TaskRepository {
             None,
             None,
         )?;
+        if self.api_idempotency.as_ref().is_some_and(|context| context.operation == "task.create") {
+            let event_id: Option<i64> = transaction.query_row(
+                "SELECT event_id FROM operation_history WHERE task_id=?1 AND operation='task.create' ORDER BY event_id DESC LIMIT 1",
+                params![id.get()],
+                |row| row.get(0),
+            )?;
+            let response = json!({
+                "task": api_task_value(&transaction, &task)?,
+                "version_no": 1,
+                "event_id": event_id
+            });
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
 
         Ok(task)
@@ -564,6 +571,13 @@ impl TaskRepository {
                 Some(r#"{"no_op":true}"#),
                 None,
             )?;
+            let response = json!({
+                "task": api_task_value(&transaction, &previous)?,
+                "no_op": true
+            });
+            if self.api_idempotency.is_some() {
+                self.persist_api_response(&transaction, &response)?;
+            }
             transaction.commit()?;
             return Ok(TaskArchiveResult {
                 task: previous,
@@ -588,6 +602,13 @@ impl TaskRepository {
             None,
             None,
         )?;
+        let response = json!({
+            "task": api_task_value(&transaction, &task)?,
+            "no_op": false
+        });
+        if self.api_idempotency.is_some() {
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(TaskArchiveResult { task, no_op: false })
     }
