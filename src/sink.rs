@@ -427,9 +427,11 @@ fn dispatch_exec(
     {
         command.env("SystemRoot", system_root);
     }
+    let mut resolved_secrets = Vec::new();
     for (key, reference) in environment {
         match resolve_env_reference(reference) {
             Ok(value) => {
+                resolved_secrets.push(value.clone());
                 command.env(key, value);
             }
             Err(error) => return permanent("missing_environment", &error),
@@ -512,7 +514,7 @@ fn dispatch_exec(
             )
         };
     }
-    parse_sink_response(&stdout)
+    redact_outcome(parse_sink_response(&stdout), &resolved_secrets)
 }
 
 fn read_bounded<R>(reader: R, limit: usize) -> thread::JoinHandle<Result<Vec<u8>, std::io::Error>>
@@ -576,11 +578,13 @@ fn dispatch_webhook(
         }
     };
     let mut builder = client.post(parsed).header(CONTENT_TYPE, "application/json");
+    let mut resolved_secrets = Vec::new();
     for (name, value) in headers {
         let value = match resolve_header_value(value) {
             Ok(value) => value,
             Err(error) => return permanent("missing_environment", &error),
         };
+        resolved_secrets.push(value.clone());
         let name = match HeaderName::from_bytes(name.as_bytes()) {
             Ok(name) => name,
             Err(_) => return permanent("invalid_header", "configured webhook header is invalid"),
@@ -623,7 +627,7 @@ fn dispatch_webhook(
         );
     }
     if status.is_success() {
-        parse_sink_response(&body)
+        redact_outcome(parse_sink_response(&body), &resolved_secrets)
     } else if status.as_u16() == 429 || status.is_server_error() {
         transient(
             &format!("http_{}", status.as_u16()),
@@ -634,6 +638,27 @@ fn dispatch_webhook(
             &format!("http_{}", status.as_u16()),
             "webhook rejected the delivery",
         )
+    }
+}
+
+fn redact_outcome(outcome: SinkOutcome, secrets: &[String]) -> SinkOutcome {
+    let SinkOutcome::Failure {
+        classification,
+        error_code,
+        diagnostic,
+    } = outcome else {
+        return outcome;
+    };
+    let redact = |mut value: String| {
+        for secret in secrets.iter().filter(|secret| secret.len() >= 3) {
+            value = value.replace(secret, "[REDACTED]");
+        }
+        value
+    };
+    SinkOutcome::Failure {
+        classification,
+        error_code: redact(error_code),
+        diagnostic: redact(diagnostic),
     }
 }
 
@@ -759,6 +784,23 @@ fn truncate(value: &str, max_bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sink_diagnostics_redact_resolved_secret_values() {
+        let outcome = SinkOutcome::Failure {
+            classification: SinkFailureClass::Permanent,
+            error_code: "remote_secret_value".into(),
+            diagnostic: "Authorization rejected: remote_secret_value".into(),
+        };
+        assert_eq!(
+            redact_outcome(outcome, &["remote_secret_value".into()]),
+            SinkOutcome::Failure {
+                classification: SinkFailureClass::Permanent,
+                error_code: "[REDACTED]".into(),
+                diagnostic: "Authorization rejected: [REDACTED]".into(),
+            }
+        );
+    }
 
     #[test]
     fn recovery_summary_payload_is_serialized_separately_from_recipient_snapshot() {
