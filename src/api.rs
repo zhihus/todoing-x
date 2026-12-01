@@ -952,6 +952,14 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     let request_hash = hex::encode(Sha256::digest(&canonical_request));
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+    let idempotency_context = ApiIdempotencyContext {
+        project_id: project_id.as_str().to_owned(),
+        actor_id: actor_id.clone(),
+        operation: operation.clone(),
+        request_id: request_id.clone(),
+        request_hash: request_hash.clone(),
+        started_at: now.clone(),
+    };
 
     {
         let mut connection = store.connection().map_err(store_error)?;
@@ -1045,7 +1053,36 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     match execute_once(request, root) {
         Ok(response) => {
             if response.get("status").and_then(Value::as_str) == Some("needs_input") {
-                if !atomic_request {
+                let response = normalize_needs_input_response(response, Some(request_id.clone()));
+                if atomic_request {
+                    let mut connection = store.connection().map_err(store_error)?;
+                    let transaction = connection
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .map_err(|error| store_error(error.into()))?;
+                    match idempotency_context.persist_in_transaction(&transaction, &response) {
+                        Ok(()) => {
+                            transaction.commit().map_err(|error| store_error(error.into()))?;
+                        }
+                        Err(StoreError::ApiIdempotencyReplay) => {
+                            drop(transaction);
+                            return replay_completed_api_response(
+                                &store,
+                                project_id.as_str(),
+                                &actor_id,
+                                &operation,
+                                &request_id,
+                                &request_hash,
+                            )?
+                            .ok_or_else(|| ApiError {
+                                code: "idempotency_replay_missing",
+                                message: "Concurrent needs_input response was not persisted".into(),
+                                retryable: false,
+                                details: json!({}),
+                            });
+                        }
+                        Err(error) => return Err(store_error(error)),
+                    }
+                } else {
                     let mut connection = store.connection().map_err(store_error)?;
                     let transaction = connection
                         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1056,7 +1093,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     ).map_err(|error| store_error(error.into()))?;
                     transaction.commit().map_err(|error| store_error(error.into()))?;
                 }
-                return Ok(normalize_needs_input_response(response, Some(request_id)));
+                return Ok(response);
             }
             if atomic_request {
                 return replay_completed_api_response(
