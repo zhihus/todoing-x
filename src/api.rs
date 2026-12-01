@@ -723,9 +723,8 @@ const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "task.commit.finalize",
 ];
 
-// These handlers currently own one SQLite transaction around the complete
-// domain mutation and audit write. Their final API response is committed in
-// that same transaction before control returns to execute().
+// SQL handlers commit the claim, domain mutation, audit and response in one transaction.
+// Snapshot/restore use a durable file journal recovered by Store::open before API dispatch.
 const API_ATOMIC_WRITE_OPERATIONS: &[&str] = &[
     "task.create",
     "task.archive",
