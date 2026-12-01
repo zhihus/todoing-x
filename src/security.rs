@@ -542,7 +542,10 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         expected = std::collections::BTreeSet::from(["S-1-5-18".to_string()]);
     }
     if count != expected.len() || actual != expected {
-        return Err(format!("DACL principals do not match: expected {:?}, found {:?}", expected, actual));
+        return Err(format!(
+            "DACL principals do not match: expected {:?}, found {:?}",
+            expected, actual
+        ));
     }
     Ok(())
 }
