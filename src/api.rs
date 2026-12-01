@@ -5123,6 +5123,87 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_and_restore_journals_commit_replay_responses() {
+        let root = setup_project();
+        let before = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"Present in snapshot"}),
+            ),
+            root.path(),
+        ).unwrap();
+        let before_id = before["task"]["id"].as_i64().unwrap();
+
+        let mut snapshot_request = request(
+            "api-test-project",
+            "store.snapshot",
+            json!({"output_path":"api-atomic-snapshot.db","overwrite":false}),
+        );
+        let snapshot_request_id = "00000000-0000-4000-8000-000000000844";
+        snapshot_request.request_id = Some(snapshot_request_id.into());
+        let snapshot_response = execute(snapshot_request.clone(), root.path()).unwrap();
+        assert!(Path::new(snapshot_response["snapshot_path"].as_str().unwrap()).is_file());
+        assert_eq!(
+            execute(snapshot_request, root.path()).unwrap(),
+            snapshot_response
+        );
+
+        let after = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"Must disappear after restore"}),
+            ),
+            root.path(),
+        ).unwrap();
+        let after_id = after["task"]["id"].as_i64().unwrap();
+
+        let mut restore_request = request(
+            "api-test-project",
+            "store.snapshot.restore",
+            json!({
+                "snapshot_path":snapshot_response["snapshot_path"],
+                "expected_sha256":snapshot_response["sha256"]
+            }),
+        );
+        let restore_request_id = "00000000-0000-4000-8000-000000000845";
+        restore_request.request_id = Some(restore_request_id.into());
+        let restore_response = execute(restore_request.clone(), root.path()).unwrap();
+        assert_eq!(restore_response["restored"]["schema_version"], 18);
+        assert_eq!(
+            execute(restore_request, root.path()).unwrap(),
+            restore_response
+        );
+
+        let listing = execute(
+            request("api-test-project", "task.list", json!({})),
+            root.path(),
+        ).unwrap();
+        let ids = listing["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|task| task["id"].as_i64())
+            .collect::<Vec<_>>();
+        assert!(ids.contains(&before_id));
+        assert!(!ids.contains(&after_id));
+
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+        let restore_cache: Option<String> = connection.query_row(
+            "SELECT response_json FROM api_requests
+             WHERE operation='store.snapshot.restore' AND request_id=?1 AND state='completed'",
+            [restore_request_id],
+            |row| row.get(0),
+        ).optional().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(restore_cache.as_deref().unwrap()).unwrap(),
+            restore_response
+        );
+    }
+
+    #[test]
     fn api_temporal_write_commits_claim_with_mutation_and_replays_response() {
         let root = setup_project();
         let store = Store::open(root.path(), None).unwrap();
