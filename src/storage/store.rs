@@ -986,6 +986,63 @@ fn install_snapshot_stage(
     Ok(())
 }
 
+fn read_cached_api_response(
+    database_path: &Path,
+    context: &ApiIdempotencyContext,
+) -> Result<Option<Value>, StoreError> {
+    let connection = connect(database_path)?;
+    let existing: Option<(String, String, Option<String>)> = connection
+        .query_row(
+            "SELECT request_hash,state,response_json FROM api_requests
+             WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+            params![
+                context.project_id,
+                context.actor_id,
+                context.operation,
+                context.request_id
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    match existing {
+        None => Ok(None),
+        Some((hash, _, _)) if hash != context.request_hash => {
+            Err(StoreError::ApiIdempotencyKeyReused)
+        }
+        Some((_, state, Some(json))) if state == "completed" => {
+            serde_json::from_str(&json)
+                .map(Some)
+                .map_err(|error| StoreError::InvalidMetadata(format!("stored API response: {error}")))
+        }
+        Some((_, state, _)) if state == "processing" => Err(StoreError::InvalidConfig(
+            "A legacy processing claim blocks this maintenance request".into(),
+        )),
+        _ => Err(StoreError::InvalidMetadata(
+            "Completed API request has no replayable response".into(),
+        )),
+    }
+}
+
+fn snapshot_report_from_response(response: &Value) -> Result<SnapshotReport, StoreError> {
+    let path = response
+        .get("snapshot_path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| StoreError::InvalidMetadata("snapshot response path".into()))?;
+    let size_bytes = response
+        .get("size_bytes")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| StoreError::InvalidMetadata("snapshot response size".into()))?;
+    let sha256 = response
+        .get("sha256")
+        .and_then(Value::as_str)
+        .ok_or_else(|| StoreError::InvalidMetadata("snapshot response checksum".into()))?;
+    Ok(SnapshotReport {
+        path: PathBuf::from(path),
+        size_bytes,
+        sha256: sha256.to_owned(),
+    })
+}
+
 fn persist_journal_response(
     database_path: &Path,
     context: &ApiIdempotencyContext,
