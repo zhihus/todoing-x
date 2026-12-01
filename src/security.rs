@@ -523,7 +523,14 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         if !fields[3].is_empty() || !fields[4].is_empty() {
             return Err("DACL contains an object-specific ACE".into());
         }
-        if !actual.insert(fields[5].to_string()) {
+        // SDDL serializes the well-known Local System SID as the alias "SY".
+        // Normalize it before comparing the allow-list with token-derived SIDs.
+        let principal = if fields[5] == "SY" {
+            "S-1-5-18"
+        } else {
+            fields[5]
+        };
+        if !actual.insert(principal.to_string()) {
             return Err("DACL contains a duplicate principal ACE".into());
         }
         count += 1;
@@ -535,10 +542,7 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         expected = std::collections::BTreeSet::from(["S-1-5-18".to_string()]);
     }
     if count != expected.len() || actual != expected {
-        return Err(format!(
-            "DACL principals do not match: expected {:?}, found {:?}",
-            expected, actual
-        ));
+        return Err("DACL must grant Full Control only to the current OS user and SYSTEM".into());
     }
     Ok(())
 }
@@ -648,6 +652,10 @@ mod tests {
     fn windows_sddl_accepts_only_protected_owner_and_system_full_control() {
         let valid = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
         assert!(validate_private_windows_sddl(valid, "S-1-5-21-1").is_ok());
+
+        let well_known_system_alias =
+            "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;SY)";
+        assert!(validate_private_windows_sddl(well_known_system_alias, "S-1-5-21-1").is_ok());
 
         let broad =
             "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
