@@ -441,8 +441,10 @@ $paths = @($root)
 $paths += @(Get-ChildItem -LiteralPath $root -Force -Recurse -ErrorAction Stop | ForEach-Object { $_.FullName })
 $rows = @(
     foreach ($itemPath in $paths) {
-        $acl = Get-Acl -LiteralPath $itemPath -ErrorAction Stop
-        [pscustomobject]@{ path = $itemPath; sddl = $acl.Sddl }
+        $item = Get-Item -LiteralPath $itemPath -Force -ErrorAction Stop
+        $acl = $item.GetAccessControl([System.Security.AccessControl.AccessControlSections]::All)
+        $sddl = $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::All)
+        [pscustomobject]@{ path = $itemPath; sddl = $sddl }
     }
 )
 ConvertTo-Json -InputObject $rows -Compress -Depth 3
