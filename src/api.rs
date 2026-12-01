@@ -7206,7 +7206,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(derived_all_day_dtstart["status"], "needs_input");
-        assert_eq!(derived_all_day_dtstart["code"], "recurrence.dtstart_derived");
+        assert_eq!(
+            derived_all_day_dtstart["code"],
+            "recurrence.dtstart_derived"
+        );
 
         let second_preview_args = json!({
             "series_id":new_series_id,
@@ -7244,8 +7247,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(invalid_boundary["status"], "needs_input");
-        assert_eq!(invalid_boundary["code"], "recurrence.boundary_not_candidate");
-        assert_eq!(invalid_boundary["options"][0]["id"], "select_valid_boundary");
+        assert_eq!(
+            invalid_boundary["code"],
+            "recurrence.boundary_not_candidate"
+        );
+        assert_eq!(
+            invalid_boundary["options"][0]["id"],
+            "select_valid_boundary"
+        );
         assert_eq!(invalid_boundary["mutation_applied"], false);
         let second_preview = execute(
             request(
@@ -7302,7 +7311,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(no_future_candidate["status"], "needs_input");
-        assert_eq!(no_future_candidate["code"], "recurrence.no_future_candidate");
+        assert_eq!(
+            no_future_candidate["code"],
+            "recurrence.no_future_candidate"
+        );
 
         let root_after_second_split = execute(
             request(
