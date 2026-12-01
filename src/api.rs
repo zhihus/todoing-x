@@ -747,7 +747,10 @@ fn normalize_needs_input_response(mut data: Value, request_id: Option<String>) -
     }
     if let Some(object) = data.as_object_mut() {
         object.insert("api_version".into(), json!(1));
-        object.insert("request_id".into(), request_id.map_or(Value::Null, |value| json!(value)));
+        object.insert(
+            "request_id".into(),
+            request_id.map_or(Value::Null, |value| json!(value)),
+        );
     }
     data
 }
@@ -809,7 +812,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         || ProjectId::new(request.project_id.clone()).is_err()
     {
         let request_id = request.request_id.clone();
-        return execute_once(request, root).map(|data| normalize_needs_input_response(data, request_id));
+        return execute_once(request, root)
+            .map(|data| normalize_needs_input_response(data, request_id));
     }
 
     let project_id = ProjectId::new(request.project_id.clone()).map_err(|error| ApiError {
@@ -861,7 +865,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         if let Some(started_at) = legacy_started_at {
             return Err(ApiError {
                 code: "idempotency_key_legacy_scope",
-                message: "request_id was used before operation-scoped idempotency; use a new UUID".into(),
+                message: "request_id was used before operation-scoped idempotency; use a new UUID"
+                    .into(),
                 retryable: false,
                 details: json!({"started_at": started_at, "migration": "v16_to_v17"}),
             });
@@ -4342,24 +4347,24 @@ mod tests {
     fn validation_failure_does_not_reserve_mutation_request_id() {
         let root = setup_project();
         let request_id = "00000000-0000-4000-8000-000000000105";
-        let mut invalid_request = request(
-            "api-test-project",
-            "task.create",
-            json!({}),
-        );
+        let mut invalid_request = request("api-test-project", "task.create", json!({}));
         invalid_request.request_id = Some(request_id.into());
         let error = execute(invalid_request, root.path()).unwrap_err();
         assert_eq!(error.code, "invalid_request");
 
         let store = Store::open(root.path(), None).unwrap();
         let os_actor_id = crate::security::actor_key("api").unwrap();
-        let remaining_claims: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM api_requests
-             WHERE project_id='api-test-project' AND actor_id=?1
-               AND operation='task.create' AND request_id=?2",
-            rusqlite::params![os_actor_id, request_id],
-            |row| row.get(0),
-        ).unwrap();
+        let remaining_claims: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests
+                 WHERE project_id='api-test-project' AND actor_id=?1
+                   AND operation='task.create' AND request_id=?2",
+                rusqlite::params![os_actor_id, request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(remaining_claims, 0);
 
         let mut corrected_request = request(
@@ -4369,7 +4374,10 @@ mod tests {
         );
         corrected_request.request_id = Some(request_id.into());
         let created = execute(corrected_request, root.path()).unwrap();
-        assert_eq!(created["task"]["title"], "created after correcting validation");
+        assert_eq!(
+            created["task"]["title"],
+            "created after correcting validation"
+        );
     }
 
     #[test]
@@ -6670,14 +6678,24 @@ mod tests {
             ("recurrence.segment_scope", "target_root_series"),
             ("recurrence.segment_has_children", "target_latest_segment"),
             ("recurrence.segment_not_latest", "target_latest_segment"),
-            ("recurrence.result_limit_exceeded", "narrow_evaluation_window"),
+            (
+                "recurrence.result_limit_exceeded",
+                "narrow_evaluation_window",
+            ),
             ("recurrence.identity_collision", "revise_recurrence_rule"),
             ("recurrence.no_future_candidate", "revise_rule_or_window"),
-            ("timezone.local_time_unresolvable", "choose_resolvable_local_time"),
+            (
+                "timezone.local_time_unresolvable",
+                "choose_resolvable_local_time",
+            ),
             ("recurrence.unknown", "revise_recurrence_parameters"),
         ];
         for (code, expected_option) in cases {
-            let response = series_edit_needs_input(code, "A decision is required", json!({"series_id":"probe"}));
+            let response = series_edit_needs_input(
+                code,
+                "A decision is required",
+                json!({"series_id":"probe"}),
+            );
             assert_eq!(response["status"], "needs_input");
             assert_eq!(response["code"], code);
             assert_eq!(response["context"]["series_id"], "probe");
