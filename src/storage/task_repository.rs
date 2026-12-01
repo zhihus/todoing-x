@@ -57,7 +57,7 @@ impl ApiIdempotencyContext {
                     self.operation,
                     self.request_id
                 ],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
         match existing {
