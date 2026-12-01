@@ -664,39 +664,22 @@ const API_OPERATIONS: &[&str] = &[
     "recurrence.occurrence.exclude",
     "recurrence.occurrence.override",
     "recurrence.occurrence.status.set",
-    "task.create",
     "task.list",
     "task.get",
-    "task.archive",
-    "task.restore",
-    "task.update",
-    "task.status.set",
-    "task.complete",
-    "task.cancel",
-    "task.reopen",
-    "task.label.add",
-    "task.label.remove",
-    "task.commit.add",
-    "task.dependency.add",
-    "task.dependency.remove",
     "task.dependency.list",
     "task.history.list",
     "task.version.list",
     "task.version.get",
     "task.version.compare",
-    "task.version.approve",
-    "task.lock.acquire",
     "task.lock.acquire",
     "task.lock.heartbeat",
     "task.lock.release",
-    "task.lock.recover",
     "task.lock.recover",
     "task.external-ref.add",
     "task.external-ref.list",
     "task.external-ref.remove",
     "task.review.add",
     "task.review.list",
-    "task.commit.finalize",
 ];
 
 pub(crate) fn is_registered_operation(operation: &str) -> bool {
@@ -2364,7 +2347,6 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 rusqlite::params![args.occurrence_id,actor.actor_id().as_str(),now,before,after.to_string()],
             ).map_err(|e| store_error(StoreError::from(e)))?;
             persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &after)?;
-            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &after)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
             Ok(after)
         }
@@ -2486,6 +2468,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "INSERT INTO occurrence_history(occurrence_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'status_changed',?3,?4,?5)",
                 rusqlite::params![args.occurrence_id,actor.actor_id().as_str(),now,before,after.to_string()],
             ).map_err(|e| store_error(StoreError::from(e)))?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &after)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
             Ok(after)
         }
