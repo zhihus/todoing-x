@@ -4859,7 +4859,7 @@ mod tests {
     }
 
     #[test]
-    fn task_create_atomic_claim_is_recovered_and_response_replays_without_duplicate() {
+    fn task_create_commits_claim_with_mutation_and_replays_without_duplicate() {
         let root = setup_project();
         let mut mutation = request(
             "api-test-project",
@@ -4885,27 +4885,29 @@ mod tests {
         )
         .unwrap();
         let actor_key = crate::security::actor_key("api").unwrap();
-        store.connection().unwrap().execute(
-            "INSERT INTO api_requests(
-                project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode
-             ) VALUES (?1,?2,'task.create',?3,?4,'processing','2026-12-01T00:00:00Z','atomic_v1')",
-            rusqlite::params!["api-test-project", actor_key, request_id, request_hash],
+        let claims_before: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM api_requests WHERE project_id=?1 AND actor_id=?2
+             AND operation='task.create' AND request_id=?3",
+            rusqlite::params!["api-test-project", actor_key, request_id],
+            |row| row.get(0),
         ).unwrap();
+        assert_eq!(claims_before, 0);
 
         let response = execute(mutation.clone(), root.path()).unwrap();
-        let persisted: (String, String, String) = store
+        let persisted: (String, String, String, String) = store
             .connection()
             .unwrap()
             .query_row(
-                "SELECT state,response_json,transaction_mode FROM api_requests
+                "SELECT state,response_json,transaction_mode,request_hash FROM api_requests
                  WHERE project_id='api-test-project' AND actor_id=?1
                    AND operation='task.create' AND request_id=?2",
                 rusqlite::params![actor_key, request_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .unwrap();
         assert_eq!(persisted.0, "completed");
         assert_eq!(persisted.2, "atomic_v1");
+        assert_eq!(persisted.3, request_hash);
         assert_eq!(
             serde_json::from_str::<Value>(&persisted.1).unwrap(),
             response
