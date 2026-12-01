@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 17;
+const SCHEMA_VERSION: u32 = 18;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -45,6 +45,8 @@ const API_REQUEST_IDEMPOTENCY_SCHEMA: &str =
     include_str!("../../migrations/0016_api_request_idempotency.sql");
 const API_REQUEST_OPERATION_SCOPE_SCHEMA: &str =
     include_str!("../../migrations/0017_api_request_operation_scope.sql");
+const API_ATOMIC_CLAIM_CONTRACT_SCHEMA: &str =
+    include_str!("../../migrations/0018_api_atomic_claim_contract.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "api_requests"),
@@ -1324,6 +1326,36 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 17 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 17, 18)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 17 {
+            verify_migration_checksum(
+                &transaction,
+                17,
+                api_request_operation_scope_schema_checksum(),
+            )?;
+            transaction.execute_batch(API_ATOMIC_CLAIM_CONTRACT_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '18' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (18, ?1, ?2)",
+                params![
+                    api_atomic_claim_contract_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -1580,6 +1612,17 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 14, recovery_summaries_schema_checksum())?;
     verify_migration_checksum(connection, 15, fallback_deliveries_schema_checksum())?;
     verify_migration_checksum(connection, 16, api_request_idempotency_schema_checksum())?;
+    verify_migration_checksum(connection, 17, api_request_operation_scope_schema_checksum())?;
+    verify_migration_checksum(connection, 18, api_atomic_claim_contract_schema_checksum())?;
+
+    let atomic_mode_column: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('api_requests') WHERE name='transaction_mode'",
+        [],
+        |row| row.get(0),
+    )?;
+    if atomic_mode_column != 1 {
+        return Err(StoreError::InvalidMetadata("api_requests.transaction_mode".into()));
+    }
     Ok(())
 }
 
@@ -1656,5 +1699,11 @@ fn api_request_idempotency_schema_checksum() -> String {
 fn api_request_operation_scope_schema_checksum() -> String {
     hex::encode(Sha256::digest(
         API_REQUEST_OPERATION_SCOPE_SCHEMA.as_bytes(),
+    ))
+}
+
+fn api_atomic_claim_contract_schema_checksum() -> String {
+    hex::encode(Sha256::digest(
+        API_ATOMIC_CLAIM_CONTRACT_SCHEMA.as_bytes(),
     ))
 }
