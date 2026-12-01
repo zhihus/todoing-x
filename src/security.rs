@@ -658,7 +658,8 @@ mod tests {
         let well_known_system_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;SY)";
         assert!(validate_private_windows_sddl(well_known_system_alias, "S-1-5-21-1").is_ok());
 
-        let well_known_local_admin_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)";
+        let well_known_local_admin_alias =
+            "O:SYG:SYD:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)";
         assert!(
             validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-500")
                 .is_ok()
