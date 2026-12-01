@@ -527,12 +527,15 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         // token-derived local principal expected by this process.
         let principal = match fields[5] {
             "SY" => "S-1-5-18".to_string(),
-            "LA" if user_sid.rsplit_once('-').is_some_and(|(_, rid)| rid == "500") => {
+            "LA" if user_sid
+                .rsplit_once('-')
+                .is_some_and(|(_, rid)| rid == "500") =>
+            {
                 user_sid.to_string()
             }
             value => value.to_string(),
         };
-        if !actual.insert(principal.to_string()) {
+        if !actual.insert(principal) {
             return Err("DACL contains a duplicate principal ACE".into());
         }
         count += 1;
@@ -658,16 +661,9 @@ mod tests {
         let well_known_system_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;SY)";
         assert!(validate_private_windows_sddl(well_known_system_alias, "S-1-5-21-1").is_ok());
 
-        let well_known_local_admin_alias =
-            "O:SYG:SYD:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)";
-        assert!(
-            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-500")
-                .is_ok()
-        );
-        assert!(
-            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-1001")
-                .is_err()
-        );
+        let well_known_local_admin_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)";
+        assert!(validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-500").is_ok());
+        assert!(validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-1001").is_err());
 
         let broad =
             "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
