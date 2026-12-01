@@ -33,6 +33,7 @@ pub struct ApiIdempotencyContext {
     pub actor_id: String,
     pub operation: String,
     pub request_id: String,
+    pub response_metadata: Value,
 }
 
 impl ApiIdempotencyContext {
@@ -173,6 +174,7 @@ pub struct TaskRepository {
     store: Store,
     config: ProjectConfig,
     lock_credential: Option<LockCredential>,
+    api_idempotency: Option<ApiIdempotencyContext>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +212,7 @@ impl TaskRepository {
             store,
             config,
             lock_credential: None,
+            api_idempotency: None,
         })
     }
 
@@ -229,6 +232,29 @@ impl TaskRepository {
         let mut repository = self.clone();
         repository.lock_credential = Some(LockCredential::from(grant));
         repository
+    }
+
+    pub fn with_api_idempotency(&self, context: ApiIdempotencyContext) -> Self {
+        let mut repository = self.clone();
+        repository.api_idempotency = Some(context);
+        repository
+    }
+
+    pub fn set_api_response_metadata(&mut self, metadata: Value) {
+        if let Some(context) = self.api_idempotency.as_mut() {
+            context.response_metadata = metadata;
+        }
+    }
+
+    fn persist_api_response(
+        &self,
+        transaction: &Transaction<'_>,
+        response: &Value,
+    ) -> Result<(), StoreError> {
+        if let Some(context) = &self.api_idempotency {
+            context.persist_in_transaction(transaction, response)?;
+        }
+        Ok(())
     }
 
     pub fn lock_service(&self) -> Result<TaskLockService, StoreError> {
@@ -2205,6 +2231,43 @@ impl TaskRepository {
             "external_references": external_references}),
         )
     }
+}
+
+fn api_task_value(
+    transaction: &Transaction<'_>,
+    task: &Task,
+) -> Result<Value, StoreError> {
+    let (revision_count, final_commit_sha): (i64, Option<String>) = transaction.query_row(
+        "SELECT revision_count,final_commit_sha FROM tasks WHERE task_id=?1",
+        params![task.id.get()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let mut statement = transaction.prepare(
+        "SELECT reference_id,namespace,value,relation,scope,created_at
+         FROM task_external_references WHERE task_id=?1 AND removed_at IS NULL
+         ORDER BY created_at,reference_id",
+    )?;
+    let external_references = statement
+        .query_map(params![task.id.get()], |row| {
+            Ok(json!({
+                "reference_id": row.get::<_, String>(0)?,
+                "namespace": row.get::<_, String>(1)?,
+                "value": row.get::<_, String>(2)?,
+                "relation": row.get::<_, String>(3)?,
+                "scope": row.get::<_, String>(4)?,
+                "created_at": row.get::<_, String>(5)?
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut value = serde_json::to_value(task)
+        .map_err(|error| StoreError::InvalidConfig(format!("Cannot serialize task: {error}")))?;
+    let object = value
+        .as_object_mut()
+        .expect("Task serializes as an object");
+    object.insert("revision_count".into(), json!(revision_count));
+    object.insert("final_commit_sha".into(), json!(final_commit_sha));
+    object.insert("external_references".into(), json!(external_references));
+    Ok(value)
 }
 
 fn record_extension_noop(
