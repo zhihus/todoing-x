@@ -787,6 +787,326 @@ impl Store {
     }
 }
 
+fn maintenance_dir(todoing_dir: &Path) -> PathBuf {
+    todoing_dir.join("maintenance")
+}
+
+fn maintenance_key(context: &ApiIdempotencyContext) -> String {
+    let identity = format!(
+        "{}|{}|{}|{}",
+        context.project_id, context.actor_id, context.operation, context.request_id
+    );
+    hex::encode(Sha256::digest(identity.as_bytes()))
+}
+
+fn acquire_maintenance_lock(dir: &Path, key: &str) -> Result<File, StoreError> {
+    fs::create_dir_all(dir)?;
+    let lock_path = dir.join(format!("{key}.lock"));
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn write_maintenance_journal(
+    dir: &Path,
+    key: &str,
+    journal: &MaintenanceJournal,
+) -> Result<PathBuf, StoreError> {
+    fs::create_dir_all(dir)?;
+    let journal_path = dir.join(format!("{key}.json"));
+    let mut temporary = NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut temporary, journal)
+        .map_err(|error| StoreError::InvalidConfig(format!("Cannot serialize maintenance journal: {error}")))?;
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist_noclobber(&journal_path)
+        .map_err(|error| StoreError::Io(error.error))?;
+    Ok(journal_path)
+}
+
+fn install_snapshot_stage(
+    stage_path: &Path,
+    destination_path: &Path,
+    overwrite: bool,
+    expected_sha256: &str,
+) -> Result<(), StoreError> {
+    if stage_path.is_file() {
+        let (_, actual) = file_digest(stage_path)?;
+        if !actual.eq_ignore_ascii_case(expected_sha256) {
+            return Err(StoreError::IntegrityCheckFailed(
+                "Snapshot maintenance stage checksum mismatch".into(),
+            ));
+        }
+    } else if destination_path.is_file() {
+        let (_, actual) = file_digest(destination_path)?;
+        if actual.eq_ignore_ascii_case(expected_sha256) {
+            return Ok(());
+        }
+        return Err(StoreError::InvalidMetadata(
+            "Snapshot stage is missing and destination does not match the journal".into(),
+        ));
+    } else {
+        return Err(StoreError::InvalidMetadata(
+            "Snapshot maintenance stage and destination are both missing".into(),
+        ));
+    }
+
+    if destination_path.is_file() {
+        let (_, existing_hash) = file_digest(destination_path)?;
+        if existing_hash.eq_ignore_ascii_case(expected_sha256) {
+            fs::remove_file(stage_path)?;
+            return Ok(());
+        }
+        if !overwrite {
+            return Err(StoreError::AlreadyExists(destination_path.to_path_buf()));
+        }
+    } else if destination_path.exists() {
+        return Err(StoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Snapshot destination is not a regular file",
+        )));
+    }
+
+    let parent = destination_path.parent().ok_or_else(|| {
+        StoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Snapshot destination has no parent directory",
+        ))
+    })?;
+    let mut temporary = NamedTempFile::new_in(parent)?;
+    let mut source = File::open(stage_path)?;
+    std::io::copy(&mut source, &mut temporary)?;
+    temporary.as_file().sync_all()?;
+    if overwrite {
+        temporary
+            .persist(destination_path)
+            .map_err(|error| StoreError::Io(error.error))?;
+    } else {
+        temporary
+            .persist_noclobber(destination_path)
+            .map_err(|error| {
+                if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                    StoreError::AlreadyExists(destination_path.to_path_buf())
+                } else {
+                    StoreError::Io(error.error)
+                }
+            })?;
+    }
+    let (_, installed_hash) = file_digest(destination_path)?;
+    if !installed_hash.eq_ignore_ascii_case(expected_sha256) {
+        return Err(StoreError::IntegrityCheckFailed(
+            "Installed snapshot checksum differs from its verified stage".into(),
+        ));
+    }
+    fs::remove_file(stage_path)?;
+    Ok(())
+}
+
+fn persist_journal_response(
+    database_path: &Path,
+    context: &ApiIdempotencyContext,
+    response: &Value,
+) -> Result<(), StoreError> {
+    let mut connection = connect(database_path)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    match context.persist_in_transaction(&transaction, response) {
+        Ok(()) => transaction.commit()?,
+        Err(StoreError::ApiIdempotencyReplay) => {
+            let existing: Option<(String, String, Option<String>)> = transaction
+                .query_row(
+                    "SELECT request_hash,state,response_json FROM api_requests
+                     WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+                    params![
+                        context.project_id,
+                        context.actor_id,
+                        context.operation,
+                        context.request_id
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            drop(transaction);
+            match existing {
+                Some((hash, state, Some(json)))
+                    if hash == context.request_hash
+                        && state == "completed"
+                        && serde_json::from_str::<Value>(&json).ok().as_ref() == Some(response) =>
+                {
+                    Ok(())
+                }
+                Some((hash, _, _)) if hash != context.request_hash => {
+                    Err(StoreError::ApiIdempotencyKeyReused)
+                }
+                _ => Err(StoreError::InvalidMetadata(
+                    "Maintenance journal response conflicts with the persisted idempotency result"
+                        .into(),
+                )),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn restore_database_from_stage(
+    stage_path: &Path,
+    database_path: &Path,
+    project_id: &ProjectId,
+) -> Result<IntegrityReport, StoreError> {
+    let source = Connection::open(stage_path)?;
+    source.busy_timeout(BUSY_TIMEOUT)?;
+    verify_connection(&source, project_id)?;
+    let mut target = Connection::open(database_path)?;
+    target.busy_timeout(BUSY_TIMEOUT)?;
+    target.execute_batch("PRAGMA locking_mode = EXCLUSIVE;")?;
+    {
+        let backup = Backup::new(&source, &mut target)?;
+        backup.run_to_completion(5, Duration::from_millis(100), None)?;
+    }
+    let report = verify_connection(&target, project_id)?;
+    drop(target);
+    drop(source);
+    Ok(report)
+}
+
+fn rollback_database_from_safety(
+    safety_path: &Path,
+    database_path: &Path,
+    project_id: &ProjectId,
+) -> Result<(), StoreError> {
+    let source = Connection::open(safety_path)?;
+    source.busy_timeout(BUSY_TIMEOUT)?;
+    verify_connection(&source, project_id)?;
+    let mut target = Connection::open(database_path)?;
+    target.busy_timeout(BUSY_TIMEOUT)?;
+    target.execute_batch("PRAGMA locking_mode = EXCLUSIVE;")?;
+    {
+        let backup = Backup::new(&source, &mut target)?;
+        backup.run_to_completion(5, Duration::from_millis(100), None)?;
+    }
+    verify_connection(&target, project_id)?;
+    drop(target);
+    drop(source);
+    Ok(())
+}
+
+fn recover_maintenance_journals(
+    todoing_dir: &Path,
+    database_path: &Path,
+    expected_project_id: Option<&ProjectId>,
+) -> Result<(), StoreError> {
+    let dir = maintenance_dir(todoing_dir);
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let journal_paths = fs::read_dir(&dir)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .collect::<Vec<_>>();
+    for journal_path in journal_paths {
+        let initial: MaintenanceJournal = serde_json::from_slice(&fs::read(&journal_path)?)
+            .map_err(|error| StoreError::InvalidMetadata(format!("maintenance journal: {error}")))?;
+        let context = match &initial {
+            MaintenanceJournal::Snapshot(journal) => &journal.context,
+            MaintenanceJournal::Restore(journal) => &journal.context,
+        };
+        let key = maintenance_key(context);
+        if journal_path.file_stem().and_then(|value| value.to_str()) != Some(key.as_str()) {
+            return Err(StoreError::InvalidMetadata(
+                "Maintenance journal identity does not match its file name".into(),
+            ));
+        }
+        let _lock = acquire_maintenance_lock(&dir, &key)?;
+        if !journal_path.is_file() {
+            continue;
+        }
+        let journal: MaintenanceJournal = serde_json::from_slice(&fs::read(&journal_path)?)
+            .map_err(|error| StoreError::InvalidMetadata(format!("maintenance journal: {error}")))?;
+        let context = match &journal {
+            MaintenanceJournal::Snapshot(journal) => &journal.context,
+            MaintenanceJournal::Restore(journal) => &journal.context,
+        };
+        let project_id = ProjectId::new(context.project_id.clone())
+            .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
+        if expected_project_id.is_some_and(|expected| expected != &project_id) {
+            return Err(StoreError::ProjectIdMismatch {
+                expected: expected_project_id.unwrap().as_str().to_owned(),
+                actual: project_id.to_string(),
+            });
+        }
+        match journal {
+            MaintenanceJournal::Snapshot(journal) => {
+                let stage_parent = journal.stage_path.parent().and_then(|path| path.canonicalize().ok());
+                let destination_parent = journal
+                    .destination_path
+                    .parent()
+                    .and_then(|path| path.canonicalize().ok());
+                if stage_parent.is_none() || stage_parent != destination_parent {
+                    return Err(StoreError::InvalidMetadata(
+                        "Snapshot journal stage must be beside its destination".into(),
+                    ));
+                }
+                if database_path.is_file() {
+                    let active = connect(database_path)?;
+                    verify_connection(&active, &project_id)?;
+                } else {
+                    return Err(StoreError::NotInitialized);
+                }
+                install_snapshot_stage(
+                    &journal.stage_path,
+                    &journal.destination_path,
+                    journal.overwrite,
+                    &journal.stage_sha256,
+                )?;
+                persist_journal_response(database_path, &journal.context, &journal.response)?;
+                fs::remove_file(&journal_path)?;
+            }
+            MaintenanceJournal::Restore(journal) => {
+                if journal.stage_path.parent() != Some(dir.as_path()) {
+                    return Err(StoreError::InvalidMetadata(
+                        "Restore journal stage is outside the maintenance directory".into(),
+                    ));
+                }
+                let valid_stage = if journal.stage_path.is_file() {
+                    let (_, hash) = file_digest(&journal.stage_path)?;
+                    if hash.eq_ignore_ascii_case(&journal.stage_sha256) {
+                        let stage = Connection::open(&journal.stage_path)?;
+                        stage.busy_timeout(BUSY_TIMEOUT)?;
+                        verify_connection(&stage, &project_id).is_ok()
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if valid_stage {
+                    restore_database_from_stage(
+                        &journal.stage_path,
+                        database_path,
+                        &project_id,
+                    )?;
+                } else {
+                    rollback_database_from_safety(
+                        &journal.safety_snapshot.path,
+                        database_path,
+                        &project_id,
+                    )?;
+                }
+                fs::remove_file(&journal_path)?;
+                if journal.stage_path.exists() {
+                    fs::remove_file(&journal.stage_path)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn resolve_store_path(root: &Path, requested: &Path) -> Result<PathBuf, StoreError> {
     let path = if requested.is_absolute() {
         requested.to_path_buf()
