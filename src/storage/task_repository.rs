@@ -1558,6 +1558,10 @@ impl TaskRepository {
             approved_at,
             approved_by: actor.actor_id().clone(),
         };
+        if self.api_idempotency.is_some() {
+            let response = json!({"baseline": baseline});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(baseline)
     }
