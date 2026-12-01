@@ -4362,7 +4362,10 @@ mod tests {
         assert!(!audit.contains("CANARY_REQUEST_SECRET"));
         assert!(!audit.contains("CANARY_ACTOR_SECRET"));
 
-        let connection = Store::open(root.path(), None).unwrap().connection().unwrap();
+        let connection = Store::open(root.path(), None)
+            .unwrap()
+            .connection()
+            .unwrap();
         let task_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
             .unwrap();
