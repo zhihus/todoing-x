@@ -560,6 +560,8 @@ fn initialization_error(error: StoreError) -> ApiError {
 
 fn store_error(error: StoreError) -> ApiError {
     let (code, retryable) = match &error {
+        StoreError::ApiIdempotencyReplay => ("idempotency_replay", true),
+        StoreError::ApiIdempotencyKeyReused => ("idempotency_key_reused", false),
         StoreError::TaskNotFound(_) => ("task_not_found", false),
         StoreError::TaskTerminal => ("task_terminal", false),
         StoreError::TaskArchived => ("task_archived", false),
@@ -1130,6 +1132,22 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
         retryable: false,
         details: json!({}),
     })?;
+    let canonical_request = serde_json::to_vec(&json!({
+        "api_version": request.api_version,
+        "project_id": request.project_id,
+        "client_type": "api",
+        "operation": request.operation,
+        "args": request.args,
+        "lock_token": request.lock_token
+    }))
+    .map_err(|error| ApiError {
+        code: "internal_error",
+        message: format!("Cannot canonicalize API request: {error}"),
+        retryable: false,
+        details: json!({}),
+    })?;
+    let request_hash = hex::encode(Sha256::digest(&canonical_request));
+    let request_started_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
     let idempotency_context = if API_IDEMPOTENT_WRITE_OPERATIONS
         .contains(&request.operation.as_str())
     {
@@ -1140,6 +1158,8 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             request_id: request.request_id.clone().ok_or_else(|| invalid(
                 "Mutating API operations require a UUIDv4 or UUIDv7 request_id".into()
             ))?,
+            request_hash: request_hash.clone(),
+            started_at: request_started_at.clone(),
         })
     } else {
         None
