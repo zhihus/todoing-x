@@ -3175,190 +3175,190 @@
   },
   "type": "object",
   "properties": {
-    "api_capabilities": {
+    "api.capabilities": {
       "$ref": "#/$defs/api_capabilities"
     },
-    "store_init": {
+    "store.init": {
       "$ref": "#/$defs/store_init"
     },
-    "store_migrate": {
+    "store.migrate": {
       "$ref": "#/$defs/store_migrate"
     },
-    "store_info": {
+    "store.info": {
       "$ref": "#/$defs/store_info"
     },
-    "store_verify": {
+    "store.verify": {
       "$ref": "#/$defs/store_verify"
     },
-    "store_snapshot": {
+    "store.snapshot": {
       "$ref": "#/$defs/store_snapshot"
     },
-    "store_snapshot_verify": {
+    "store.snapshot.verify": {
       "$ref": "#/$defs/store_snapshot_verify"
     },
-    "store_snapshot_restore": {
+    "store.snapshot.restore": {
       "$ref": "#/$defs/store_snapshot_restore"
     },
-    "task_temporal_set": {
+    "task.temporal.set": {
       "$ref": "#/$defs/task_temporal_set"
     },
-    "alarm_create": {
+    "alarm.create": {
       "$ref": "#/$defs/alarm_create"
     },
-    "alarm_update": {
+    "alarm.update": {
       "$ref": "#/$defs/alarm_update"
     },
-    "alarm_get": {
+    "alarm.get": {
       "$ref": "#/$defs/alarm_get"
     },
-    "alarm_list": {
+    "alarm.list": {
       "$ref": "#/$defs/alarm_list"
     },
-    "delivery_history_list": {
+    "delivery.history.list": {
       "$ref": "#/$defs/delivery_history_list"
     },
-    "delivery_retry": {
+    "delivery.retry": {
       "$ref": "#/$defs/delivery_retry"
     },
-    "calendar_event_create": {
+    "calendar.event.create": {
       "$ref": "#/$defs/calendar_event_create"
     },
-    "calendar_event_update": {
+    "calendar.event.update": {
       "$ref": "#/$defs/calendar_event_update"
     },
-    "calendar_event_get": {
+    "calendar.event.get": {
       "$ref": "#/$defs/calendar_event_get"
     },
-    "calendar_event_list": {
+    "calendar.event.list": {
       "$ref": "#/$defs/calendar_event_list"
     },
-    "calendar_event_cancel": {
+    "calendar.event.cancel": {
       "$ref": "#/$defs/calendar_event_cancel"
     },
-    "schedule_agenda": {
+    "schedule.agenda": {
       "$ref": "#/$defs/schedule_agenda"
     },
-    "schedule_busy": {
+    "schedule.busy": {
       "$ref": "#/$defs/schedule_busy"
     },
-    "schedule_overlaps": {
+    "schedule.overlaps": {
       "$ref": "#/$defs/schedule_overlaps"
     },
-    "recurrence_series_create": {
+    "recurrence.series.create": {
       "$ref": "#/$defs/recurrence_series_create"
     },
-    "recurrence_series_get": {
+    "recurrence.series.get": {
       "$ref": "#/$defs/recurrence_series_get"
     },
-    "recurrence_series_expand": {
+    "recurrence.series.expand": {
       "$ref": "#/$defs/recurrence_series_expand"
     },
-    "recurrence_series_edit_preview": {
+    "recurrence.series.edit.preview": {
       "$ref": "#/$defs/recurrence_series_edit_preview"
     },
-    "recurrence_series_edit_commit": {
+    "recurrence.series.edit.commit": {
       "$ref": "#/$defs/recurrence_series_edit_commit"
     },
-    "recurrence_occurrence_exclude": {
+    "recurrence.occurrence.exclude": {
       "$ref": "#/$defs/recurrence_occurrence_exclude"
     },
-    "recurrence_occurrence_override": {
+    "recurrence.occurrence.override": {
       "$ref": "#/$defs/recurrence_occurrence_override"
     },
-    "recurrence_occurrence_status_set": {
+    "recurrence.occurrence.status.set": {
       "$ref": "#/$defs/recurrence_occurrence_status_set"
     },
-    "task_create": {
+    "task.create": {
       "$ref": "#/$defs/task_create"
     },
-    "task_list": {
+    "task.list": {
       "$ref": "#/$defs/task_list"
     },
-    "task_get": {
+    "task.get": {
       "$ref": "#/$defs/task_get"
     },
-    "task_archive": {
+    "task.archive": {
       "$ref": "#/$defs/task_archive"
     },
-    "task_restore": {
+    "task.restore": {
       "$ref": "#/$defs/task_restore"
     },
-    "task_update": {
+    "task.update": {
       "$ref": "#/$defs/task_update"
     },
-    "task_status_set": {
+    "task.status.set": {
       "$ref": "#/$defs/task_status_set"
     },
-    "task_complete": {
+    "task.complete": {
       "$ref": "#/$defs/task_complete"
     },
-    "task_cancel": {
+    "task.cancel": {
       "$ref": "#/$defs/task_cancel"
     },
-    "task_reopen": {
+    "task.reopen": {
       "$ref": "#/$defs/task_reopen"
     },
-    "task_label_add": {
+    "task.label.add": {
       "$ref": "#/$defs/task_label_add"
     },
-    "task_label_remove": {
+    "task.label.remove": {
       "$ref": "#/$defs/task_label_remove"
     },
-    "task_commit_add": {
+    "task.commit.add": {
       "$ref": "#/$defs/task_commit_add"
     },
-    "task_dependency_add": {
+    "task.dependency.add": {
       "$ref": "#/$defs/task_dependency_add"
     },
-    "task_dependency_remove": {
+    "task.dependency.remove": {
       "$ref": "#/$defs/task_dependency_remove"
     },
-    "task_dependency_list": {
+    "task.dependency.list": {
       "$ref": "#/$defs/task_dependency_list"
     },
-    "task_history_list": {
+    "task.history.list": {
       "$ref": "#/$defs/task_history_list"
     },
-    "task_version_list": {
+    "task.version.list": {
       "$ref": "#/$defs/task_version_list"
     },
-    "task_version_get": {
+    "task.version.get": {
       "$ref": "#/$defs/task_version_get"
     },
-    "task_version_compare": {
+    "task.version.compare": {
       "$ref": "#/$defs/task_version_compare"
     },
-    "task_version_approve": {
+    "task.version.approve": {
       "$ref": "#/$defs/task_version_approve"
     },
-    "task_lock_acquire": {
+    "task.lock.acquire": {
       "$ref": "#/$defs/task_lock_acquire"
     },
-    "task_lock_heartbeat": {
+    "task.lock.heartbeat": {
       "$ref": "#/$defs/task_lock_heartbeat"
     },
-    "task_lock_release": {
+    "task.lock.release": {
       "$ref": "#/$defs/task_lock_release"
     },
-    "task_lock_recover": {
+    "task.lock.recover": {
       "$ref": "#/$defs/task_lock_recover"
     },
-    "task_external-ref_add": {
+    "task.external-ref.add": {
       "$ref": "#/$defs/task_external-ref_add"
     },
-    "task_external-ref_list": {
+    "task.external-ref.list": {
       "$ref": "#/$defs/task_external-ref_list"
     },
-    "task_external-ref_remove": {
+    "task.external-ref.remove": {
       "$ref": "#/$defs/task_external-ref_remove"
     },
-    "task_review_add": {
+    "task.review.add": {
       "$ref": "#/$defs/task_review_add"
     },
-    "task_review_list": {
+    "task.review.list": {
       "$ref": "#/$defs/task_review_list"
     },
-    "task_commit_finalize": {
+    "task.commit.finalize": {
       "$ref": "#/$defs/task_commit_finalize"
     }
   },
