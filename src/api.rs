@@ -976,16 +976,16 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 details: json!({"started_at": started_at, "migration": "v16_to_v17"}),
             });
         }
-        let existing: Option<(String, String, Option<String>, String, String)> = transaction
+        let existing: Option<(String, String, Option<String>, String)> = transaction
             .query_row(
-                "SELECT request_hash,state,response_json,started_at,transaction_mode
+                "SELECT request_hash,state,response_json,started_at
                  FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
                 rusqlite::params![request.project_id, actor_id, operation, request_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .map_err(|error| store_error(error.into()))?;
-        if let Some((stored_hash, state, response_json, started_at, transaction_mode)) = existing {
+        if let Some((stored_hash, state, response_json, started_at)) = existing {
             if stored_hash != request_hash {
                 return Err(ApiError {
                     code: "idempotency_key_reused",
@@ -1008,40 +1008,35 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     details: json!({}),
                 });
             }
-            if atomic_request && transaction_mode == "atomic_v1" {
-                // Only a claim explicitly created by an atomic handler may be reclaimed.
-                // Rows from older/non-atomic implementations remain fail-closed because
-                // their domain side effect may have committed before the response cache.
-                transaction.execute(
-                    "DELETE FROM api_requests
-                     WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
-                    rusqlite::params![request.project_id, actor_id, operation, request_id],
-                ).map_err(|error| store_error(error.into()))?;
-            } else {
-                return Err(ApiError {
-                    code: "request_in_progress",
-                    message: "The request was accepted earlier and has no recorded final response"
-                        .into(),
-                    retryable: true,
-                    details: json!({"started_at":started_at}),
-                });
-            }
+            // New atomic handlers never commit a provisional claim: a surviving
+            // processing row was created by an older implementation and must fail closed.
+            return Err(ApiError {
+                code: "request_in_progress",
+                message: "The request was accepted earlier and has no recorded final response"
+                    .into(),
+                retryable: true,
+                details: json!({"started_at":started_at}),
+            });
         }
-        transaction
-            .execute(
-                "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode)
-                 VALUES (?1,?2,?3,?4,?5,'processing',?6,?7)",
-                rusqlite::params![
-                    request.project_id,
-                    actor_id,
-                    operation,
-                    request_id,
-                    request_hash,
-                    now,
-                    if atomic_request { "atomic_v1" } else { "legacy" }
-                ],
-            )
-            .map_err(|error| store_error(error.into()))?;
+        // SQL-domain writes store their completed claim inside the domain transaction.
+        // File maintenance operations still need a separate processing reservation
+        // until their recoverable file journal is implemented.
+        if !atomic_request {
+            transaction
+                .execute(
+                    "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode)
+                     VALUES (?1,?2,?3,?4,?5,'processing',?6,'legacy')",
+                    rusqlite::params![
+                        request.project_id,
+                        actor_id,
+                        operation,
+                        request_id,
+                        request_hash,
+                        now
+                    ],
+                )
+                .map_err(|error| store_error(error.into()))?;
+        }
         transaction
             .commit()
             .map_err(|error| store_error(error.into()))?;
@@ -1050,12 +1045,34 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     match execute_once(request, root) {
         Ok(response) => {
             if response.get("status").and_then(Value::as_str) == Some("needs_input") {
-                let connection = store.connection().map_err(store_error)?;
-                connection.execute(
-                    "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
-                    rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
-                ).map_err(|error| store_error(error.into()))?;
+                if !atomic_request {
+                    let mut connection = store.connection().map_err(store_error)?;
+                    let transaction = connection
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .map_err(|error| store_error(error.into()))?;
+                    transaction.execute(
+                        "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
+                        rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
+                    ).map_err(|error| store_error(error.into()))?;
+                    transaction.commit().map_err(|error| store_error(error.into()))?;
+                }
                 return Ok(normalize_needs_input_response(response, Some(request_id)));
+            }
+            if atomic_request {
+                return replay_completed_api_response(
+                    &store,
+                    project_id.as_str(),
+                    &actor_id,
+                    &operation,
+                    &request_id,
+                    &request_hash,
+                )?
+                .ok_or_else(|| ApiError {
+                    code: "idempotency_transaction_missing",
+                    message: "Atomic handler returned success without committing its idempotency response with the domain mutation".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
             }
             let response_json = serde_json::to_string(&response).map_err(|error| ApiError {
                 code: "internal_error",
@@ -1078,10 +1095,10 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     ],
                 )
                 .map_err(|error| store_error(error.into()))?;
-            if atomic_request && changed != 0 {
+            if changed != 1 {
                 return Err(ApiError {
-                    code: "idempotency_transaction_missing",
-                    message: "This operation did not commit its idempotency response with the domain mutation".into(),
+                    code: "idempotency_claim_lost",
+                    message: "File maintenance operation lost its processing claim".into(),
                     retryable: false,
                     details: json!({}),
                 });
@@ -1101,9 +1118,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             {
                 return Ok(response);
             }
-            if error.code == "invalid_request" {
-                // Validation failed before a domain mutation; release a preclaim
-                // so the caller can correct the request and retry with this key.
+            if !atomic_request && error.code == "invalid_request" {
+                // File maintenance validation failed before the file operation;
+                // release its legacy processing reservation.
                 let mut connection = store.connection().map_err(store_error)?;
                 let transaction = connection
                     .transaction_with_behavior(TransactionBehavior::Immediate)
