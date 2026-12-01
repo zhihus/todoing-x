@@ -4885,12 +4885,16 @@ mod tests {
         )
         .unwrap();
         let actor_key = crate::security::actor_key("api").unwrap();
-        let claims_before: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM api_requests WHERE project_id=?1 AND actor_id=?2
-             AND operation='task.create' AND request_id=?3",
-            rusqlite::params!["api-test-project", actor_key, request_id],
-            |row| row.get(0),
-        ).unwrap();
+        let claims_before: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE project_id=?1 AND actor_id=?2
+                 AND operation='task.create' AND request_id=?3",
+                rusqlite::params!["api-test-project", actor_key, request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(claims_before, 0);
 
         let response = execute(mutation.clone(), root.path()).unwrap();
@@ -5149,12 +5153,16 @@ mod tests {
         .unwrap();
         let request_hash = hex::encode(Sha256::digest(&canonical_request));
         let actor_key = crate::security::actor_key("api").unwrap();
-        let claims_before: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM api_requests WHERE project_id='api-test-project'
-             AND actor_id=?1 AND operation='task.temporal.set' AND request_id=?2",
-            rusqlite::params![actor_key, request_id],
-            |row| row.get(0),
-        ).unwrap();
+        let claims_before: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE project_id='api-test-project'
+                 AND actor_id=?1 AND operation='task.temporal.set' AND request_id=?2",
+                rusqlite::params![actor_key, request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(claims_before, 0);
 
         let response = execute(mutation.clone(), root.path()).unwrap();
