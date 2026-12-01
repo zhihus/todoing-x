@@ -4,7 +4,7 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 
 ### 1. Tests first
 
-- [ ] Add API contract tests for required UUIDv4/UUIDv7 mutation request IDs, malformed UUID rejection before reservation, and read-only requests without request IDs.
+- [x] Add API contract tests for required UUIDv4/UUIDv7 mutation request IDs, malformed UUID rejection before reservation, and read-only requests without request IDs. Added coverage for missing IDs, malformed IDs, unsupported UUID versions, no claim or mutation on rejection, and read-only capability calls without an ID.
 - [x] Add tests for system IANA timezone detection, project timezone persistence/explicit override, and timezone-change warning without automatic project-timezone mutation.
 - [x] Add OS country/region discovery tests and explicit handling for unreliable or unmappable system settings. Locale candidates remain unconfirmed; unmappable values produce `unknown`, and persisted detection baselines are validated.
 - [x] Add temporal validation and serialization tests, including all-day local dates and timezone output. Covered timed RFC3339 values, local-date round trips, exclusive end dates, invalid dates and all-day duration rejection.
