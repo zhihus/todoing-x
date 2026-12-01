@@ -942,16 +942,16 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 details: json!({"started_at": started_at, "migration": "v16_to_v17"}),
             });
         }
-        let existing: Option<(String, String, Option<String>, String)> = transaction
+        let existing: Option<(String, String, Option<String>, String, String)> = transaction
             .query_row(
-                "SELECT request_hash,state,response_json,started_at
+                "SELECT request_hash,state,response_json,started_at,transaction_mode
                  FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
                 rusqlite::params![request.project_id, actor_id, operation, request_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
             .optional()
             .map_err(|error| store_error(error.into()))?;
-        if let Some((stored_hash, state, response_json, started_at)) = existing {
+        if let Some((stored_hash, state, response_json, started_at, transaction_mode)) = existing {
             if stored_hash != request_hash {
                 return Err(ApiError {
                     code: "idempotency_key_reused",
@@ -974,10 +974,10 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     details: json!({}),
                 });
             }
-            if API_ATOMIC_WRITE_OPERATIONS.contains(&operation.as_str()) {
-                // For these handlers, the domain mutation and response transition
-                // commit together. A surviving processing row therefore proves
-                // the prior attempt did not commit and is safe to retry.
+            if atomic_request && transaction_mode == "atomic_v1" {
+                // Only a claim explicitly created by an atomic handler may be reclaimed.
+                // Rows from older/non-atomic implementations remain fail-closed because
+                // their domain side effect may have committed before the response cache.
                 transaction.execute(
                     "DELETE FROM api_requests
                      WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
@@ -995,15 +995,16 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         }
         transaction
             .execute(
-                "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
-                 VALUES (?1,?2,?3,?4,?5,'processing',?6)",
+                "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode)
+                 VALUES (?1,?2,?3,?4,?5,'processing',?6,?7)",
                 rusqlite::params![
                     request.project_id,
                     actor_id,
                     operation,
                     request_id,
                     request_hash,
-                    now
+                    now,
+                    if atomic_request { "atomic_v1" } else { "legacy" }
                 ],
             )
             .map_err(|error| store_error(error.into()))?;
