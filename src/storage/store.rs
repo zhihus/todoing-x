@@ -499,6 +499,37 @@ impl Store {
         output_path: impl AsRef<Path>,
         overwrite: bool,
     ) -> Result<SnapshotReport, StoreError> {
+        self.snapshot_internal(output_path, overwrite, None)
+    }
+
+    pub fn snapshot_with_api_idempotency(
+        &self,
+        output_path: impl AsRef<Path>,
+        overwrite: bool,
+        context: &ApiIdempotencyContext,
+    ) -> Result<SnapshotReport, StoreError> {
+        self.snapshot_internal(output_path, overwrite, Some(context))
+    }
+
+    fn snapshot_internal(
+        &self,
+        output_path: impl AsRef<Path>,
+        overwrite: bool,
+        idempotency_context: Option<&ApiIdempotencyContext>,
+    ) -> Result<SnapshotReport, StoreError> {
+        let _maintenance_lock = if let Some(context) = idempotency_context {
+            Some(acquire_maintenance_lock(
+                &maintenance_dir(&self.todoing_dir),
+                &maintenance_key(context),
+            )?)
+        } else {
+            None
+        };
+        if let Some(context) = idempotency_context
+            && let Some(response) = read_cached_api_response(&self.database_path, context)?
+        {
+            return snapshot_report_from_response(&response);
+        }
         let requested = output_path.as_ref();
         let requested = if requested.is_absolute() {
             requested.to_path_buf()
@@ -570,6 +601,54 @@ impl Store {
         let snapshot_connection = connect(&temporary_path)?;
         verify_connection(&snapshot_connection, &self.project_id)?;
         drop(snapshot_connection);
+
+        let metadata = fs::metadata(&temporary_path)?;
+        let mut file = File::open(&temporary_path)?;
+        let mut digest = Sha256::new();
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            digest.update(&buffer[..read]);
+        }
+        let report = SnapshotReport {
+            path: destination.clone(),
+            size_bytes: metadata.len(),
+            sha256: hex::encode(digest.finalize()),
+        };
+
+        if let Some(context) = idempotency_context {
+            let stage_path = temporary_path
+                .keep()
+                .map_err(|error| StoreError::Io(error.error))?;
+            let journal_path = write_maintenance_journal(
+                &maintenance_dir(&self.todoing_dir),
+                &maintenance_key(context),
+                &MaintenanceJournal::Snapshot(SnapshotJournal {
+                    context: context.clone(),
+                    stage_path: stage_path.clone(),
+                    destination_path: destination.clone(),
+                    overwrite,
+                    stage_sha256: report.sha256.clone(),
+                    response: json!({
+                        "snapshot_path": report.path,
+                        "size_bytes": report.size_bytes,
+                        "sha256": report.sha256
+                    }),
+                }),
+            )?;
+            install_snapshot_stage(&stage_path, &destination, overwrite, &report.sha256)?;
+            let response = json!({
+                "snapshot_path": report.path,
+                "size_bytes": report.size_bytes,
+                "sha256": report.sha256
+            });
+            persist_journal_response(&self.database_path, context, &response)?;
+            fs::remove_file(journal_path)?;
+            return Ok(report);
+        }
 
         if overwrite {
             temporary_path
