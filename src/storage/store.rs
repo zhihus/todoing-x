@@ -838,11 +838,26 @@ impl Store {
                     StoreError::InvalidMetadata("restore response integrity".into())
                 })?)
                 .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
-            let safety_snapshot: SnapshotReport =
-                serde_json::from_value(response.get("safety_snapshot").cloned().ok_or_else(
-                    || StoreError::InvalidMetadata("restore response safety snapshot".into()),
-                )?)
-                .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
+            let safety_value = response
+                .get("safety_snapshot")
+                .ok_or_else(|| StoreError::InvalidMetadata("restore response safety snapshot".into()))?;
+            let safety_snapshot = SnapshotReport {
+                path: PathBuf::from(
+                    safety_value
+                        .get("snapshot_path")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| StoreError::InvalidMetadata("restore response safety path".into()))?,
+                ),
+                size_bytes: safety_value
+                    .get("size_bytes")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| StoreError::InvalidMetadata("restore response safety size".into()))?,
+                sha256: safety_value
+                    .get("sha256")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| StoreError::InvalidMetadata("restore response safety checksum".into()))?
+                    .to_owned(),
+            };
             return Ok(RestoreReport {
                 restored,
                 safety_snapshot,
@@ -933,7 +948,7 @@ impl Store {
         let response = json!({
             "restored": restored,
             "safety_snapshot": {
-                "path": safety_snapshot.path,
+                "snapshot_path": safety_snapshot.path,
                 "size_bytes": safety_snapshot.size_bytes,
                 "sha256": safety_snapshot.sha256
             }
