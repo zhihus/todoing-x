@@ -893,6 +893,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let request_id = request.request_id.clone().unwrap_or_default();
+    let atomic_request = API_ATOMIC_WRITE_OPERATIONS.contains(&request.operation.as_str());
     let actor_id = crate::security::actor_key("api").map_err(|message| ApiError {
         code: "auth.store_acl_invalid",
         message,
@@ -1041,7 +1042,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     ],
                 )
                 .map_err(|error| store_error(error.into()))?;
-            if API_ATOMIC_WRITE_OPERATIONS.contains(&request.operation.as_str()) && changed != 0 {
+            if atomic_request && changed != 0 {
                 return Err(ApiError {
                     code: "idempotency_transaction_missing",
                     message: "This operation did not commit its idempotency response with the domain mutation".into(),
@@ -1106,7 +1107,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             request.operation
         )));
     }
-    let project_id = ProjectId::new(request.project_id).map_err(|e| ApiError {
+    let project_id = ProjectId::new(request.project_id.clone()).map_err(|e| ApiError {
         code: "invalid_request",
         message: e.to_string(),
         retryable: false,
