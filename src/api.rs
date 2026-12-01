@@ -5132,7 +5132,8 @@ mod tests {
                 json!({"title":"Present in snapshot"}),
             ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let before_id = before["task"]["id"].as_i64().unwrap();
 
         let mut snapshot_request = request(
@@ -5156,7 +5157,8 @@ mod tests {
                 json!({"title":"Must disappear after restore"}),
             ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let after_id = after["task"]["id"].as_i64().unwrap();
 
         let mut restore_request = request(
@@ -5179,7 +5181,8 @@ mod tests {
         let listing = execute(
             request("api-test-project", "task.list", json!({})),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let ids = listing["tasks"]
             .as_array()
             .unwrap()
@@ -5191,12 +5194,15 @@ mod tests {
 
         let store = Store::open(root.path(), None).unwrap();
         let connection = store.connection().unwrap();
-        let restore_cache: Option<String> = connection.query_row(
-            "SELECT response_json FROM api_requests
-             WHERE operation='store.snapshot.restore' AND request_id=?1 AND state='completed'",
-            [restore_request_id],
-            |row| row.get(0),
-        ).optional().unwrap();
+        let restore_cache: Option<String> = connection
+            .query_row(
+                "SELECT response_json FROM api_requests
+                 WHERE operation='store.snapshot.restore' AND request_id=?1 AND state='completed'",
+                [restore_request_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(restore_cache.as_deref().unwrap()).unwrap(),
             restore_response
