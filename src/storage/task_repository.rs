@@ -33,6 +33,8 @@ pub struct ApiIdempotencyContext {
     pub actor_id: String,
     pub operation: String,
     pub request_id: String,
+    pub request_hash: String,
+    pub started_at: String,
 }
 
 impl ApiIdempotencyContext {
@@ -45,24 +47,49 @@ impl ApiIdempotencyContext {
             StoreError::InvalidConfig(format!("Cannot serialize API response: {error}"))
         })?;
         let completed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-        let changed = transaction.execute(
-            "UPDATE api_requests
-             SET state='completed',response_json=?1,completed_at=?2
-             WHERE project_id=?3 AND actor_id=?4 AND operation=?5
-               AND request_id=?6 AND state='processing'",
-            params![
-                response_json,
-                completed_at,
-                self.project_id,
-                self.actor_id,
-                self.operation,
-                self.request_id
-            ],
-        )?;
-        if changed != 1 {
-            return Err(StoreError::InvalidConfig(
-                "API idempotency claim is missing inside the mutation transaction".into(),
-            ));
+        let existing: Option<(String, String, String)> = transaction
+            .query_row(
+                "SELECT request_hash,state,transaction_mode FROM api_requests
+                 WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+                params![self.project_id,self.actor_id,self.operation,self.request_id],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+            )
+            .optional()?;
+        match existing {
+            Some((stored_hash, _, _)) if stored_hash != self.request_hash => {
+                return Err(StoreError::ApiIdempotencyKeyReused);
+            }
+            Some((_, state, _)) if state == "completed" => {
+                return Err(StoreError::ApiIdempotencyReplay);
+            }
+            Some((_, _, mode)) if mode != "atomic_v1" => {
+                return Err(StoreError::InvalidConfig(
+                    "A legacy API request claim cannot be completed atomically".into(),
+                ));
+            }
+            Some(_) => {
+                let changed = transaction.execute(
+                    "UPDATE api_requests
+                     SET state='completed',response_json=?1,completed_at=?2
+                     WHERE project_id=?3 AND actor_id=?4 AND operation=?5
+                       AND request_id=?6 AND state='processing' AND transaction_mode='atomic_v1'",
+                    params![response_json,completed_at,self.project_id,self.actor_id,
+                        self.operation,self.request_id],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::ApiIdempotencyReplay);
+                }
+            }
+            None => {
+                transaction.execute(
+                    "INSERT INTO api_requests(
+                        project_id,actor_id,operation,request_id,request_hash,state,
+                        response_json,started_at,completed_at,transaction_mode
+                     ) VALUES (?1,?2,?3,?4,?5,'completed',?6,?7,?8,'atomic_v1')",
+                    params![self.project_id,self.actor_id,self.operation,self.request_id,
+                        self.request_hash,response_json,self.started_at,completed_at],
+                )?;
+            }
         }
         Ok(())
     }
