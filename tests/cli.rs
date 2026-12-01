@@ -1647,7 +1647,10 @@ fn sqlite_cli_archive_restore_is_explicit_non_destructive_and_versioned() {
     let archived: Value = serde_json::from_slice(&archived.stdout).unwrap();
     assert_eq!(archived["data"]["no_op"], false);
     assert!(archived["data"]["task"]["archived_at"].is_string());
-    assert_eq!(archived["data"]["task"]["archived_by"], "cli-user");
+    assert_eq!(
+        archived["data"]["task"]["archived_by"],
+        todoing::security::actor_key("cli").unwrap()
+    );
 
     let active_list = run(dir.path(), &["ls", "--json"]);
     assert!(active_list.status.success());
