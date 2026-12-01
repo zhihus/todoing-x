@@ -643,6 +643,9 @@ impl Store {
             });
             persist_journal_response(&self.database_path, context, &response)?;
             fs::remove_file(journal_path)?;
+            if stage_path.exists() {
+                fs::remove_file(stage_path)?;
+            }
             return Ok(report);
         }
 
@@ -1107,7 +1110,6 @@ fn install_snapshot_stage(
     if destination_path.is_file() {
         let (_, existing_hash) = file_digest(destination_path)?;
         if existing_hash.eq_ignore_ascii_case(expected_sha256) {
-            fs::remove_file(stage_path)?;
             return Ok(());
         }
         if !overwrite {
@@ -1151,7 +1153,6 @@ fn install_snapshot_stage(
             "Installed snapshot checksum differs from its verified stage".into(),
         ));
     }
-    fs::remove_file(stage_path)?;
     Ok(())
 }
 
@@ -1390,6 +1391,9 @@ fn recover_maintenance_journals(
                 )?;
                 persist_journal_response(database_path, &journal.context, &journal.response)?;
                 fs::remove_file(&journal_path)?;
+                if journal.stage_path.exists() {
+                    fs::remove_file(&journal.stage_path)?;
+                }
             }
             MaintenanceJournal::Restore(journal) => {
                 if journal.stage_path.parent() != Some(dir.as_path()) {
