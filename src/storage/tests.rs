@@ -1124,7 +1124,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect();
-    assert_eq!(backup_files.len(), 16);
+    assert_eq!(backup_files.len(), 17);
     for backup_path in &backup_files {
         let manifest_path = backup_path.with_file_name(format!(
             "{}.manifest.json",
@@ -1328,7 +1328,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 15);
+    assert_eq!(backup_files.len(), 16);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
