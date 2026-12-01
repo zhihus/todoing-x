@@ -957,7 +957,7 @@ impl Store {
                 stage_path: stage_path.clone(),
                 stage_sha256,
                 safety_snapshot: safety_snapshot.clone(),
-                response,
+                response: response.clone(),
             }),
         )?;
 
@@ -968,6 +968,7 @@ impl Store {
             backup.run_to_completion(5, Duration::from_millis(100), None)?;
         }
         let final_report = verify_connection(&target, &self.project_id)?;
+        verify_persisted_api_response(&target, context, &response)?;
         drop(target);
         drop(stage_source);
         drop(source);
@@ -1194,6 +1195,42 @@ fn snapshot_report_from_response(response: &Value) -> Result<SnapshotReport, Sto
     })
 }
 
+fn verify_persisted_api_response(
+    connection: &Connection,
+    context: &ApiIdempotencyContext,
+    response: &Value,
+) -> Result<(), StoreError> {
+    let existing: Option<(String, String, Option<String>)> = connection
+        .query_row(
+            "SELECT request_hash,state,response_json FROM api_requests
+             WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+            params![
+                context.project_id,
+                context.actor_id,
+                context.operation,
+                context.request_id
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    match existing {
+        Some((hash, state, Some(json)))
+            if hash == context.request_hash
+                && state == "completed"
+                && serde_json::from_str::<Value>(&json).ok().as_ref() == Some(response) =>
+        {
+            Ok(())
+        }
+        Some((hash, _, _)) if hash != context.request_hash => {
+            Err(StoreError::ApiIdempotencyKeyReused)
+        }
+        _ => Err(StoreError::InvalidMetadata(
+            "Maintenance journal response is missing or differs from the completed API result"
+                .into(),
+        )),
+    }
+}
+
 fn persist_journal_response(
     database_path: &Path,
     context: &ApiIdempotencyContext,
@@ -1207,36 +1244,9 @@ fn persist_journal_response(
             Ok(())
         }
         Err(StoreError::ApiIdempotencyReplay) => {
-            let existing: Option<(String, String, Option<String>)> = transaction
-                .query_row(
-                    "SELECT request_hash,state,response_json FROM api_requests
-                     WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
-                    params![
-                        context.project_id,
-                        context.actor_id,
-                        context.operation,
-                        context.request_id
-                    ],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
             drop(transaction);
-            match existing {
-                Some((hash, state, Some(json)))
-                    if hash == context.request_hash
-                        && state == "completed"
-                        && serde_json::from_str::<Value>(&json).ok().as_ref() == Some(response) =>
-                {
-                    Ok(())
-                }
-                Some((hash, _, _)) if hash != context.request_hash => {
-                    Err(StoreError::ApiIdempotencyKeyReused)
-                }
-                _ => Err(StoreError::InvalidMetadata(
-                    "Maintenance journal response conflicts with the persisted idempotency result"
-                        .into(),
-                )),
-            }
+            let connection = connect(database_path)?;
+            verify_persisted_api_response(&connection, context, response)
         }
         Err(error) => Err(error),
     }
@@ -1373,20 +1383,32 @@ fn recover_maintenance_journals(
                     ));
                 }
                 let valid_stage = if journal.stage_path.is_file() {
-                    let (_, hash) = file_digest(&journal.stage_path)?;
-                    if hash.eq_ignore_ascii_case(&journal.stage_sha256) {
-                        let stage = Connection::open(&journal.stage_path)?;
-                        stage.busy_timeout(BUSY_TIMEOUT)?;
-                        verify_connection(&stage, &project_id).is_ok()
-                    } else {
-                        false
+                    match file_digest(&journal.stage_path) {
+                        Ok((_, hash)) if hash.eq_ignore_ascii_case(&journal.stage_sha256) => {
+                            match Connection::open(&journal.stage_path) {
+                                Ok(stage) => {
+                                    stage.busy_timeout(BUSY_TIMEOUT).is_ok()
+                                        && verify_connection(&stage, &project_id).is_ok()
+                                }
+                                Err(_) => false,
+                            }
+                        }
+                        _ => false,
                     }
                 } else {
                     false
                 };
                 if valid_stage {
                     restore_database_from_stage(&journal.stage_path, database_path, &project_id)?;
+                    let active = connect(database_path)?;
+                    verify_persisted_api_response(&active, &journal.context, &journal.response)?;
                 } else {
+                    let (_, safety_hash) = file_digest(&journal.safety_snapshot.path)?;
+                    if !safety_hash.eq_ignore_ascii_case(&journal.safety_snapshot.sha256) {
+                        return Err(StoreError::IntegrityCheckFailed(
+                            "Restore safety snapshot checksum mismatch".into(),
+                        ));
+                    }
                     rollback_database_from_safety(
                         &journal.safety_snapshot.path,
                         database_path,
