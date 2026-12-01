@@ -33,7 +33,6 @@ pub struct ApiIdempotencyContext {
     pub actor_id: String,
     pub operation: String,
     pub request_id: String,
-    pub response_metadata: Value,
 }
 
 impl ApiIdempotencyContext {
@@ -42,8 +41,9 @@ impl ApiIdempotencyContext {
         transaction: &Transaction<'_>,
         response: &Value,
     ) -> Result<(), StoreError> {
-        let response_json = serde_json::to_string(response)
-            .map_err(|error| StoreError::InvalidConfig(format!("Cannot serialize API response: {error}")))?;
+        let response_json = serde_json::to_string(response).map_err(|error| {
+            StoreError::InvalidConfig(format!("Cannot serialize API response: {error}"))
+        })?;
         let completed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
         let changed = transaction.execute(
             "UPDATE api_requests
@@ -2233,10 +2233,7 @@ impl TaskRepository {
     }
 }
 
-fn api_task_value(
-    transaction: &Transaction<'_>,
-    task: &Task,
-) -> Result<Value, StoreError> {
+fn api_task_value(transaction: &Transaction<'_>, task: &Task) -> Result<Value, StoreError> {
     let (revision_count, final_commit_sha): (i64, Option<String>) = transaction.query_row(
         "SELECT revision_count,final_commit_sha FROM tasks WHERE task_id=?1",
         params![task.id.get()],
@@ -2261,9 +2258,7 @@ fn api_task_value(
         .collect::<Result<Vec<_>, _>>()?;
     let mut value = serde_json::to_value(task)
         .map_err(|error| StoreError::InvalidConfig(format!("Cannot serialize task: {error}")))?;
-    let object = value
-        .as_object_mut()
-        .expect("Task serializes as an object");
+    let object = value.as_object_mut().expect("Task serializes as an object");
     object.insert("revision_count".into(), json!(revision_count));
     object.insert("final_commit_sha".into(), json!(final_commit_sha));
     object.insert("external_references".into(), json!(external_references));
