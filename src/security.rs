@@ -474,7 +474,7 @@ ConvertTo-Json -InputObject $rows -Compress -Depth 3
     for row in rows {
         let entry: WindowsAclEntry = serde_json::from_value(row)
             .map_err(|error| format!("Windows ACL entry is invalid: {error}"))?;
-        validate_private_windows_sddl(&entry.sddl, sid)
+        validate_private_windows_sddl(&entry.sddl, sid, verified == 0)
             .map_err(|message| format!("Windows ACL for {} is invalid: {message}", entry.path))?;
         verified += 1;
     }
@@ -485,7 +485,11 @@ ConvertTo-Json -InputObject $rows -Compress -Depth 3
 }
 
 #[cfg(any(windows, test))]
-fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), String> {
+fn validate_private_windows_sddl(
+    sddl: &str,
+    user_sid: &str,
+    is_root: bool,
+) -> Result<(), String> {
     let dacl_start = sddl
         .find("D:")
         .ok_or_else(|| "security descriptor has no DACL".to_string())?;
@@ -496,8 +500,12 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         .find('(')
         .ok_or_else(|| "DACL contains no access-control entries".to_string())?;
     let flags = &dacl[..first_ace];
-    if !flags.contains('P') {
-        return Err("DACL inheritance is not protected".into());
+    let protected = flags.contains('P');
+    if is_root && !protected {
+        return Err("private-store root DACL is not protected".into());
+    }
+    if !is_root && !protected && !flags.contains("AI") {
+        return Err("unprotected descendant DACL is not marked auto-inherited".into());
     }
     let mut remaining = &dacl[first_ace..];
     let mut actual = std::collections::BTreeSet::new();
@@ -517,8 +525,12 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         if fields.len() != 6 || fields[0] != "A" || fields[2] != "FA" {
             return Err("DACL contains an unexpected ACE type or permission".into());
         }
-        if fields[1].contains("ID") {
-            return Err("DACL contains an inherited ACE".into());
+        let inherited = fields[1].contains("ID");
+        if protected && inherited {
+            return Err("protected DACL contains an inherited ACE".into());
+        }
+        if !protected && !inherited {
+            return Err("unprotected descendant DACL contains an explicit ACE".into());
         }
         if !fields[3].is_empty() || !fields[4].is_empty() {
             return Err("DACL contains an object-specific ACE".into());
@@ -656,27 +668,45 @@ mod tests {
     #[test]
     fn windows_sddl_accepts_only_protected_owner_and_system_full_control() {
         let valid = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
-        assert!(validate_private_windows_sddl(valid, "S-1-5-21-1").is_ok());
+        assert!(validate_private_windows_sddl(valid, "S-1-5-21-1", true).is_ok());
 
         let well_known_system_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;SY)";
-        assert!(validate_private_windows_sddl(well_known_system_alias, "S-1-5-21-1").is_ok());
+        assert!(validate_private_windows_sddl(well_known_system_alias, "S-1-5-21-1", true).is_ok());
 
         let well_known_local_admin_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)";
         assert!(
-            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-500").is_ok()
+            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-500", true)
+                .is_ok()
         );
         assert!(
-            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-1001").is_err()
+            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-1001", true)
+                .is_err()
         );
 
         let broad =
             "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
-        assert!(validate_private_windows_sddl(broad, "S-1-5-21-1").is_err());
+        assert!(validate_private_windows_sddl(broad, "S-1-5-21-1", true).is_err());
 
-        let inherited = "O:SYG:SYD:AI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
-        assert!(validate_private_windows_sddl(inherited, "S-1-5-21-1").is_err());
+        let inherited =
+            "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICIID;FA;;;S-1-5-18)";
+        assert!(
+            validate_private_windows_sddl(inherited, "S-1-5-21-1", false).is_ok()
+        );
+        assert!(validate_private_windows_sddl(inherited, "S-1-5-21-1", true).is_err());
+
+        let inherited_broad =
+            "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICIID;FA;;;S-1-5-18)(A;OICIID;FA;;;S-1-1-0)";
+        assert!(
+            validate_private_windows_sddl(inherited_broad, "S-1-5-21-1", false).is_err()
+        );
+
+        let mixed_inheritance =
+            "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
+        assert!(
+            validate_private_windows_sddl(mixed_inheritance, "S-1-5-21-1", false).is_err()
+        );
 
         let read_only = "O:SYG:SYD:PAI(A;OICI;FR;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
-        assert!(validate_private_windows_sddl(read_only, "S-1-5-21-1").is_err());
+        assert!(validate_private_windows_sddl(read_only, "S-1-5-21-1", true).is_err());
     }
 }
