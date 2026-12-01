@@ -1032,9 +1032,28 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 .map_err(|error| store_error(error.into()))?;
             Ok(response)
         }
+        Err(error) if error.code == "invalid_request" => {
+            // Argument and domain validation failures occur before a mutation.
+            // They must not burn the caller's idempotency key.
+            let mut connection = store.connection().map_err(store_error)?;
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(error.into()))?;
+            transaction
+                .execute(
+                    "DELETE FROM api_requests
+                     WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
+                    rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
+                )
+                .map_err(|error| store_error(error.into()))?;
+            transaction
+                .commit()
+                .map_err(|error| store_error(error.into()))?;
+            Err(error)
+        }
         Err(error) => {
-            // Keep the durable processing claim: the handler may have performed a
-            // side effect before returning an error. Replaying could duplicate it.
+            // For non-validation failures, keep the claim: a handler may have
+            // committed a side effect before returning the error. Replaying could duplicate it.
             Err(error)
         }
     }
@@ -4122,6 +4141,40 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn validation_failure_does_not_reserve_mutation_request_id() {
+        let root = setup_project();
+        let request_id = "00000000-0000-4000-8000-000000000105";
+        let mut invalid_request = request(
+            "api-test-project",
+            "task.create",
+            json!({}),
+        );
+        invalid_request.request_id = Some(request_id.into());
+        let error = execute(invalid_request, root.path()).unwrap_err();
+        assert_eq!(error.code, "invalid_request");
+
+        let store = Store::open(root.path(), None).unwrap();
+        let os_actor_id = os_actor_identity().unwrap();
+        let remaining_claims: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM api_requests
+             WHERE project_id='api-test-project' AND actor_id=?1
+               AND operation='task.create' AND request_id=?2",
+            rusqlite::params![os_actor_id, request_id],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(remaining_claims, 0);
+
+        let mut corrected_request = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"created after correcting validation"}),
+        );
+        corrected_request.request_id = Some(request_id.into());
+        let created = execute(corrected_request, root.path()).unwrap();
+        assert_eq!(created["task"]["title"], "created after correcting validation");
     }
 
     #[test]
