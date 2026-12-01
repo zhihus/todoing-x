@@ -1144,6 +1144,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     "version": 1,
                     "index": "docs/api/v1/operations.schema.json"
                 },
+                "response_schemas": {
+                    "version": 1,
+                    "index": "docs/api/v1/operation-responses.schema.json"
+                },
                 "operations": API_OPERATIONS,
                 "limits": {
                     "request_id_max_length": 128,
@@ -4082,6 +4086,14 @@ mod tests {
         assert_eq!(capabilities["api_version"], 1);
         assert_eq!(capabilities["schema_version"], 17);
         assert_eq!(capabilities["operation_schemas"]["version"], 1);
+        assert_eq!(
+            capabilities["response_schemas"]["version"],
+            1
+        );
+        assert_eq!(
+            capabilities["response_schemas"]["index"],
+            "docs/api/v1/operation-responses.schema.json"
+        );
         assert_eq!(capabilities["features"]["request_idempotency"], true);
         assert_eq!(
             capabilities["features"]["idempotency_scope"],
