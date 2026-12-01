@@ -1005,7 +1005,11 @@
           ]
         },
         "all_day": {
-          "type": "boolean"
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ]
         },
         "duration_seconds": {
           "type": [
@@ -1429,12 +1433,133 @@
       "additionalProperties": false
     },
     "ScheduleConflict": {
-      "type": "object",
-      "additionalProperties": true
+      "$ref": "#/$defs/ScheduleItem"
     },
     "ScheduleItem": {
       "type": "object",
-      "additionalProperties": true
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "event_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "series_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "timezone_id": {
+          "type": "string"
+        },
+        "all_day": {
+          "type": "boolean"
+        },
+        "start_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "due_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time_blocking": {
+          "type": "boolean"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "start_at": {
+                  "type": "string"
+                },
+                "end_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "start_at",
+                "end_at"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "task_id",
+        "event_id",
+        "occurrence_id",
+        "series_id",
+        "recurrence_id",
+        "title",
+        "timezone_id",
+        "all_day",
+        "start_at",
+        "end_at",
+        "due_at",
+        "start_date",
+        "end_date",
+        "time_blocking",
+        "busy",
+        "interval"
+      ],
+      "additionalProperties": false
     },
     "ProjectTimezoneStatus": {
       "type": [
@@ -1651,7 +1776,10 @@
           ]
         },
         "timezone_id": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "all_day": {
           "type": "boolean"
