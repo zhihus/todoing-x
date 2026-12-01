@@ -694,7 +694,8 @@ mod tests {
             "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICIID;FA;;;S-1-5-18)(A;OICIID;FA;;;S-1-1-0)";
         assert!(validate_private_windows_sddl(inherited_broad, "S-1-5-21-1", false).is_err());
 
-        let explicit_broad = "O:SYG:SYD:AI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
+        let explicit_broad =
+            "O:SYG:SYD:AI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
         assert!(validate_private_windows_sddl(explicit_broad, "S-1-5-21-1", false).is_err());
 
         let mixed_inheritance = "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
