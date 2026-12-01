@@ -518,7 +518,7 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         if fields[1].contains("ID") {
             return Err("DACL contains an inherited ACE".into());
         }
-        if fields[3].len() != 0 || fields[4].len() != 0 {
+        if !fields[3].is_empty() || !fields[4].is_empty() {
             return Err("DACL contains an object-specific ACE".into());
         }
         if !actual.insert(fields[5].to_string()) {
