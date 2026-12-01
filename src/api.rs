@@ -4866,7 +4866,8 @@ mod tests {
                 actor_id,
                 operation: "task.create".into(),
                 request_id: request_id.into(),
-                request_hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                request_hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    .into(),
                 started_at: "2026-12-01T00:00:00Z".into(),
             });
 
