@@ -540,13 +540,13 @@
           "type": "integer"
         },
         "acquired_at": {
-          "type": "string"
+          "type": "integer"
         },
         "heartbeat_at": {
-          "type": "string"
+          "type": "integer"
         },
         "expires_at": {
-          "type": "string"
+          "type": "integer"
         }
       },
       "required": [
@@ -2649,10 +2649,10 @@
       "type": "object",
       "properties": {
         "heartbeat_at": {
-          "type": "string"
+          "type": "integer"
         },
         "expires_at": {
-          "type": "string"
+          "type": "integer"
         }
       },
       "required": [
