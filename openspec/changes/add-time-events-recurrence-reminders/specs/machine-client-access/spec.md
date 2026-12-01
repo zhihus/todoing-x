@@ -276,7 +276,7 @@ The local project policy MUST assign Reader, Agent, Operator or Owner to an OS p
 
 ### Requirement: Protect local project storage with OS permissions
 
-The `.todoing` directory and all descendants MUST be protected from other local OS principals. Unix directories MUST use owner-only mode 0700 and regular files owner-only mode 0600 (owner-only executable hooks may use 0700). Windows MUST use a protected DACL granting Full Control only to the current OS SID and SYSTEM, with no inherited or additional principal ACEs. Symlinks and Windows reparse points MUST be rejected. Failure to establish or verify the security boundary MUST fail closed before opening the database or processing an API/CLI request.
+The `.todoing` directory and all descendants MUST be protected from other local OS principals. Unix directories MUST use owner-only mode 0700 and regular files owner-only mode 0600 (owner-only executable hooks may use 0700). On Windows, the private-store root MUST have a protected DACL granting Full Control only to the current OS SID and SYSTEM. A descendant MUST either have its own protected DACL with only those explicit ACEs, or inherit only those same Full Control ACEs from the protected private-store tree; an unprotected descendant MUST contain only inherited ACEs and MUST NOT add explicit grants. Broad principals and additional ACEs MUST be rejected. Symlinks and Windows reparse points MUST be rejected. Failure to establish or verify the security boundary MUST fail closed before opening the database or processing an API/CLI request.
 
 #### Scenario: Reject access by another OS principal
 
