@@ -523,12 +523,14 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         if !fields[3].is_empty() || !fields[4].is_empty() {
             return Err("DACL contains an object-specific ACE".into());
         }
-        // SDDL serializes the well-known Local System SID as the alias "SY".
-        // Normalize it before comparing the allow-list with token-derived SIDs.
-        let principal = if fields[5] == "SY" {
-            "S-1-5-18"
-        } else {
-            fields[5]
+        // Normalize well-known SDDL aliases only when they identify the exact
+        // token-derived local principal expected by this process.
+        let principal = match fields[5] {
+            "SY" => "S-1-5-18".to_string(),
+            "LA" if user_sid.rsplit_once('-').is_some_and(|(_, rid)| rid == "500") => {
+                user_sid.to_string()
+            }
+            value => value.to_string(),
         };
         if !actual.insert(principal.to_string()) {
             return Err("DACL contains a duplicate principal ACE".into());
@@ -542,10 +544,7 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str) -> Result<(), Strin
         expected = std::collections::BTreeSet::from(["S-1-5-18".to_string()]);
     }
     if count != expected.len() || actual != expected {
-        return Err(format!(
-            "DACL principals do not match: expected {:?}, found {:?}",
-            expected, actual
-        ));
+        return Err("DACL must grant Full Control only to the current OS user and SYSTEM".into());
     }
     Ok(())
 }
@@ -658,6 +657,16 @@ mod tests {
 
         let well_known_system_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;SY)";
         assert!(validate_private_windows_sddl(well_known_system_alias, "S-1-5-21-1").is_ok());
+
+        let well_known_local_admin_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)";
+        assert!(
+            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-500")
+                .is_ok()
+        );
+        assert!(
+            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-1001")
+                .is_err()
+        );
 
         let broad =
             "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
