@@ -4829,8 +4829,8 @@ mod tests {
         let request_hash = hex::encode(Sha256::digest(&canonical_request));
         let actor_key = crate::security::actor_key("api").unwrap();
         store.connection().unwrap().execute(
-            "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
-             VALUES (?1,?2,'task.temporal.set',?3,?4,'processing','2026-12-01T00:00:00Z')",
+            "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode)
+             VALUES (?1,?2,'task.temporal.set',?3,?4,'processing','2026-12-01T00:00:00Z','atomic_v1')",
             rusqlite::params!["api-test-project", actor_key, request_id, request_hash],
         ).unwrap();
 
