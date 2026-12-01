@@ -662,8 +662,12 @@ mod tests {
         assert!(validate_private_windows_sddl(well_known_system_alias, "S-1-5-21-1").is_ok());
 
         let well_known_local_admin_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)";
-        assert!(validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-500").is_ok());
-        assert!(validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-1001").is_err());
+        assert!(
+            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-500").is_ok()
+        );
+        assert!(
+            validate_private_windows_sddl(well_known_local_admin_alias, "S-1-5-21-1-1001").is_err()
+        );
 
         let broad =
             "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
