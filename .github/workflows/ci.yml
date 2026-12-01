@@ -190,17 +190,17 @@ jobs:
           const operations = JSON.parse(fs.readFileSync('docs/api/v1/operations.schema.json', 'utf8'));
           const responses = JSON.parse(fs.readFileSync('docs/api/v1/operation-responses.schema.json', 'utf8'));
           const names = operations.oneOf.map((entry) => entry.$ref.split('/').pop());
+          const responseNames = Object.keys(responses.properties ?? {});
           if (new Set(names).size !== names.length) throw new Error('Duplicate API operation schema reference');
+          if (responseNames.length !== names.length) throw new Error('Response schema registry has a different operation count');
           for (const name of names) {
-            const definition = operations.$defs[name];
-            const expected = `operation-responses.schema.json#/$defs/${name}`;
-            if (!definition || definition['x-response-schema']?.$ref !== expected) {
-              throw new Error(`Missing response schema link for ${name}`);
+            const expected = `#/$defs/${name}`;
+            if (responses.properties[name]?.$ref !== expected || !responses.$defs[name]) {
+              throw new Error(`Missing operation-specific response schema for ${name}`);
             }
-            if (!responses.$defs[name]) throw new Error(`Missing response schema definition for ${name}`);
           }
-          if (Object.keys(responses.$defs).filter((name) => names.includes(name)).length !== names.length) {
-            throw new Error('Response schema registry is incomplete');
+          if (responseNames.some((name) => !names.includes(name))) {
+            throw new Error('Response schema registry contains an unregistered operation');
           }
           console.log(`Validated ${names.length} operation-specific response schemas`);
           NODE
