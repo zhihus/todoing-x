@@ -4836,22 +4836,33 @@ mod tests {
         // A stranded reservation with no domain commit is safe to reclaim:
         // the handler promotes it to completed in the same transaction as the mutation.
         let response = execute(mutation.clone(), root.path()).unwrap();
-        let persisted: (String, String) = store.connection().unwrap().query_row(
-            "SELECT state,response_json FROM api_requests
-             WHERE project_id='api-test-project' AND actor_id=?1
-               AND operation='task.temporal.set' AND request_id=?2",
-            rusqlite::params![actor_key, request_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).unwrap();
+        let persisted: (String, String) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT state,response_json FROM api_requests
+                 WHERE project_id='api-test-project' AND actor_id=?1
+                   AND operation='task.temporal.set' AND request_id=?2",
+                rusqlite::params![actor_key, request_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
         assert_eq!(persisted.0, "completed");
-        assert_eq!(serde_json::from_str::<Value>(&persisted.1).unwrap(), response);
+        assert_eq!(
+            serde_json::from_str::<Value>(&persisted.1).unwrap(),
+            response
+        );
 
-        let history_count: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM operation_history
-             WHERE task_id=?1 AND operation='task.temporal.set'",
-            [task.id.get()],
-            |row| row.get(0),
-        ).unwrap();
+        let history_count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM operation_history
+                 WHERE task_id=?1 AND operation='task.temporal.set'",
+                [task.id.get()],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(history_count, 1);
         assert_eq!(execute(mutation, root.path()).unwrap(), response);
     }
