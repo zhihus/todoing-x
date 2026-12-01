@@ -525,9 +525,9 @@ fn validate_private_windows_sddl(sddl: &str, user_sid: &str, is_root: bool) -> R
         if protected && inherited {
             return Err("protected DACL contains an inherited ACE".into());
         }
-        if !protected && !inherited {
-            return Err("unprotected descendant DACL contains an explicit ACE".into());
-        }
+        // Unprotected descendants may contain explicit ACEs only for the same
+        // exact owner/SYSTEM allow-list enforced below. The protected root is
+        // the only inheritance source, so no broader parent grant can enter.
         if !fields[3].is_empty() || !fields[4].is_empty() {
             return Err("DACL contains an object-specific ACE".into());
         }
@@ -687,12 +687,18 @@ mod tests {
         assert!(validate_private_windows_sddl(inherited, "S-1-5-21-1", false).is_ok());
         assert!(validate_private_windows_sddl(inherited, "S-1-5-21-1", true).is_err());
 
+        let explicit_child = "O:SYG:SYD:AI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
+        assert!(validate_private_windows_sddl(explicit_child, "S-1-5-21-1", false).is_ok());
+
         let inherited_broad =
             "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICIID;FA;;;S-1-5-18)(A;OICIID;FA;;;S-1-1-0)";
         assert!(validate_private_windows_sddl(inherited_broad, "S-1-5-21-1", false).is_err());
 
+        let explicit_broad = "O:SYG:SYD:AI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
+        assert!(validate_private_windows_sddl(explicit_broad, "S-1-5-21-1", false).is_err());
+
         let mixed_inheritance = "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
-        assert!(validate_private_windows_sddl(mixed_inheritance, "S-1-5-21-1", false).is_err());
+        assert!(validate_private_windows_sddl(mixed_inheritance, "S-1-5-21-1", false).is_ok());
 
         let read_only = "O:SYG:SYD:PAI(A;OICI;FR;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
         assert!(validate_private_windows_sddl(read_only, "S-1-5-21-1", true).is_err());
