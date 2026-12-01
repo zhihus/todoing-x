@@ -721,6 +721,25 @@ const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "task.commit.finalize",
 ];
 
+// These handlers currently own one SQLite transaction around the complete
+// domain mutation and audit write. Their final API response is committed in
+// that same transaction before control returns to execute().
+const API_ATOMIC_WRITE_OPERATIONS: &[&str] = &[
+    "task.temporal.set",
+    "alarm.create",
+    "alarm.update",
+    "delivery.retry",
+    "calendar.event.create",
+    "calendar.event.update",
+    "calendar.event.cancel",
+    "recurrence.series.create",
+    "recurrence.series.expand",
+    "recurrence.series.edit.commit",
+    "recurrence.occurrence.exclude",
+    "recurrence.occurrence.override",
+    "recurrence.occurrence.status.set",
+];
+
 fn valid_mutation_request_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 36
@@ -953,13 +972,24 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     details: json!({}),
                 });
             }
-            return Err(ApiError {
-                code: "request_in_progress",
-                message: "The request was accepted earlier and has no recorded final response"
-                    .into(),
-                retryable: true,
-                details: json!({"started_at":started_at}),
-            });
+            if API_ATOMIC_WRITE_OPERATIONS.contains(&operation.as_str()) {
+                // For these handlers, the domain mutation and response transition
+                // commit together. A surviving processing row therefore proves
+                // the prior attempt did not commit and is safe to retry.
+                transaction.execute(
+                    "DELETE FROM api_requests
+                     WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
+                    rusqlite::params![request.project_id, actor_id, operation, request_id],
+                ).map_err(|error| store_error(error.into()))?;
+            } else {
+                return Err(ApiError {
+                    code: "request_in_progress",
+                    message: "The request was accepted earlier and has no recorded final response"
+                        .into(),
+                    retryable: true,
+                    details: json!({"started_at":started_at}),
+                });
+            }
         }
         transaction
             .execute(
@@ -997,7 +1027,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 details: json!({}),
             })?;
             let connection = store.connection().map_err(store_error)?;
-            connection
+            let changed = connection
                 .execute(
                     "UPDATE api_requests SET state='completed',response_json=?1,completed_at=?2
                      WHERE project_id=?3 AND actor_id=?4 AND operation=?5 AND request_id=?6 AND state='processing'",
@@ -1011,6 +1041,14 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     ],
                 )
                 .map_err(|error| store_error(error.into()))?;
+            if API_ATOMIC_WRITE_OPERATIONS.contains(&request.operation.as_str()) && changed != 0 {
+                return Err(ApiError {
+                    code: "idempotency_transaction_missing",
+                    message: "This operation did not commit its idempotency response with the domain mutation".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
+            }
             Ok(response)
         }
         Err(error) if error.code == "invalid_request" => {
