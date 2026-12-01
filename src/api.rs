@@ -4242,7 +4242,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(capabilities["api_version"], 1);
-        assert_eq!(capabilities["schema_version"], 17);
+        assert_eq!(capabilities["schema_version"], 18);
         assert_eq!(capabilities["operation_schemas"]["version"], 1);
         assert_eq!(capabilities["response_schemas"]["version"], 1);
         assert_eq!(
