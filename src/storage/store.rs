@@ -1612,7 +1612,11 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 14, recovery_summaries_schema_checksum())?;
     verify_migration_checksum(connection, 15, fallback_deliveries_schema_checksum())?;
     verify_migration_checksum(connection, 16, api_request_idempotency_schema_checksum())?;
-    verify_migration_checksum(connection, 17, api_request_operation_scope_schema_checksum())?;
+    verify_migration_checksum(
+        connection,
+        17,
+        api_request_operation_scope_schema_checksum(),
+    )?;
     verify_migration_checksum(connection, 18, api_atomic_claim_contract_schema_checksum())?;
 
     let atomic_mode_column: i64 = connection.query_row(
@@ -1621,7 +1625,9 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
         |row| row.get(0),
     )?;
     if atomic_mode_column != 1 {
-        return Err(StoreError::InvalidMetadata("api_requests.transaction_mode".into()));
+        return Err(StoreError::InvalidMetadata(
+            "api_requests.transaction_mode".into(),
+        ));
     }
     Ok(())
 }
@@ -1703,7 +1709,5 @@ fn api_request_operation_scope_schema_checksum() -> String {
 }
 
 fn api_atomic_claim_contract_schema_checksum() -> String {
-    hex::encode(Sha256::digest(
-        API_ATOMIC_CLAIM_CONTRACT_SCHEMA.as_bytes(),
-    ))
+    hex::encode(Sha256::digest(API_ATOMIC_CLAIM_CONTRACT_SCHEMA.as_bytes()))
 }
