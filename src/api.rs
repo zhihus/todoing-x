@@ -4964,6 +4964,57 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_same_request_id_creates_one_task_and_replays_one_response() {
+        let root = setup_project();
+        let root_path = root.path().to_path_buf();
+        let mutation = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"Concurrent idempotent create","body":"exactly once"}),
+        );
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let spawn = |request: Request| {
+            let path = root_path.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                execute(request, &path).unwrap()
+            })
+        };
+        let first = spawn(mutation.clone());
+        let second = spawn(mutation);
+        barrier.wait();
+        let first_response = first.join().unwrap();
+        let second_response = second.join().unwrap();
+        assert_eq!(first_response, second_response);
+
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        let connection = store.connection().unwrap();
+        let task_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='Concurrent idempotent create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let request_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests
+                 WHERE operation='task.create' AND state='completed'
+                   AND response_json IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(task_count, 1);
+        assert_eq!(request_count, 1);
+    }
+
+    #[test]
     fn request_idempotency_replays_success_and_rejects_payload_reuse() {
         let root = setup_project();
         let mut first = request(
