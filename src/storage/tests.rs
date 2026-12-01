@@ -666,8 +666,7 @@ fn schema_v17_upgrade_marks_existing_processing_claims_legacy_and_creates_backup
     let connection = Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP INDEX idx_api_requests_started_at;
-             ALTER TABLE api_requests DROP COLUMN transaction_mode;
+            "ALTER TABLE api_requests DROP COLUMN transaction_mode;
              DELETE FROM schema_migrations WHERE version=18;
              UPDATE store_metadata SET value='17' WHERE key='schema_version';",
         )
