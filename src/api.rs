@@ -4751,6 +4751,80 @@ mod tests {
     }
 
     #[test]
+    fn api_temporal_write_recovers_processing_claim_and_replays_committed_response() {
+        let root = setup_project();
+        let store = Store::open(root.path(), None).unwrap();
+        let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
+        let task = repository
+            .create(
+                NewTask {
+                    title: "Atomic API transaction".into(),
+                    status_id: StatusId::new("todo").unwrap(),
+                    outcome: None,
+                    body: String::new(),
+                    labels: Vec::new(),
+                    commit_refs: Vec::new(),
+                },
+                &ActorContext::new(ActorId::new("test-actor").unwrap()),
+            )
+            .unwrap();
+
+        let mut mutation = request(
+            "api-test-project",
+            "task.temporal.set",
+            json!({
+                "task_id": task.id.get(),
+                "start_at": "2026-12-01T10:00:00Z",
+                "due_at": "2026-12-01T11:00:00Z",
+                "timezone_id": "UTC",
+                "all_day": false,
+                "duration_seconds": 3600
+            }),
+        );
+        let request_id = "00000000-0000-4000-8000-000000000841";
+        mutation.request_id = Some(request_id.into());
+
+        let canonical_request = serde_json::to_vec(&json!({
+            "api_version": mutation.api_version,
+            "project_id": mutation.project_id,
+            "client_type": "api",
+            "operation": mutation.operation,
+            "args": mutation.args,
+            "lock_token": mutation.lock_token
+        }))
+        .unwrap();
+        let request_hash = hex::encode(Sha256::digest(&canonical_request));
+        let actor_key = crate::security::actor_key("api").unwrap();
+        store.connection().unwrap().execute(
+            "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
+             VALUES (?1,?2,'task.temporal.set',?3,?4,'processing','2026-12-01T00:00:00Z')",
+            rusqlite::params!["api-test-project", actor_key, request_id, request_hash],
+        ).unwrap();
+
+        // A stranded reservation with no domain commit is safe to reclaim:
+        // the handler promotes it to completed in the same transaction as the mutation.
+        let response = execute(mutation.clone(), root.path()).unwrap();
+        let persisted: (String, String) = store.connection().unwrap().query_row(
+            "SELECT state,response_json FROM api_requests
+             WHERE project_id='api-test-project' AND actor_id=?1
+               AND operation='task.temporal.set' AND request_id=?2",
+            rusqlite::params![actor_key, request_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(persisted.0, "completed");
+        assert_eq!(serde_json::from_str::<Value>(&persisted.1).unwrap(), response);
+
+        let history_count: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM operation_history
+             WHERE task_id=?1 AND operation='task.temporal.set'",
+            [task.id.get()],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(history_count, 1);
+        assert_eq!(execute(mutation, root.path()).unwrap(), response);
+    }
+
+    #[test]
     fn delivery_history_and_manual_retry_preserve_key_and_rotate_cycle_identity() {
         let root = setup_project();
         let event = execute(
