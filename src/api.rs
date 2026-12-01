@@ -675,10 +675,7 @@ const API_OPERATIONS: &[&str] = &[
     "task.lock.heartbeat",
     "task.lock.release",
     "task.lock.recover",
-    "task.external-ref.add",
     "task.external-ref.list",
-    "task.external-ref.remove",
-    "task.review.add",
     "task.review.list",
 ];
 
