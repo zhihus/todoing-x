@@ -7267,7 +7267,7 @@ mod tests {
         .unwrap();
         assert_eq!(second_preview["status"], "preview");
         assert_eq!(second_preview["effective_dtstart"], "2027-04-13");
-        let mut second_commit_args = second_preview_args;
+        let mut second_commit_args = second_preview_args.clone();
         second_commit_args["preview_id"] = second_preview["preview_id"].clone();
         let second_committed = execute(
             request(
