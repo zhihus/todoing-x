@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:todoing:api:v1:operation-responses",
   "title": "Todoing API v1 operation response data",
-  "description": "The response envelope does not carry the operation name. Validate its data member against the schema linked from the request operation's x-response-schema annotation.",
+  "description": "Operation-specific response data schema registry. Select the property whose key equals the operation in the originating request, then validate the transport response's data member against that property's schema. This registry is also a valid JSON Schema and its operation keys are checked against the request operation registry in CI.",
   "$defs": {
     "ExternalReference": {
       "type": "object",
@@ -3044,5 +3044,195 @@
     "task_commit_finalize": {
       "$ref": "#/$defs/TaskCommitFinalizeResult"
     }
-  }
+  },
+  "type": "object",
+  "properties": {
+    "api_capabilities": {
+      "$ref": "#/$defs/api_capabilities"
+    },
+    "store_init": {
+      "$ref": "#/$defs/store_init"
+    },
+    "store_migrate": {
+      "$ref": "#/$defs/store_migrate"
+    },
+    "store_info": {
+      "$ref": "#/$defs/store_info"
+    },
+    "store_verify": {
+      "$ref": "#/$defs/store_verify"
+    },
+    "store_snapshot": {
+      "$ref": "#/$defs/store_snapshot"
+    },
+    "store_snapshot_verify": {
+      "$ref": "#/$defs/store_snapshot_verify"
+    },
+    "store_snapshot_restore": {
+      "$ref": "#/$defs/store_snapshot_restore"
+    },
+    "task_temporal_set": {
+      "$ref": "#/$defs/task_temporal_set"
+    },
+    "alarm_create": {
+      "$ref": "#/$defs/alarm_create"
+    },
+    "alarm_update": {
+      "$ref": "#/$defs/alarm_update"
+    },
+    "alarm_get": {
+      "$ref": "#/$defs/alarm_get"
+    },
+    "alarm_list": {
+      "$ref": "#/$defs/alarm_list"
+    },
+    "delivery_history_list": {
+      "$ref": "#/$defs/delivery_history_list"
+    },
+    "delivery_retry": {
+      "$ref": "#/$defs/delivery_retry"
+    },
+    "calendar_event_create": {
+      "$ref": "#/$defs/calendar_event_create"
+    },
+    "calendar_event_update": {
+      "$ref": "#/$defs/calendar_event_update"
+    },
+    "calendar_event_get": {
+      "$ref": "#/$defs/calendar_event_get"
+    },
+    "calendar_event_list": {
+      "$ref": "#/$defs/calendar_event_list"
+    },
+    "calendar_event_cancel": {
+      "$ref": "#/$defs/calendar_event_cancel"
+    },
+    "schedule_agenda": {
+      "$ref": "#/$defs/schedule_agenda"
+    },
+    "schedule_busy": {
+      "$ref": "#/$defs/schedule_busy"
+    },
+    "schedule_overlaps": {
+      "$ref": "#/$defs/schedule_overlaps"
+    },
+    "recurrence_series_create": {
+      "$ref": "#/$defs/recurrence_series_create"
+    },
+    "recurrence_series_get": {
+      "$ref": "#/$defs/recurrence_series_get"
+    },
+    "recurrence_series_expand": {
+      "$ref": "#/$defs/recurrence_series_expand"
+    },
+    "recurrence_series_edit_preview": {
+      "$ref": "#/$defs/recurrence_series_edit_preview"
+    },
+    "recurrence_series_edit_commit": {
+      "$ref": "#/$defs/recurrence_series_edit_commit"
+    },
+    "recurrence_occurrence_exclude": {
+      "$ref": "#/$defs/recurrence_occurrence_exclude"
+    },
+    "recurrence_occurrence_override": {
+      "$ref": "#/$defs/recurrence_occurrence_override"
+    },
+    "recurrence_occurrence_status_set": {
+      "$ref": "#/$defs/recurrence_occurrence_status_set"
+    },
+    "task_create": {
+      "$ref": "#/$defs/task_create"
+    },
+    "task_list": {
+      "$ref": "#/$defs/task_list"
+    },
+    "task_get": {
+      "$ref": "#/$defs/task_get"
+    },
+    "task_archive": {
+      "$ref": "#/$defs/task_archive"
+    },
+    "task_restore": {
+      "$ref": "#/$defs/task_restore"
+    },
+    "task_update": {
+      "$ref": "#/$defs/task_update"
+    },
+    "task_status_set": {
+      "$ref": "#/$defs/task_status_set"
+    },
+    "task_complete": {
+      "$ref": "#/$defs/task_complete"
+    },
+    "task_cancel": {
+      "$ref": "#/$defs/task_cancel"
+    },
+    "task_reopen": {
+      "$ref": "#/$defs/task_reopen"
+    },
+    "task_label_add": {
+      "$ref": "#/$defs/task_label_add"
+    },
+    "task_label_remove": {
+      "$ref": "#/$defs/task_label_remove"
+    },
+    "task_commit_add": {
+      "$ref": "#/$defs/task_commit_add"
+    },
+    "task_dependency_add": {
+      "$ref": "#/$defs/task_dependency_add"
+    },
+    "task_dependency_remove": {
+      "$ref": "#/$defs/task_dependency_remove"
+    },
+    "task_dependency_list": {
+      "$ref": "#/$defs/task_dependency_list"
+    },
+    "task_history_list": {
+      "$ref": "#/$defs/task_history_list"
+    },
+    "task_version_list": {
+      "$ref": "#/$defs/task_version_list"
+    },
+    "task_version_get": {
+      "$ref": "#/$defs/task_version_get"
+    },
+    "task_version_compare": {
+      "$ref": "#/$defs/task_version_compare"
+    },
+    "task_version_approve": {
+      "$ref": "#/$defs/task_version_approve"
+    },
+    "task_lock_acquire": {
+      "$ref": "#/$defs/task_lock_acquire"
+    },
+    "task_lock_heartbeat": {
+      "$ref": "#/$defs/task_lock_heartbeat"
+    },
+    "task_lock_release": {
+      "$ref": "#/$defs/task_lock_release"
+    },
+    "task_lock_recover": {
+      "$ref": "#/$defs/task_lock_recover"
+    },
+    "task_external-ref_add": {
+      "$ref": "#/$defs/task_external-ref_add"
+    },
+    "task_external-ref_list": {
+      "$ref": "#/$defs/task_external-ref_list"
+    },
+    "task_external-ref_remove": {
+      "$ref": "#/$defs/task_external-ref_remove"
+    },
+    "task_review_add": {
+      "$ref": "#/$defs/task_review_add"
+    },
+    "task_review_list": {
+      "$ref": "#/$defs/task_review_list"
+    },
+    "task_commit_finalize": {
+      "$ref": "#/$defs/task_commit_finalize"
+    }
+  },
+  "additionalProperties": false
 }
