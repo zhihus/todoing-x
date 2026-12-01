@@ -24,7 +24,7 @@
         },
         "data": {
           "type": "object",
-          "description": "The response data object. Select its operation-specific schema using the operation from the corresponding request and the x-response-schema reference in docs/api/v1/operations.schema.json."
+          "description": "The response data object. Select its operation-specific schema from docs/api/v1/operation-responses.schema.json using the operation from the corresponding request."
         }
       },
       "additionalProperties": false
@@ -179,5 +179,5 @@
       "additionalProperties": false
     }
   ],
-  "description": "Validates the operation-neutral v1 transport envelope. For a successful response, validate data against the operation-specific schema referenced by the originating request operation's x-response-schema annotation in operations.schema.json."
+  "description": "Validates the operation-neutral v1 transport envelope. For a successful response, validate data against the operation-specific schema selected from the property with the same operation name in operation-responses.schema.json."
 }
