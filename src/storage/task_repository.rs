@@ -844,6 +844,10 @@ impl TaskRepository {
             None,
             Some(&revision),
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &result)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(result)
     }
@@ -987,6 +991,10 @@ impl TaskRepository {
             None,
             Some(&revision),
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &result)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(result)
     }
@@ -1054,6 +1062,10 @@ impl TaskRepository {
             details_json,
             None,
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &result)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(result)
     }
