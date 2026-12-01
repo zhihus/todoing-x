@@ -4849,13 +4849,25 @@ mod tests {
         .unwrap();
         let actor_id = crate::security::actor_key("api").unwrap();
         let actor = ActorContext::new(ActorId::new(actor_id.clone()).unwrap());
+        let request_id = "00000000-0000-4000-8000-000000000843";
+        store.connection().unwrap().execute(
+            "INSERT INTO api_requests(
+                project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode
+             ) VALUES (?1,?2,'task.create',?3,?4,'processing','2026-12-01T00:00:00Z','atomic_v1')",
+            rusqlite::params![
+                "api-test-project", actor_id, request_id,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+        ).unwrap();
         let repository = TaskRepository::new(store.clone(), ProjectConfig::default())
             .unwrap()
             .with_api_idempotency(ApiIdempotencyContext {
                 project_id: "api-test-project".into(),
                 actor_id,
                 operation: "task.create".into(),
-                request_id: "00000000-0000-4000-8000-000000000843".into(),
+                request_id: request_id.into(),
+                request_hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                started_at: "2026-12-01T00:00:00Z".into(),
             });
 
         let error = repository
@@ -4871,7 +4883,7 @@ mod tests {
                 &actor,
             )
             .unwrap_err();
-        assert!(matches!(error, StoreError::InvalidConfig(_)));
+        assert!(matches!(error, StoreError::ApiIdempotencyKeyReused));
 
         let connection = store.connection().unwrap();
         let task_count: i64 = connection
