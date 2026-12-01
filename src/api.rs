@@ -4772,30 +4772,45 @@ mod tests {
         ).unwrap();
 
         let response = execute(mutation.clone(), root.path()).unwrap();
-        let persisted: (String, String, String) = store.connection().unwrap().query_row(
-            "SELECT state,response_json,transaction_mode FROM api_requests
-             WHERE project_id='api-test-project' AND actor_id=?1
-               AND operation='task.create' AND request_id=?2",
-            rusqlite::params![actor_key, request_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).unwrap();
+        let persisted: (String, String, String) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT state,response_json,transaction_mode FROM api_requests
+                 WHERE project_id='api-test-project' AND actor_id=?1
+                   AND operation='task.create' AND request_id=?2",
+                rusqlite::params![actor_key, request_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
         assert_eq!(persisted.0, "completed");
         assert_eq!(persisted.2, "atomic_v1");
-        assert_eq!(serde_json::from_str::<Value>(&persisted.1).unwrap(), response);
+        assert_eq!(
+            serde_json::from_str::<Value>(&persisted.1).unwrap(),
+            response
+        );
 
-        let task_count: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM tasks WHERE title='Atomic task create'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        let history_count: i64 = store.connection().unwrap().query_row(
-            "SELECT COUNT(*) FROM operation_history
-             WHERE operation='task.create' AND task_id IN (
-                 SELECT task_id FROM tasks WHERE title='Atomic task create'
-             )",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let task_count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='Atomic task create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let history_count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM operation_history
+                 WHERE operation='task.create' AND task_id IN (
+                     SELECT task_id FROM tasks WHERE title='Atomic task create'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(task_count, 1);
         assert_eq!(history_count, 1);
         assert_eq!(execute(mutation, root.path()).unwrap(), response);
@@ -4807,7 +4822,8 @@ mod tests {
         let store = Store::open(
             root.path(),
             Some(&ProjectId::new("api-test-project").unwrap()),
-        ).unwrap();
+        )
+        .unwrap();
         let actor_id = crate::security::actor_key("api").unwrap();
         let actor = ActorContext::new(ActorId::new(actor_id.clone()).unwrap());
         let repository = TaskRepository::new(store.clone(), ProjectConfig::default())
@@ -4819,30 +4835,36 @@ mod tests {
                 request_id: "00000000-0000-4000-8000-000000000843".into(),
             });
 
-        let error = repository.create(
-            NewTask {
-                title: "Must roll back".into(),
-                status_id: StatusId::new("todo").unwrap(),
-                outcome: None,
-                body: String::new(),
-                labels: Vec::new(),
-                commit_refs: Vec::new(),
-            },
-            &actor,
-        ).unwrap_err();
+        let error = repository
+            .create(
+                NewTask {
+                    title: "Must roll back".into(),
+                    status_id: StatusId::new("todo").unwrap(),
+                    outcome: None,
+                    body: String::new(),
+                    labels: Vec::new(),
+                    commit_refs: Vec::new(),
+                },
+                &actor,
+            )
+            .unwrap_err();
         assert!(matches!(error, StoreError::InvalidConfig(_)));
 
         let connection = store.connection().unwrap();
-        let task_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM tasks WHERE title='Must roll back'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        let audit_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM operation_history WHERE operation='task.create'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let task_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='Must roll back'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let audit_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM operation_history WHERE operation='task.create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(task_count, 0);
         assert_eq!(audit_count, 0);
     }
