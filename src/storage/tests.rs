@@ -657,6 +657,62 @@ fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
 }
 
 #[test]
+fn schema_v17_upgrade_marks_existing_processing_claims_legacy_and_creates_backup() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let database = store.database_path().to_path_buf();
+    drop(store);
+
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP INDEX idx_api_requests_started_at;
+             ALTER TABLE api_requests DROP COLUMN transaction_mode;
+             DELETE FROM schema_migrations WHERE version=18;
+             UPDATE store_metadata SET value='17' WHERE key='schema_version';",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO api_requests(
+                project_id,actor_id,operation,request_id,request_hash,state,started_at
+             ) VALUES (
+                'test-project','uid:1000','task.create',
+                '00000000-0000-4000-8000-000000000188',
+                'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                'processing','2026-12-01T00:00:00Z'
+             )",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let migrated = Store::open(root.path(), None).unwrap();
+    assert_eq!(migrated.verify().unwrap().schema_version, 18);
+    let connection = migrated.connection().unwrap();
+    let transaction_mode: String = connection
+        .query_row(
+            "SELECT transaction_mode FROM api_requests
+             WHERE request_id='00000000-0000-4000-8000-000000000188'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(transaction_mode, "legacy");
+
+    let backup_found = std::fs::read_dir(root.path().join(".todoing").join("backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("pre-upgrade-v17-to-v18")
+        });
+    assert!(backup_found, "v17-to-v18 migration must create a backup");
+}
+
+#[test]
 fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
