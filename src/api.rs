@@ -4738,6 +4738,116 @@ mod tests {
     }
 
     #[test]
+    fn task_create_atomic_claim_is_recovered_and_response_replays_without_duplicate() {
+        let root = setup_project();
+        let mut mutation = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"Atomic task create","body":"created exactly once"}),
+        );
+        let request_id = "00000000-0000-4000-8000-000000000842";
+        mutation.request_id = Some(request_id.into());
+
+        let canonical_request = serde_json::to_vec(&json!({
+            "api_version": mutation.api_version,
+            "project_id": mutation.project_id,
+            "client_type": "api",
+            "operation": mutation.operation,
+            "args": mutation.args,
+            "lock_token": mutation.lock_token
+        }))
+        .unwrap();
+        let request_hash = hex::encode(Sha256::digest(&canonical_request));
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        let actor_key = crate::security::actor_key("api").unwrap();
+        store.connection().unwrap().execute(
+            "INSERT INTO api_requests(
+                project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode
+             ) VALUES (?1,?2,'task.create',?3,?4,'processing','2026-12-01T00:00:00Z','atomic_v1')",
+            rusqlite::params!["api-test-project", actor_key, request_id, request_hash],
+        ).unwrap();
+
+        let response = execute(mutation.clone(), root.path()).unwrap();
+        let persisted: (String, String, String) = store.connection().unwrap().query_row(
+            "SELECT state,response_json,transaction_mode FROM api_requests
+             WHERE project_id='api-test-project' AND actor_id=?1
+               AND operation='task.create' AND request_id=?2",
+            rusqlite::params![actor_key, request_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(persisted.0, "completed");
+        assert_eq!(persisted.2, "atomic_v1");
+        assert_eq!(serde_json::from_str::<Value>(&persisted.1).unwrap(), response);
+
+        let task_count: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM tasks WHERE title='Atomic task create'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        let history_count: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM operation_history
+             WHERE operation='task.create' AND task_id IN (
+                 SELECT task_id FROM tasks WHERE title='Atomic task create'
+             )",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(task_count, 1);
+        assert_eq!(history_count, 1);
+        assert_eq!(execute(mutation, root.path()).unwrap(), response);
+    }
+
+    #[test]
+    fn task_repository_rolls_back_create_when_atomic_response_claim_is_missing() {
+        let root = setup_project();
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        ).unwrap();
+        let actor_id = crate::security::actor_key("api").unwrap();
+        let actor = ActorContext::new(ActorId::new(actor_id.clone()).unwrap());
+        let repository = TaskRepository::new(store.clone(), ProjectConfig::default())
+            .unwrap()
+            .with_api_idempotency(ApiIdempotencyContext {
+                project_id: "api-test-project".into(),
+                actor_id,
+                operation: "task.create".into(),
+                request_id: "00000000-0000-4000-8000-000000000843".into(),
+            });
+
+        let error = repository.create(
+            NewTask {
+                title: "Must roll back".into(),
+                status_id: StatusId::new("todo").unwrap(),
+                outcome: None,
+                body: String::new(),
+                labels: Vec::new(),
+                commit_refs: Vec::new(),
+            },
+            &actor,
+        ).unwrap_err();
+        assert!(matches!(error, StoreError::InvalidConfig(_)));
+
+        let connection = store.connection().unwrap();
+        let task_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM tasks WHERE title='Must roll back'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        let audit_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM operation_history WHERE operation='task.create'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(task_count, 0);
+        assert_eq!(audit_count, 0);
+    }
+
+    #[test]
     fn request_idempotency_replays_success_and_rejects_payload_reuse() {
         let root = setup_project();
         let mut first = request(
