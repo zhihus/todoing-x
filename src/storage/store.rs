@@ -2,9 +2,7 @@ use super::StoreError;
 use super::task_repository::ApiIdempotencyContext;
 use crate::domain::ProjectId;
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{
-    Connection, OptionalExtension, TransactionBehavior, backup::Backup, params,
-};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, backup::Backup, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
