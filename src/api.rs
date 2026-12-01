@@ -5142,16 +5142,6 @@ mod tests {
         let request_id = "00000000-0000-4000-8000-000000000841";
         mutation.request_id = Some(request_id.into());
 
-        let canonical_request = serde_json::to_vec(&json!({
-            "api_version": mutation.api_version,
-            "project_id": mutation.project_id,
-            "client_type": "api",
-            "operation": mutation.operation,
-            "args": mutation.args,
-            "lock_token": mutation.lock_token
-        }))
-        .unwrap();
-        let request_hash = hex::encode(Sha256::digest(&canonical_request));
         let actor_key = crate::security::actor_key("api").unwrap();
         let claims_before: i64 = store
             .connection()
