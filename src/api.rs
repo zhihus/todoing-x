@@ -745,6 +745,8 @@ const API_ATOMIC_WRITE_OPERATIONS: &[&str] = &[
     "task.lock.heartbeat",
     "task.lock.release",
     "task.lock.recover",
+    "store.snapshot",
+    "store.snapshot.restore",
     "task.update",
     "task.label.add",
     "task.label.remove",
@@ -3114,9 +3116,15 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             if args.output_path.trim().is_empty() {
                 return Err(invalid("output_path must not be empty".into()));
             }
-            let report = store
-                .snapshot(args.output_path, args.overwrite)
-                .map_err(store_error)?;
+            let report = match idempotency_context.as_ref() {
+                Some(context) => store.snapshot_with_api_idempotency(
+                    args.output_path,
+                    args.overwrite,
+                    context,
+                ),
+                None => store.snapshot(args.output_path, args.overwrite),
+            }
+            .map_err(store_error)?;
             Ok(
                 json!({"snapshot_path": report.path, "size_bytes": report.size_bytes, "sha256": report.sha256}),
             )
@@ -3150,9 +3158,15 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             if args.snapshot_path.trim().is_empty() {
                 return Err(invalid("snapshot_path must not be empty".into()));
             }
-            let report = store
-                .restore_snapshot(args.snapshot_path, args.expected_sha256.as_deref())
-                .map_err(store_error)?;
+            let report = match idempotency_context.as_ref() {
+                Some(context) => store.restore_snapshot_with_api_idempotency(
+                    args.snapshot_path,
+                    args.expected_sha256.as_deref(),
+                    context,
+                ),
+                None => store.restore_snapshot(args.snapshot_path, args.expected_sha256.as_deref()),
+            }
+            .map_err(store_error)?;
             Ok(json!({
                 "restored": report.restored,
                 "safety_snapshot": {
