@@ -4344,6 +4344,49 @@ mod tests {
     }
 
     #[test]
+    fn mutation_request_ids_require_uuid_v4_or_v7_but_reads_do_not() {
+        let root = setup_project();
+        for request_id in [
+            None,
+            Some("not-a-uuid"),
+            Some("00000000-0000-1000-8000-000000000104"),
+        ] {
+            let mut mutation = request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"must not be created"}),
+            );
+            mutation.request_id = request_id.map(str::to_owned);
+            let error = execute(mutation, root.path()).unwrap_err();
+            assert_eq!(error.code, "invalid_request");
+
+            let store = Store::open(root.path(), None).unwrap();
+            let connection = store.connection().unwrap();
+            let claims: i64 = connection
+                .query_row("SELECT COUNT(*) FROM api_requests", [], |row| row.get(0))
+                .unwrap();
+            let tasks: i64 = connection
+                .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(claims, 0, "invalid request ID must not reserve a claim");
+            assert_eq!(tasks, 0, "invalid request ID must not mutate tasks");
+        }
+
+        let mut read = request("api-test-project", "api.capabilities", json!({}));
+        read.request_id = None;
+        let capabilities = execute(read, root.path()).unwrap();
+        assert_eq!(capabilities["api_version"], 1);
+
+        let store = Store::open(root.path(), None).unwrap();
+        let claims: i64 = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM api_requests", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(claims, 0, "read-only requests must not reserve mutation claims");
+    }
+
+    #[test]
     fn validation_failure_does_not_reserve_mutation_request_id() {
         let root = setup_project();
         let request_id = "00000000-0000-4000-8000-000000000105";
