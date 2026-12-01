@@ -1169,7 +1169,13 @@ impl TaskRepository {
             |row| row.get(0),
         )?;
         if exists {
-            drop(transaction);
+            if self.api_idempotency.is_some() {
+                let response = json!({"task": api_task_value(&transaction, &previous)?});
+                self.persist_api_response(&transaction, &response)?;
+                transaction.commit()?;
+            } else {
+                drop(transaction);
+            }
             return Ok(());
         }
 
@@ -1230,6 +1236,10 @@ impl TaskRepository {
             None,
             None,
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &updated)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -1313,6 +1323,10 @@ impl TaskRepository {
             None,
             None,
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &updated)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(())
     }
