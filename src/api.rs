@@ -1459,8 +1459,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             let recipients: Vec<Value> = args.recipients.iter()
                 .map(|recipient| json!({"recipient_key":recipient.recipient_key,"recipient_snapshot":recipient.recipient_snapshot}))
                 .collect();
-            tx.commit().map_err(|error| store_error(error.into()))?;
-            Ok(json!({
+            let response = json!({
                 "alarm_id":args.alarm_id,
                 "task_id":args.task_id,
                 "event_id":args.event_id,
@@ -1471,7 +1470,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "enabled":args.enabled,
                 "busy_policy":args.busy_policy,
                 "recipients":recipients
-            }))
+            });
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
+            tx.commit().map_err(|error| store_error(error.into()))?;
+            Ok(response)
         }
         "alarm.get" | "alarm.list" => {
             let args: AlarmQueryArgs = parse_args(request.args).map_err(invalid)?;
@@ -1621,8 +1623,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                  WHERE parent_delivery_id=?2 AND delivery_kind='fallback_notice' AND status='pending'",
                 rusqlite::params![now,args.delivery_id]
             ).map_err(|error| store_error(error.into()))?;
+            let response = json!({"delivery_id":args.delivery_id,"status":"pending","cycle_id":new_cycle,"previous_cycle_id":old_cycle,"next_attempt_at":now});
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
             tx.commit().map_err(|error| store_error(error.into()))?;
-            Ok(json!({"delivery_id":args.delivery_id,"status":"pending","cycle_id":new_cycle,"previous_cycle_id":old_cycle,"next_attempt_at":now}))
+            Ok(response)
         }
         "calendar.event.create" | "calendar.event.update" => {
             let args: EventWriteArgs = parse_args(request.args).map_err(invalid)?;
@@ -1663,8 +1667,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             tx.execute("INSERT INTO calendar_event_history(event_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,?3,?4,?5,?6)",
                 rusqlite::params![args.event_id,actor.actor_id().as_str(),operation,chrono::Utc::now().to_rfc3339(),before,after.to_string()])
                 .map_err(|e|store_error(e.into()))?;
+            let response = json!({"event":after,"warning":if conflicts.is_empty(){Value::Null}else{json!("schedule_overlap")},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()});
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
             tx.commit().map_err(|e|store_error(e.into()))?;
-            Ok(json!({"event":after,"warning":if conflicts.is_empty(){Value::Null}else{json!("schedule_overlap")},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
+            Ok(response)
         }
         "calendar.event.get" | "calendar.event.cancel" => {
             let args: EventIdArgs=parse_args(request.args).map_err(invalid)?;
@@ -1676,8 +1682,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 tx.execute("UPDATE calendar_events SET status='cancelled',updated_at=?1 WHERE event_id=?2",rusqlite::params![chrono::Utc::now().to_rfc3339(),args.event_id]).map_err(|e|store_error(e.into()))?;
                 let after: String=tx.query_row("SELECT json_object('event_id',event_id,'status',status) FROM calendar_events WHERE event_id=?1",[&args.event_id],|row|row.get(0)).map_err(|e|store_error(e.into()))?;
                 tx.execute("INSERT INTO calendar_event_history(event_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'cancelled',?3,?4,?5)",rusqlite::params![args.event_id,actor.actor_id().as_str(),chrono::Utc::now().to_rfc3339(),event,after]).map_err(|e|store_error(e.into()))?;
+                let response = json!({"event":serde_json::from_str::<Value>(&after).unwrap_or(Value::Null)});
+                persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
                 tx.commit().map_err(|e|store_error(e.into()))?;
-                Ok(json!({"event":serde_json::from_str::<Value>(&after).unwrap_or(Value::Null)}))
+                Ok(response)
             } else {
                 let participants: Vec<Value> = {
                     let mut stmt=tx.prepare("SELECT participant_id,display_label,routing_key,position FROM calendar_event_participants WHERE event_id=?1 ORDER BY position").map_err(|e|store_error(e.into()))?;
@@ -1824,10 +1832,12 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id,
                         "start_date": start_date, "end_date": end_date}));
                 }
-                transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-                return Ok(json!({"series_id": args.series_id, "all_day": true,
+                let response = json!({"series_id": args.series_id, "all_day": true,
                     "materialized_count": inserted.len(), "occurrences": inserted,
-                    "holiday_dataset_version": holiday_dataset_version}));
+                    "holiday_dataset_version": holiday_dataset_version});
+                persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
+                transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
+                return Ok(response);
             }
             let duration_seconds = args.duration_seconds.expect("validated timed duration");
             let dtstart = NaiveDateTime::parse_from_str(&args.dtstart, "%Y-%m-%dT%H:%M:%S%.f")
@@ -1887,8 +1897,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 ).map_err(|e| store_error(StoreError::from(e)))?;
                 inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id, "start_at": start_text, "end_at": end_text, "resolution": occurrence.resolution}));
             }
+            let response = json!({"series_id": args.series_id, "materialized_count": inserted.len(), "occurrences": inserted, "holiday_dataset_version": expanded.holiday_dataset_version});
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-            Ok(json!({"series_id": args.series_id, "materialized_count": inserted.len(), "occurrences": inserted, "holiday_dataset_version": expanded.holiday_dataset_version}))
+            Ok(response)
         }
         "recurrence.series.edit.preview" => {
             let args: RecurrenceSeriesEditArgs = parse_args(request.args).map_err(invalid)?;
@@ -1947,6 +1959,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             let response = apply_recurrence_series_edit(
                 &transaction, &args, &preview, actor.actor_id().as_str()
             )?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
             transaction.commit().map_err(|error| store_error(StoreError::from(error)))?;
             Ok(response)
         }
@@ -2113,10 +2126,12 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                         inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id,
                             "start_date": start_date, "end_date": end_date}));
                     }
-                    transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-                    return Ok(json!({"series_id": args.series_id, "all_day": true,
+                    let response = json!({"series_id": args.series_id, "all_day": true,
                         "materialized_count": inserted.len(), "preserved_count": preserved,
-                        "occurrences": inserted, "holiday_dataset_version": holiday_dataset_version}));
+                        "occurrences": inserted, "holiday_dataset_version": holiday_dataset_version});
+                    persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
+                    transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
+                    return Ok(response);
                 }
             }
             let range_start = DateTime::parse_from_rfc3339(&args.range_start)
@@ -2217,8 +2232,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 ).map_err(|e| store_error(StoreError::from(e)))?;
                 inserted.push(json!({"occurrence_id":occurrence_id,"recurrence_id":occurrence.recurrence_id,"start_at":start_text,"end_at":end_text}));
             }
+            let response = json!({"series_id":args.series_id,"materialized_count":inserted.len(),"preserved_count":preserved,"occurrences":inserted,"holiday_dataset_version":expanded.holiday_dataset_version});
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-            Ok(json!({"series_id":args.series_id,"materialized_count":inserted.len(),"preserved_count":preserved,"occurrences":inserted,"holiday_dataset_version":expanded.holiday_dataset_version}))
+            Ok(response)
         }
         "recurrence.occurrence.exclude" => {
             #[derive(Deserialize)]
@@ -2258,6 +2275,8 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "INSERT INTO occurrence_history(occurrence_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'excluded',?3,?4,?5)",
                 rusqlite::params![args.occurrence_id,actor.actor_id().as_str(),now,before,after.to_string()],
             ).map_err(|e| store_error(StoreError::from(e)))?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &after)?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &after)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
             Ok(after)
         }
@@ -2328,8 +2347,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "INSERT INTO occurrence_history(occurrence_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'overridden',?3,?4,?5)",
                 rusqlite::params![args.occurrence_id,actor.actor_id().as_str(),now,before,after],
             ).map_err(|e| store_error(StoreError::from(e)))?;
+            let response: Value = serde_json::from_str(&after).map_err(|e| invalid(format!("stored override JSON is invalid: {e}")))?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-            serde_json::from_str(&after).map_err(|e| invalid(format!("stored override JSON is invalid: {e}")))
+            Ok(response)
         }
         "recurrence.occurrence.status.set" => {
             #[derive(Deserialize)]
