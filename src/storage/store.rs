@@ -2,7 +2,9 @@ use super::StoreError;
 use super::task_repository::ApiIdempotencyContext;
 use crate::domain::ProjectId;
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, backup::Backup, params};
+use rusqlite::{
+    Connection, OptionalExtension, TransactionBehavior, backup::Backup, params,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -440,11 +442,7 @@ impl Store {
         crate::security::secure_project_store(&root).map_err(StoreError::InvalidConfig)?;
         let todoing_dir = root.join(".todoing");
         let database_path = todoing_dir.join("todoing.db");
-        recover_maintenance_journals(
-            &todoing_dir,
-            &database_path,
-            expected_project_id,
-        )?;
+        recover_maintenance_journals(&todoing_dir, &database_path, expected_project_id)?;
         if !database_path.is_file() {
             return Err(StoreError::NotInitialized);
         }
@@ -835,23 +833,18 @@ impl Store {
         context: &ApiIdempotencyContext,
     ) -> Result<RestoreReport, StoreError> {
         let maintenance = maintenance_dir(&self.todoing_dir);
-        let _maintenance_lock =
-            acquire_maintenance_lock(&maintenance, &maintenance_key(context))?;
+        let _maintenance_lock = acquire_maintenance_lock(&maintenance, &maintenance_key(context))?;
         if let Some(response) = read_cached_api_response(&self.database_path, context)? {
-            let restored: IntegrityReport = serde_json::from_value(
-                response
-                    .get("restored")
-                    .cloned()
-                    .ok_or_else(|| StoreError::InvalidMetadata("restore response integrity".into()))?,
-            )
-            .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
-            let safety_snapshot: SnapshotReport = serde_json::from_value(
-                response
-                    .get("safety_snapshot")
-                    .cloned()
-                    .ok_or_else(|| StoreError::InvalidMetadata("restore response safety snapshot".into()))?,
-            )
-            .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
+            let restored: IntegrityReport =
+                serde_json::from_value(response.get("restored").cloned().ok_or_else(|| {
+                    StoreError::InvalidMetadata("restore response integrity".into())
+                })?)
+                .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
+            let safety_snapshot: SnapshotReport =
+                serde_json::from_value(response.get("safety_snapshot").cloned().ok_or_else(
+                    || StoreError::InvalidMetadata("restore response safety snapshot".into()),
+                )?)
+                .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
             return Ok(RestoreReport {
                 restored,
                 safety_snapshot,
@@ -1060,8 +1053,9 @@ fn write_maintenance_journal(
     fs::create_dir_all(dir)?;
     let journal_path = dir.join(format!("{key}.json"));
     let mut temporary = NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut temporary, journal)
-        .map_err(|error| StoreError::InvalidConfig(format!("Cannot serialize maintenance journal: {error}")))?;
+    serde_json::to_writer(&mut temporary, journal).map_err(|error| {
+        StoreError::InvalidConfig(format!("Cannot serialize maintenance journal: {error}"))
+    })?;
     temporary.as_file().sync_all()?;
     temporary
         .persist_noclobber(&journal_path)
@@ -1170,11 +1164,9 @@ fn read_cached_api_response(
         Some((hash, _, _)) if hash != context.request_hash => {
             Err(StoreError::ApiIdempotencyKeyReused)
         }
-        Some((_, state, Some(json))) if state == "completed" => {
-            serde_json::from_str(&json)
-                .map(Some)
-                .map_err(|error| StoreError::InvalidMetadata(format!("stored API response: {error}")))
-        }
+        Some((_, state, Some(json))) if state == "completed" => serde_json::from_str(&json)
+            .map(Some)
+            .map_err(|error| StoreError::InvalidMetadata(format!("stored API response: {error}"))),
         Some((_, state, _)) if state == "processing" => Err(StoreError::InvalidConfig(
             "A legacy processing claim blocks this maintenance request".into(),
         )),
@@ -1303,11 +1295,16 @@ fn recover_maintenance_journals(
     let journal_paths = fs::read_dir(&dir)?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
         .collect::<Vec<_>>();
     for journal_path in journal_paths {
         let initial: MaintenanceJournal = serde_json::from_slice(&fs::read(&journal_path)?)
-            .map_err(|error| StoreError::InvalidMetadata(format!("maintenance journal: {error}")))?;
+            .map_err(|error| {
+                StoreError::InvalidMetadata(format!("maintenance journal: {error}"))
+            })?;
         let context = match &initial {
             MaintenanceJournal::Snapshot(journal) => &journal.context,
             MaintenanceJournal::Restore(journal) => &journal.context,
@@ -1323,7 +1320,9 @@ fn recover_maintenance_journals(
             continue;
         }
         let journal: MaintenanceJournal = serde_json::from_slice(&fs::read(&journal_path)?)
-            .map_err(|error| StoreError::InvalidMetadata(format!("maintenance journal: {error}")))?;
+            .map_err(|error| {
+                StoreError::InvalidMetadata(format!("maintenance journal: {error}"))
+            })?;
         let context = match &journal {
             MaintenanceJournal::Snapshot(journal) => &journal.context,
             MaintenanceJournal::Restore(journal) => &journal.context,
@@ -1338,7 +1337,10 @@ fn recover_maintenance_journals(
         }
         match journal {
             MaintenanceJournal::Snapshot(journal) => {
-                let stage_parent = journal.stage_path.parent().and_then(|path| path.canonicalize().ok());
+                let stage_parent = journal
+                    .stage_path
+                    .parent()
+                    .and_then(|path| path.canonicalize().ok());
                 let destination_parent = journal
                     .destination_path
                     .parent()
@@ -1382,11 +1384,7 @@ fn recover_maintenance_journals(
                     false
                 };
                 if valid_stage {
-                    restore_database_from_stage(
-                        &journal.stage_path,
-                        database_path,
-                        &project_id,
-                    )?;
+                    restore_database_from_stage(&journal.stage_path, database_path, &project_id)?;
                 } else {
                     rollback_database_from_safety(
                         &journal.safety_snapshot.path,
