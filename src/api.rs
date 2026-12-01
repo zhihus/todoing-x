@@ -6842,6 +6842,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bounded["status"], "needs_input");
+        assert_eq!(bounded["code"], "recurrence.result_limit_exceeded");
         assert_eq!(bounded["api_version"], 1);
         assert!(bounded["request_id"].as_str().is_some());
         assert_eq!(bounded["context"]["series_id"], "series-edit-whole");
@@ -7147,6 +7148,66 @@ mod tests {
         );
         assert_eq!(root_after_first_split["segments"][0]["segment_active"], 1);
 
+        let root_split_again = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":"series-edit-following",
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-03-28",
+                    "recurrence_rule":"DAILY;COUNT=10",
+                    "range_start":"2027-03-27",
+                    "range_end":"2027-04-25",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(root_split_again["status"], "needs_input");
+        assert_eq!(root_split_again["code"], "recurrence.segment_has_children");
+        assert_eq!(root_split_again["mutation_applied"], false);
+
+        let child_whole_edit = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":new_series_id,
+                    "scope":"series",
+                    "recurrence_rule":"WEEKLY;BYDAY=MO",
+                    "range_start":"2027-03-29",
+                    "range_end":"2027-04-25",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(child_whole_edit["status"], "needs_input");
+        assert_eq!(child_whole_edit["code"], "recurrence.segment_scope");
+
+        let derived_all_day_dtstart = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":new_series_id,
+                    "scope":"series",
+                    "recurrence_rule":"WEEKLY;BYDAY=MO",
+                    "dtstart":"2027-03-29",
+                    "range_start":"2027-03-29",
+                    "range_end":"2027-04-25",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(derived_all_day_dtstart["status"], "needs_input");
+        assert_eq!(derived_all_day_dtstart["code"], "recurrence.dtstart_derived");
+
         let second_preview_args = json!({
             "series_id":new_series_id,
             "scope":"this_and_following",
@@ -7156,6 +7217,21 @@ mod tests {
             "range_end":"2027-04-25",
             "max_results":100
         });
+        let mut boundary_before_start_args = second_preview_args.clone();
+        boundary_before_start_args["boundary_recurrence_id"] = json!("2027-03-28");
+        let boundary_before_start = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                boundary_before_start_args,
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(boundary_before_start["status"], "needs_input");
+        assert_eq!(boundary_before_start["code"], "recurrence.boundary_invalid");
+        assert_eq!(boundary_before_start["mutation_applied"], false);
+
         let mut invalid_boundary_args = second_preview_args.clone();
         invalid_boundary_args["boundary_recurrence_id"] = json!("2027-04-11");
         let invalid_boundary = execute(
@@ -7168,6 +7244,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(invalid_boundary["status"], "needs_input");
+        assert_eq!(invalid_boundary["code"], "recurrence.boundary_not_candidate");
+        assert_eq!(invalid_boundary["options"][0]["id"], "select_valid_boundary");
         assert_eq!(invalid_boundary["mutation_applied"], false);
         let second_preview = execute(
             request(
@@ -7193,6 +7271,38 @@ mod tests {
         .unwrap();
         let second_series_id = second_committed["new_series_id"].as_str().unwrap();
         assert_eq!(second_committed["effective_dtstart"], "2027-04-13");
+
+        let stale_segment_edit = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                second_preview_args.clone(),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(stale_segment_edit["status"], "needs_input");
+        assert_eq!(stale_segment_edit["code"], "recurrence.segment_not_latest");
+
+        let no_future_candidate = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":second_series_id,
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-04-15",
+                    "recurrence_rule":"MONTHLY;BYMONTHDAY=31",
+                    "range_start":"2027-04-13",
+                    "range_end":"2027-04-25",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(no_future_candidate["status"], "needs_input");
+        assert_eq!(no_future_candidate["code"], "recurrence.no_future_candidate");
 
         let root_after_second_split = execute(
             request(
@@ -7288,6 +7398,7 @@ mod tests {
         let inactive_request_id = inactive_request.request_id.clone().unwrap();
         let inactive_expand = execute(inactive_request, root.path()).unwrap();
         assert_eq!(inactive_expand["status"], "needs_input");
+        assert_eq!(inactive_expand["code"], "recurrence.segment_inactive");
         assert_eq!(inactive_expand["api_version"], 1);
         assert_eq!(inactive_expand["request_id"], inactive_request_id);
         assert_eq!(inactive_expand["context"]["series_id"], new_series_id);
@@ -7379,6 +7490,26 @@ mod tests {
         .unwrap();
         assert_eq!(created["materialized_count"], 1);
 
+        let boundary_mismatch = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":"series-edit-dst",
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-03-28T03:30:00",
+                    "recurrence_rule":"DAILY;COUNT=4",
+                    "range_start":"2027-03-27T00:00:00+01:00",
+                    "range_end":"2027-04-02T00:00:00+02:00",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(boundary_mismatch["status"], "needs_input");
+        assert_eq!(boundary_mismatch["code"], "recurrence.boundary_mismatch");
+
         let preview_args = json!({
             "series_id":"series-edit-dst",
             "scope":"series",
@@ -7399,6 +7530,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bounded["status"], "needs_input");
+        assert_eq!(bounded["code"], "recurrence.result_limit_exceeded");
         assert_eq!(bounded["mutation_applied"], false);
 
         let preview = execute(
@@ -7427,6 +7559,94 @@ mod tests {
             resolved_instant.format("%Y-%m-%dT%H:%M:%S").to_string(),
             "2027-03-28T01:30:00"
         );
+        let expanded_for_collision = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.expand",
+                json!({
+                    "series_id":"series-edit-dst",
+                    "range_start":"2027-03-27T00:00:00+01:00",
+                    "range_end":"2027-03-30T00:00:00+02:00",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(expanded_for_collision["materialized_count"], 2);
+
+        let identity_collision = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":"series-edit-dst",
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-03-28T02:30:00",
+                    "recurrence_rule":"DAILY;COUNT=3",
+                    "dtstart":"2027-03-29T03:30:00",
+                    "range_start":"2027-03-27T00:00:00+01:00",
+                    "range_end":"2027-04-01T00:00:00+02:00",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(identity_collision["status"], "needs_input");
+        assert_eq!(identity_collision["code"], "recurrence.identity_collision");
+
+        let fold_task = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"DST fold series"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let fold_task_id = fold_task["task"]["id"].as_i64().unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "recurrence.series.create",
+                json!({
+                    "series_id":"series-edit-fold",
+                    "task_id":fold_task_id,
+                    "recurrence_rule":"DAILY;COUNT=4",
+                    "timezone_id":"Europe/Brussels",
+                    "dtstart":"2027-10-29T01:30:00",
+                    "duration_seconds":3600,
+                    "range_start":"2027-10-29T00:00:00+02:00",
+                    "range_end":"2027-10-30T00:00:00+02:00"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let fold_resolution = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":"series-edit-fold",
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-10-30T01:30:00",
+                    "recurrence_rule":"DAILY;COUNT=3",
+                    "dtstart":"2027-10-31T02:30:00",
+                    "range_start":"2027-10-29T00:00:00+02:00",
+                    "range_end":"2027-11-03T00:00:00+01:00",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        // Ambiguous local times resolve to the first occurrence by policy, so
+        // this request must remain a preview rather than asking for input.
+        assert_eq!(fold_resolution["status"], "preview");
+        assert_eq!(fold_resolution["mutation_applied"], false);
+
         let after_preview = execute(
             request(
                 "api-test-project",
@@ -7436,7 +7656,7 @@ mod tests {
             root.path(),
         )
         .unwrap();
-        assert_eq!(after_preview["occurrences"].as_array().unwrap().len(), 1);
+        assert_eq!(after_preview["occurrences"].as_array().unwrap().len(), 3);
     }
 
     #[test]
