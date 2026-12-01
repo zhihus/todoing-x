@@ -485,11 +485,7 @@ ConvertTo-Json -InputObject $rows -Compress -Depth 3
 }
 
 #[cfg(any(windows, test))]
-fn validate_private_windows_sddl(
-    sddl: &str,
-    user_sid: &str,
-    is_root: bool,
-) -> Result<(), String> {
+fn validate_private_windows_sddl(sddl: &str, user_sid: &str, is_root: bool) -> Result<(), String> {
     let dacl_start = sddl
         .find("D:")
         .ok_or_else(|| "security descriptor has no DACL".to_string())?;
@@ -687,24 +683,16 @@ mod tests {
             "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-1-0)";
         assert!(validate_private_windows_sddl(broad, "S-1-5-21-1", true).is_err());
 
-        let inherited =
-            "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICIID;FA;;;S-1-5-18)";
-        assert!(
-            validate_private_windows_sddl(inherited, "S-1-5-21-1", false).is_ok()
-        );
+        let inherited = "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICIID;FA;;;S-1-5-18)";
+        assert!(validate_private_windows_sddl(inherited, "S-1-5-21-1", false).is_ok());
         assert!(validate_private_windows_sddl(inherited, "S-1-5-21-1", true).is_err());
 
         let inherited_broad =
             "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICIID;FA;;;S-1-5-18)(A;OICIID;FA;;;S-1-1-0)";
-        assert!(
-            validate_private_windows_sddl(inherited_broad, "S-1-5-21-1", false).is_err()
-        );
+        assert!(validate_private_windows_sddl(inherited_broad, "S-1-5-21-1", false).is_err());
 
-        let mixed_inheritance =
-            "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
-        assert!(
-            validate_private_windows_sddl(mixed_inheritance, "S-1-5-21-1", false).is_err()
-        );
+        let mixed_inheritance = "O:SYG:SYD:AI(A;OICIID;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
+        assert!(validate_private_windows_sddl(mixed_inheritance, "S-1-5-21-1", false).is_err());
 
         let read_only = "O:SYG:SYD:PAI(A;OICI;FR;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
         assert!(validate_private_windows_sddl(read_only, "S-1-5-21-1", true).is_err());
