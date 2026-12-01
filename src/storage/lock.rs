@@ -135,12 +135,7 @@ impl TaskLockService {
         transaction: &Transaction<'_>,
         response: &serde_json::Value,
     ) -> Result<(), StoreError> {
-        if let Some(context) = &self.api_idempotency
-            && matches!(
-                context.operation.as_str(),
-                "task.lock.heartbeat" | "task.lock.release"
-            )
-        {
+        if let Some(context) = &self.api_idempotency {
             context.persist_in_transaction(transaction, response)?;
         }
         Ok(())
