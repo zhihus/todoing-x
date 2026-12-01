@@ -1087,6 +1087,8 @@ fn fail_store(json_output: bool, error: StoreError) -> ! {
         StoreError::AlreadyExists(_) => ("invalid_request", 2, false),
         StoreError::NotInitialized => ("migration_conflict", 6, false),
         StoreError::InvalidTask(_) => ("invalid_request", 2, false),
+        StoreError::ApiIdempotencyReplay => ("idempotency_replay", 5, true),
+        StoreError::ApiIdempotencyKeyReused => ("idempotency_key_reused", 2, false),
         StoreError::HistoryRecordFailed(_) => ("history_record_failed", 5, false),
         StoreError::IntegrityCheckFailed(_)
         | StoreError::ForeignKeyViolations(_)
