@@ -27,7 +27,7 @@ pub struct Task {
     pub dependencies: Vec<TaskId>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ApiIdempotencyContext {
     pub project_id: String,
     pub actor_id: String,
