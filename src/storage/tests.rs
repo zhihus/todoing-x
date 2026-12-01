@@ -198,7 +198,7 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
          ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
          DROP TABLE api_requests;
          DROP TABLE api_requests_legacy_v16;
-         DELETE FROM schema_migrations WHERE version IN (12,13,14,15,16,17);
+         DELETE FROM schema_migrations WHERE version IN (12,13,14,15,16,17,18);
          UPDATE store_metadata SET value='11' WHERE key='schema_version';",
         )
         .unwrap();
@@ -562,14 +562,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '18' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '19' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(18))
+        Err(StoreError::UnsupportedSchemaVersion(19))
     ));
 }
 
@@ -604,7 +604,7 @@ fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
         .execute_batch(
             "DROP TABLE api_requests;
              DROP TABLE api_requests_legacy_v16;
-             DELETE FROM schema_migrations WHERE version=17;
+             DELETE FROM schema_migrations WHERE version IN (17,18);
              UPDATE store_metadata SET value='16' WHERE key='schema_version';",
         )
         .unwrap();
@@ -720,7 +720,7 @@ fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
         .execute_batch(
             "DROP TABLE api_requests;
              DROP TABLE api_requests_legacy_v16;
-             DELETE FROM schema_migrations WHERE version IN (16,17);
+             DELETE FROM schema_migrations WHERE version IN (16,17,18);
              UPDATE store_metadata SET value='15' WHERE key='schema_version';",
         )
         .unwrap();
