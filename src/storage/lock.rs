@@ -142,7 +142,8 @@ impl TaskLockService {
     }
 
     /// Reconstructs a current lock grant from the bearer token supplied by the API client.
-    /// The token is compared against the persisted hash and is never stored in SQLite.
+    /// The task_locks table stores only the token hash; API idempotency may cache the grant
+    /// response in the owner-only project store so a same-request retry can replay it.
     pub fn grant_from_token(&self, task_id: TaskId, token: &str) -> Result<LockGrant, StoreError> {
         let connection = self.store.connection()?;
         let record = load_lock(&connection, task_id)?.ok_or(StoreError::StaleLock)?;
