@@ -1054,8 +1054,22 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     match execute_once(request, root) {
         Ok(response) => {
             if response.get("status").and_then(Value::as_str) == Some("needs_input") {
-                let response = normalize_needs_input_response(response, Some(request_id.clone()));
-                if atomic_request {
+                if !atomic_request {
+                    let mut connection = store.connection().map_err(store_error)?;
+                    let transaction = connection
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .map_err(|error| store_error(error.into()))?;
+                    transaction.execute(
+                        "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
+                        rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
+                    ).map_err(|error| store_error(error.into()))?;
+                    transaction
+                        .commit()
+                        .map_err(|error| store_error(error.into()))?;
+                }
+                return Ok(normalize_needs_input_response(response, Some(request_id)));
+            }
+            if atomic_request {
                     let mut connection = store.connection().map_err(store_error)?;
                     let transaction = connection
                         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -2063,8 +2077,17 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                             details: json!({"mutation_applied": false}),
                         });
                     }
-                    return serde_json::from_str(&response)
-                        .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")));
+                    let replay: Value = serde_json::from_str(&response)
+                        .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")))?;
+                    persist_api_response_in_transaction(
+                        &transaction,
+                        idempotency_context.as_ref(),
+                        &replay,
+                    )?;
+                    transaction
+                        .commit()
+                        .map_err(|error| store_error(StoreError::from(error)))?;
+                    return Ok(replay);
                 }
             }
             let preview = recurrence_series_edit_preview(&transaction, root, &args)?;
