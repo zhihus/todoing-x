@@ -1,8 +1,10 @@
 use super::StoreError;
+use super::task_repository::ApiIdempotencyContext;
 use crate::domain::ProjectId;
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, backup::Backup, params};
-use serde::Serialize;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, backup::Backup, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -161,7 +163,7 @@ pub struct IntegrityReport {
     pub schema_version: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotReport {
     pub path: PathBuf,
     pub size_bytes: u64,
@@ -176,7 +178,7 @@ pub struct SnapshotVerificationReport {
     pub integrity: IntegrityReport,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoreReport {
     pub restored: IntegrityReport,
     pub safety_snapshot: SnapshotReport,
