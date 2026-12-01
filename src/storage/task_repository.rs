@@ -1923,10 +1923,12 @@ impl TaskRepository {
                         "task.external-ref.add",
                         &json!({"reference_id": reference_id, "no_op": true}).to_string(),
                     )?;
-                    tx.commit()?;
-                    return Ok(json!({"reference_id": reference_id, "task_id": task_id,
+                    let response = json!({"reference_id": reference_id, "task_id": task_id,
                         "namespace": namespace.trim(), "value": value.trim(),
-                        "relation": relation.trim(), "scope": scope, "no_op": true}));
+                        "relation": relation.trim(), "scope": scope, "no_op": true});
+                    self.persist_api_response(&tx, &response)?;
+                    tx.commit()?;
+                    return Ok(response);
                 }
                 return Err(StoreError::InvalidTask("external_ref_conflict".into()));
             }
@@ -1946,10 +1948,12 @@ impl TaskRepository {
             params![reference_id, task_id.get(), namespace.trim(), value.trim(), relation.trim(), scope, now],
         )?;
         record_extension_change(&tx, task_id, actor, "task.external-ref.add", &before, &now)?;
-        tx.commit()?;
-        Ok(json!({"reference_id": reference_id, "task_id": task_id,
+        let response = json!({"reference_id": reference_id, "task_id": task_id,
             "namespace": namespace.trim(), "value": value.trim(),
-            "relation": relation.trim(), "scope": scope, "no_op": false}))
+            "relation": relation.trim(), "scope": scope, "no_op": false});
+        self.persist_api_response(&tx, &response)?;
+        tx.commit()?;
+        Ok(response)
     }
 
     pub fn external_reference_list(
@@ -2007,8 +2011,10 @@ impl TaskRepository {
                 "task.external-ref.remove",
                 &json!({"reference_id": reference_id, "no_op": true}).to_string(),
             )?;
+            let response = json!({"reference_id": reference_id, "no_op": true});
+            self.persist_api_response(&tx, &response)?;
             tx.commit()?;
-            return Ok(json!({"reference_id": reference_id, "no_op": true}));
+            return Ok(response);
         }
         let now = now_string();
         let before = snapshot_json(&tx, &task)?;
@@ -2025,8 +2031,10 @@ impl TaskRepository {
             &before,
             &now,
         )?;
+        let response = json!({"reference_id": reference_id, "no_op": false});
+        self.persist_api_response(&tx, &response)?;
         tx.commit()?;
-        Ok(json!({"reference_id": reference_id, "no_op": false}))
+        Ok(response)
     }
 
     // Private helper called only by review_add; a struct would add no reuse benefit.
@@ -2089,13 +2097,13 @@ impl TaskRepository {
                     params![task_id.get()],
                     |row| row.get(0),
                 )?;
-                tx.commit()?;
-                return Ok(
-                    json!({"review_id": review_id, "task_id": task_id, "reviewed_version_no": version_no,
+                let response = json!({"review_id": review_id, "task_id": task_id, "reviewed_version_no": version_no,
                     "task_version_no": task_version_no, "revision_count": revision_count,
                     "reviewer": reviewer.trim(), "outcome": outcome, "comments": comments,
-                    "actor_id": a, "created_at": created_at, "no_op": true}),
-                );
+                    "actor_id": a, "created_at": created_at, "no_op": true});
+                self.persist_api_response(&tx, &response)?;
+                tx.commit()?;
+                return Ok(response);
             }
             return Err(StoreError::InvalidTask("review_id_conflict".into()));
         }
@@ -2128,13 +2136,13 @@ impl TaskRepository {
             params![task_id.get()],
             |row| row.get(0),
         )?;
-        tx.commit()?;
-        Ok(
-            json!({"review_id": review_id, "task_id": task_id, "reviewed_version_no": version_no,
+        let response = json!({"review_id": review_id, "task_id": task_id, "reviewed_version_no": version_no,
             "task_version_no": task_version_no, "revision_count": revision_count,
             "reviewer": reviewer.trim(), "outcome": outcome, "comments": comments,
-            "actor_id": actor.actor_id().as_str(), "created_at": now, "no_op": false}),
-        )
+            "actor_id": actor.actor_id().as_str(), "created_at": now, "no_op": false});
+        self.persist_api_response(&tx, &response)?;
+        tx.commit()?;
+        Ok(response)
     }
 
     pub fn review_list(
@@ -2214,9 +2222,11 @@ impl TaskRepository {
                 params![task_id.get()],
                 |row| row.get(0),
             )?;
+            let response = json!({"task_id": task_id, "final_commit_sha": sha,
+                "task_version_no": task_version_no, "no_op": true});
+            self.persist_api_response(&tx, &response)?;
             tx.commit()?;
-            return Ok(json!({"task_id": task_id, "final_commit_sha": sha,
-                "task_version_no": task_version_no, "no_op": true}));
+            return Ok(response);
         }
         if task.outcome.is_some() {
             return Err(StoreError::TaskTerminal);
@@ -2247,9 +2257,11 @@ impl TaskRepository {
         )?;
         record_extension_change(&tx, task_id, actor, "task.commit.finalize", &before, &now)?;
         let task_version_no = next_version_no(&tx, task_id)? - 1;
+        let response = json!({"task_id": task_id, "final_commit_sha": sha,
+            "task_version_no": task_version_no, "no_op": false});
+        self.persist_api_response(&tx, &response)?;
         tx.commit()?;
-        Ok(json!({"task_id": task_id, "final_commit_sha": sha,
-            "task_version_no": task_version_no, "no_op": false}))
+        Ok(response)
     }
 
     pub fn extension_metadata(&self, task_id: TaskId) -> Result<Value, StoreError> {
