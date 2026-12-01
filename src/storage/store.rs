@@ -374,6 +374,15 @@ impl Store {
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (17, ?1, ?2)",
             params![api_request_operation_scope_schema_checksum(), created_at],
         )?;
+        connection.execute_batch(API_ATOMIC_CLAIM_CONTRACT_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '18' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (18, ?1, ?2)",
+            params![api_atomic_claim_contract_schema_checksum(), created_at],
+        )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
 
