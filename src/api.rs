@@ -1070,51 +1070,6 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 return Ok(normalize_needs_input_response(response, Some(request_id)));
             }
             if atomic_request {
-                    let mut connection = store.connection().map_err(store_error)?;
-                    let transaction = connection
-                        .transaction_with_behavior(TransactionBehavior::Immediate)
-                        .map_err(|error| store_error(error.into()))?;
-                    match idempotency_context.persist_in_transaction(&transaction, &response) {
-                        Ok(()) => {
-                            transaction
-                                .commit()
-                                .map_err(|error| store_error(error.into()))?;
-                        }
-                        Err(StoreError::ApiIdempotencyReplay) => {
-                            drop(transaction);
-                            return replay_completed_api_response(
-                                &store,
-                                project_id.as_str(),
-                                &actor_id,
-                                &operation,
-                                &request_id,
-                                &request_hash,
-                            )?
-                            .ok_or_else(|| ApiError {
-                                code: "idempotency_replay_missing",
-                                message: "Concurrent needs_input response was not persisted".into(),
-                                retryable: false,
-                                details: json!({}),
-                            });
-                        }
-                        Err(error) => return Err(store_error(error)),
-                    }
-                } else {
-                    let mut connection = store.connection().map_err(store_error)?;
-                    let transaction = connection
-                        .transaction_with_behavior(TransactionBehavior::Immediate)
-                        .map_err(|error| store_error(error.into()))?;
-                    transaction.execute(
-                        "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
-                        rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
-                    ).map_err(|error| store_error(error.into()))?;
-                    transaction
-                        .commit()
-                        .map_err(|error| store_error(error.into()))?;
-                }
-                return Ok(response);
-            }
-            if atomic_request {
                 return replay_completed_api_response(
                     &store,
                     project_id.as_str(),
