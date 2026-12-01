@@ -829,6 +829,54 @@ fn normalize_needs_input_response(mut data: Value, request_id: Option<String>) -
     data
 }
 
+fn replay_completed_api_response(
+    store: &Store,
+    project_id: &str,
+    actor_id: &str,
+    operation: &str,
+    request_id: &str,
+    request_hash: &str,
+) -> Result<Option<Value>, ApiError> {
+    let connection = store.connection().map_err(store_error)?;
+    let existing: Option<(String, String, Option<String>)> = connection
+        .query_row(
+            "SELECT request_hash,state,response_json FROM api_requests
+             WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+            rusqlite::params![project_id, actor_id, operation, request_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|error| store_error(error.into()))?;
+    let Some((stored_hash, state, response_json)) = existing else {
+        return Ok(None);
+    };
+    if stored_hash != request_hash {
+        return Err(ApiError {
+            code: "idempotency_key_reused",
+            message: "request_id was already used with a different request payload".into(),
+            retryable: false,
+            details: json!({}),
+        });
+    }
+    if state != "completed" {
+        return Ok(None);
+    }
+    let response = response_json.ok_or_else(|| ApiError {
+        code: "store_corrupt",
+        message: "Completed API request has no stored response".into(),
+        retryable: false,
+        details: json!({}),
+    })?;
+    serde_json::from_str(&response)
+        .map(Some)
+        .map_err(|error| ApiError {
+            code: "store_corrupt",
+            message: format!("Stored API response is invalid JSON: {error}"),
+            retryable: false,
+            details: json!({}),
+        })
+}
+
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if request.operation != "store.init" {
         let secured = if request.operation == "store.migrate" {
@@ -1058,28 +1106,38 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             }
             Ok(response)
         }
-        Err(error) if error.code == "invalid_request" => {
-            // Argument and domain validation failures occur before a mutation.
-            // They must not burn the caller's idempotency key.
-            let mut connection = store.connection().map_err(store_error)?;
-            let transaction = connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|error| store_error(error.into()))?;
-            transaction
-                .execute(
-                    "DELETE FROM api_requests
-                     WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
-                    rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
-                )
-                .map_err(|error| store_error(error.into()))?;
-            transaction
-                .commit()
-                .map_err(|error| store_error(error.into()))?;
-            Err(error)
-        }
         Err(error) => {
-            // For non-validation failures, keep the claim: a handler may have
-            // committed a side effect before returning the error. Replaying could duplicate it.
+            if atomic_request
+                && let Some(response) = replay_completed_api_response(
+                    &store,
+                    project_id.as_str(),
+                    &actor_id,
+                    &operation,
+                    &request_id,
+                    &request_hash,
+                )?
+            {
+                return Ok(response);
+            }
+            if error.code == "invalid_request" {
+                // Validation failed before a domain mutation; release a preclaim
+                // so the caller can correct the request and retry with this key.
+                let mut connection = store.connection().map_err(store_error)?;
+                let transaction = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|error| store_error(error.into()))?;
+                transaction
+                    .execute(
+                        "DELETE FROM api_requests
+                         WHERE project_id=?1 AND actor_id=?2 AND operation=?3
+                           AND request_id=?4 AND state='processing'",
+                        rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
+                    )
+                    .map_err(|error| store_error(error.into()))?;
+                transaction
+                    .commit()
+                    .map_err(|error| store_error(error.into()))?;
+            }
             Err(error)
         }
     }
