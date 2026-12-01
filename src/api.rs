@@ -4119,6 +4119,10 @@ mod tests {
     fn per_operation_request_schemas_cover_the_complete_api_registry() {
         let schema: Value =
             serde_json::from_str(include_str!("../docs/api/v1/operations.schema.json")).unwrap();
+        let response_schemas: Value = serde_json::from_str(include_str!(
+            "../docs/api/v1/operation-responses.schema.json"
+        ))
+        .unwrap();
         assert_eq!(
             schema["oneOf"].as_array().unwrap().len(),
             API_OPERATIONS.len()
@@ -4128,6 +4132,14 @@ mod tests {
             let definition = schema["$defs"]
                 .get(&key)
                 .expect("operation schema is missing");
+            assert_eq!(
+                definition["x-response-schema"]["$ref"],
+                format!("operation-responses.schema.json#/$defs/{key}")
+            );
+            assert!(
+                response_schemas["$defs"].get(&key).is_some(),
+                "operation response schema is missing for {operation}"
+            );
             assert_eq!(definition["properties"]["operation"]["const"], *operation);
             let required = definition["required"].as_array().unwrap();
             assert!(required.iter().any(|field| field == "args"));
