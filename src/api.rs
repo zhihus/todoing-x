@@ -4383,7 +4383,10 @@ mod tests {
             .unwrap()
             .query_row("SELECT COUNT(*) FROM api_requests", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(claims, 0, "read-only requests must not reserve mutation claims");
+        assert_eq!(
+            claims, 0,
+            "read-only requests must not reserve mutation claims"
+        );
     }
 
     #[test]
