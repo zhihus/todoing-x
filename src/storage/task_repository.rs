@@ -360,7 +360,11 @@ impl TaskRepository {
             None,
             None,
         )?;
-        if self.api_idempotency.as_ref().is_some_and(|context| context.operation == "task.create") {
+        if self
+            .api_idempotency
+            .as_ref()
+            .is_some_and(|context| context.operation == "task.create")
+        {
             let event_id: Option<i64> = transaction.query_row(
                 "SELECT event_id FROM operation_history WHERE task_id=?1 AND operation='task.create' ORDER BY event_id DESC LIMIT 1",
                 params![id.get()],
