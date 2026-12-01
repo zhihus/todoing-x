@@ -184,6 +184,32 @@ pub struct RestoreReport {
     pub safety_snapshot: SnapshotReport,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "journal", rename_all = "snake_case")]
+enum MaintenanceJournal {
+    Snapshot(SnapshotJournal),
+    Restore(RestoreJournal),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct SnapshotJournal {
+    context: ApiIdempotencyContext,
+    stage_path: PathBuf,
+    destination_path: PathBuf,
+    overwrite: bool,
+    stage_sha256: String,
+    response: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RestoreJournal {
+    context: ApiIdempotencyContext,
+    stage_path: PathBuf,
+    stage_sha256: String,
+    safety_snapshot: SnapshotReport,
+    response: Value,
+}
+
 #[derive(Clone, Debug)]
 pub struct Store {
     root: PathBuf,
@@ -414,6 +440,11 @@ impl Store {
         crate::security::secure_project_store(&root).map_err(StoreError::InvalidConfig)?;
         let todoing_dir = root.join(".todoing");
         let database_path = todoing_dir.join("todoing.db");
+        recover_maintenance_journals(
+            &todoing_dir,
+            &database_path,
+            expected_project_id,
+        )?;
         if !database_path.is_file() {
             return Err(StoreError::NotInitialized);
         }
