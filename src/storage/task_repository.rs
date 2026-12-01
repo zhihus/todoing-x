@@ -51,7 +51,12 @@ impl ApiIdempotencyContext {
             .query_row(
                 "SELECT request_hash,state,transaction_mode FROM api_requests
                  WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
-                params![self.project_id,self.actor_id,self.operation,self.request_id],
+                params![
+                    self.project_id,
+                    self.actor_id,
+                    self.operation,
+                    self.request_id
+                ],
                 |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
             )
             .optional()?;
@@ -73,8 +78,14 @@ impl ApiIdempotencyContext {
                      SET state='completed',response_json=?1,completed_at=?2
                      WHERE project_id=?3 AND actor_id=?4 AND operation=?5
                        AND request_id=?6 AND state='processing' AND transaction_mode='atomic_v1'",
-                    params![response_json,completed_at,self.project_id,self.actor_id,
-                        self.operation,self.request_id],
+                    params![
+                        response_json,
+                        completed_at,
+                        self.project_id,
+                        self.actor_id,
+                        self.operation,
+                        self.request_id
+                    ],
                 )?;
                 if changed != 1 {
                     return Err(StoreError::ApiIdempotencyReplay);
@@ -86,8 +97,16 @@ impl ApiIdempotencyContext {
                         project_id,actor_id,operation,request_id,request_hash,state,
                         response_json,started_at,completed_at,transaction_mode
                      ) VALUES (?1,?2,?3,?4,?5,'completed',?6,?7,?8,'atomic_v1')",
-                    params![self.project_id,self.actor_id,self.operation,self.request_id,
-                        self.request_hash,response_json,self.started_at,completed_at],
+                    params![
+                        self.project_id,
+                        self.actor_id,
+                        self.operation,
+                        self.request_id,
+                        self.request_hash,
+                        response_json,
+                        self.started_at,
+                        completed_at
+                    ],
                 )?;
             }
         }
