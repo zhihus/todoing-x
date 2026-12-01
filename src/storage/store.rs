@@ -156,7 +156,7 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("trigger", "delivery_attempts_no_delete"),
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrityReport {
     pub integrity_check: String,
     pub foreign_key_violations: usize,
@@ -1202,7 +1202,10 @@ fn persist_journal_response(
     let mut connection = connect(database_path)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     match context.persist_in_transaction(&transaction, response) {
-        Ok(()) => transaction.commit()?,
+        Ok(()) => {
+            transaction.commit()?;
+            Ok(())
+        }
         Err(StoreError::ApiIdempotencyReplay) => {
             let existing: Option<(String, String, Option<String>)> = transaction
                 .query_row(
