@@ -828,6 +828,167 @@ impl Store {
         })
     }
 
+    pub fn restore_snapshot_with_api_idempotency(
+        &self,
+        snapshot_path: impl AsRef<Path>,
+        expected_sha256: Option<&str>,
+        context: &ApiIdempotencyContext,
+    ) -> Result<RestoreReport, StoreError> {
+        let maintenance = maintenance_dir(&self.todoing_dir);
+        let _maintenance_lock =
+            acquire_maintenance_lock(&maintenance, &maintenance_key(context))?;
+        if let Some(response) = read_cached_api_response(&self.database_path, context)? {
+            let restored: IntegrityReport = serde_json::from_value(
+                response
+                    .get("restored")
+                    .cloned()
+                    .ok_or_else(|| StoreError::InvalidMetadata("restore response integrity".into()))?,
+            )
+            .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
+            let safety_snapshot: SnapshotReport = serde_json::from_value(
+                response
+                    .get("safety_snapshot")
+                    .cloned()
+                    .ok_or_else(|| StoreError::InvalidMetadata("restore response safety snapshot".into()))?,
+            )
+            .map_err(|error| StoreError::InvalidMetadata(error.to_string()))?;
+            return Ok(RestoreReport {
+                restored,
+                safety_snapshot,
+            });
+        }
+
+        let source_path = resolve_store_path(&self.root, snapshot_path.as_ref())?;
+        let active_database = self.database_path.canonicalize()?;
+        if source_path == active_database {
+            return Err(StoreError::InvalidTask(
+                "Restore source must differ from the active database".into(),
+            ));
+        }
+
+        let source = Connection::open(&source_path)?;
+        source.busy_timeout(BUSY_TIMEOUT)?;
+        source.execute_batch("PRAGMA locking_mode = EXCLUSIVE;")?;
+        verify_connection(&source, &self.project_id)?;
+        let (_, source_sha256) = file_digest(&source_path)?;
+        if let Some(expected) = expected_sha256
+            && (!expected.eq_ignore_ascii_case(&source_sha256)
+                || expected.len() != 64
+                || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            return Err(StoreError::InvalidTask("snapshot_checksum_mismatch".into()));
+        }
+
+        let mut target = self.connection()?;
+        target.execute_batch("PRAGMA locking_mode = EXCLUSIVE;")?;
+        let active_locks: i64 = target.query_row(
+            "SELECT COUNT(*) FROM task_locks WHERE state = 'active'",
+            [],
+            |row| row.get(0),
+        )?;
+        if active_locks > 0 {
+            return Err(StoreError::TaskLocked);
+        }
+
+        let backup_dir = self.todoing_dir.join("backups");
+        fs::create_dir_all(&backup_dir)?;
+        let backup_name = format!(
+            "pre-restore-{}-{}.db",
+            Utc::now().format("%Y%m%dT%H%M%S%.6fZ"),
+            std::process::id()
+        );
+        let temporary_safety = NamedTempFile::new_in(&backup_dir)?;
+        let safety_temp_path = temporary_safety.into_temp_path();
+        let mut safety_target = Connection::open(&safety_temp_path)?;
+        configure_connection(&safety_target)?;
+        {
+            let backup = Backup::new(&target, &mut safety_target)?;
+            backup.run_to_completion(5, Duration::from_millis(100), None)?;
+        }
+        drop(safety_target);
+        let safety_connection = connect(&safety_temp_path)?;
+        verify_connection(&safety_connection, &self.project_id)?;
+        drop(safety_connection);
+        let (safety_size_bytes, safety_sha256) = file_digest(&safety_temp_path)?;
+        let safety_path = backup_dir.join(backup_name);
+        safety_temp_path
+            .persist_noclobber(&safety_path)
+            .map_err(|error| {
+                if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                    StoreError::AlreadyExists(safety_path.clone())
+                } else {
+                    StoreError::Io(error.error)
+                }
+            })?;
+        let safety_snapshot = SnapshotReport {
+            path: safety_path,
+            size_bytes: safety_size_bytes,
+            sha256: safety_sha256,
+        };
+
+        let temporary_stage = NamedTempFile::new_in(&maintenance)?;
+        let stage_temp_path = temporary_stage.into_temp_path();
+        let mut stage_target = Connection::open(&stage_temp_path)?;
+        configure_connection(&stage_target)?;
+        {
+            let backup = Backup::new(&source, &mut stage_target)?;
+            backup.run_to_completion(5, Duration::from_millis(100), None)?;
+        }
+        drop(stage_target);
+        let staged_connection = connect(&stage_temp_path)?;
+        let restored = verify_connection(&staged_connection, &self.project_id)?;
+        drop(staged_connection);
+
+        let response = json!({
+            "restored": restored,
+            "safety_snapshot": {
+                "path": safety_snapshot.path,
+                "size_bytes": safety_snapshot.size_bytes,
+                "sha256": safety_snapshot.sha256
+            }
+        });
+        let stage_path = stage_temp_path
+            .keep()
+            .map_err(|error| StoreError::Io(error.error))?;
+        let mut staged_database = connect(&stage_path)?;
+        let staged_transaction =
+            staged_database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        context.persist_in_transaction(&staged_transaction, &response)?;
+        staged_transaction.commit()?;
+        drop(staged_database);
+        let (_, stage_sha256) = file_digest(&stage_path)?;
+
+        let journal_path = write_maintenance_journal(
+            &maintenance,
+            &maintenance_key(context),
+            &MaintenanceJournal::Restore(RestoreJournal {
+                context: context.clone(),
+                stage_path: stage_path.clone(),
+                stage_sha256,
+                safety_snapshot: safety_snapshot.clone(),
+                response,
+            }),
+        )?;
+
+        let stage_source = Connection::open(&stage_path)?;
+        stage_source.busy_timeout(BUSY_TIMEOUT)?;
+        {
+            let backup = Backup::new(&stage_source, &mut target)?;
+            backup.run_to_completion(5, Duration::from_millis(100), None)?;
+        }
+        let final_report = verify_connection(&target, &self.project_id)?;
+        drop(target);
+        drop(stage_source);
+        drop(source);
+        fs::remove_file(&journal_path)?;
+        fs::remove_file(&stage_path)?;
+
+        Ok(RestoreReport {
+            restored: final_report,
+            safety_snapshot,
+        })
+    }
+
     pub fn verify(&self) -> Result<IntegrityReport, StoreError> {
         let connection = self.connection()?;
         let actual_raw = metadata_value(&connection, "project_id")?;
