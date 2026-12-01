@@ -646,7 +646,8 @@ fn redact_outcome(outcome: SinkOutcome, secrets: &[String]) -> SinkOutcome {
         classification,
         error_code,
         diagnostic,
-    } = outcome else {
+    } = outcome
+    else {
         return outcome;
     };
     let redact = |mut value: String| {
