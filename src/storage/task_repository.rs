@@ -252,7 +252,11 @@ impl TaskRepository {
     }
 
     pub fn lock_service(&self) -> Result<TaskLockService, StoreError> {
-        TaskLockService::new(self.store.clone(), self.config.clone())
+        let service = TaskLockService::new(self.store.clone(), self.config.clone())?;
+        Ok(match &self.api_idempotency {
+            Some(context) => service.with_api_idempotency(context.clone()),
+            None => service,
+        })
     }
 
     fn check_lock(
