@@ -240,6 +240,14 @@ impl TaskRepository {
         repository
     }
 
+    pub fn task_value_in_transaction(
+        &self,
+        transaction: &Transaction<'_>,
+        task: &Task,
+    ) -> Result<Value, StoreError> {
+        api_task_value(transaction, task)
+    }
+
     fn persist_api_response(
         &self,
         transaction: &Transaction<'_>,
@@ -622,7 +630,7 @@ impl TaskRepository {
     }
 
     pub fn update(&self, task: &Task, actor: &ActorContext) -> Result<Task, StoreError> {
-        self.update_with_api_response(task, actor, None, |_| Ok(Value::Null))
+        self.update_with_api_response(task, actor, None, |_, _| Ok(Value::Null))
     }
 
     pub fn update_with_api_response<F>(
@@ -633,7 +641,7 @@ impl TaskRepository {
         build_response: F,
     ) -> Result<Task, StoreError>
     where
-        F: FnOnce(&Task) -> Result<Value, String>,
+        F: FnOnce(&Transaction<'_>, &Task) -> Result<Value, String>,
     {
         if let Err(error) = validate_task_input(&task.title, &task.labels, &task.commit_refs) {
             return self.reject_operation(
@@ -743,7 +751,8 @@ impl TaskRepository {
 
         if same_task_state(&previous, &updated) {
             if let Some(context) = idempotency {
-                let response = build_response(&previous).map_err(StoreError::InvalidConfig)?;
+                let response =
+                    build_response(&transaction, &previous).map_err(StoreError::InvalidConfig)?;
                 context.persist_in_transaction(&transaction, &response)?;
                 transaction.commit()?;
                 return Ok(previous);
@@ -767,7 +776,8 @@ impl TaskRepository {
             revision.as_deref(),
         )?;
         if let Some(context) = idempotency {
-            let response = build_response(&result).map_err(StoreError::InvalidConfig)?;
+            let response =
+                build_response(&transaction, &result).map_err(StoreError::InvalidConfig)?;
             context.persist_in_transaction(&transaction, &response)?;
         }
         transaction.commit()?;
