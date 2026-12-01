@@ -1061,7 +1061,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                         .map_err(|error| store_error(error.into()))?;
                     match idempotency_context.persist_in_transaction(&transaction, &response) {
                         Ok(()) => {
-                            transaction.commit().map_err(|error| store_error(error.into()))?;
+                            transaction
+                                .commit()
+                                .map_err(|error| store_error(error.into()))?;
                         }
                         Err(StoreError::ApiIdempotencyReplay) => {
                             drop(transaction);
@@ -1091,7 +1093,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                         "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
                         rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
                     ).map_err(|error| store_error(error.into()))?;
-                    transaction.commit().map_err(|error| store_error(error.into()))?;
+                    transaction
+                        .commit()
+                        .map_err(|error| store_error(error.into()))?;
                 }
                 return Ok(response);
             }
