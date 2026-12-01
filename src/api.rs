@@ -622,6 +622,16 @@ const API_OPERATIONS: &[&str] = &[
     "store.snapshot.verify",
     "store.snapshot.restore",
     "task.temporal.set",
+    "task.create",
+    "task.archive",
+    "task.restore",
+    "task.status.set",
+    "task.complete",
+    "task.cancel",
+    "task.reopen",
+    "task.dependency.add",
+    "task.dependency.remove",
+    "task.version.approve",
     "task.update",
     "task.label.add",
     "task.label.remove",
@@ -1180,6 +1190,9 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
         eprintln!("warning: {warning}");
     }
     let mut repository = TaskRepository::new(store.clone(), config.clone()).map_err(store_error)?;
+    if let Some(context) = idempotency_context.clone() {
+        repository = repository.with_api_idempotency(context);
+    }
     let lock_service = repository.lock_service().map_err(store_error)?;
     if let Some(token) = request.lock_token.as_deref() {
         let raw_task_id = request
