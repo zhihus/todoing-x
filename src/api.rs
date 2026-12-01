@@ -4133,8 +4133,8 @@ mod tests {
                 .get(&key)
                 .expect("operation schema is missing");
             assert_eq!(
-                definition["x-response-schema"]["$ref"],
-                format!("operation-responses.schema.json#/$defs/{key}")
+                response_schemas["properties"][*operation]["$ref"],
+                format!("#/$defs/{key}")
             );
             assert!(
                 response_schemas["$defs"].get(&key).is_some(),
