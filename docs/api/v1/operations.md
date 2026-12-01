@@ -20,6 +20,11 @@
 - A rejected task operation that reaches the application operation layer is recorded in operation history after the attempted mutation is rolled back. If the store cannot accept the rejection event, the response reports history_record_failed.
 - Lock acquisition/heartbeat/release/recovery and baseline approval append history events but do not create task versions unless task state also changes.
 
+
+### Operation-specific response data
+
+The transport envelope remains operation-neutral: the successful response contains `data`, while the operation name belongs to the originating request. Each request definition in `operations.schema.json` therefore carries an `x-response-schema` reference to the matching definition in `operation-responses.schema.json`. Clients MUST validate `data` against that linked schema using the original request operation. The response registry describes all 62 operations, including the variant `needs_input` data shapes for recurrence operations. The transport envelope in `response.schema.json` remains compatible and does not add an operation field.
+
 ## 2. Store operations
 
 | Operation | Required args | Optional args | Result |
