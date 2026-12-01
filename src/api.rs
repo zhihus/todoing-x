@@ -4086,10 +4086,7 @@ mod tests {
         assert_eq!(capabilities["api_version"], 1);
         assert_eq!(capabilities["schema_version"], 17);
         assert_eq!(capabilities["operation_schemas"]["version"], 1);
-        assert_eq!(
-            capabilities["response_schemas"]["version"],
-            1
-        );
+        assert_eq!(capabilities["response_schemas"]["version"], 1);
         assert_eq!(
             capabilities["response_schemas"]["index"],
             "docs/api/v1/operation-responses.schema.json"
