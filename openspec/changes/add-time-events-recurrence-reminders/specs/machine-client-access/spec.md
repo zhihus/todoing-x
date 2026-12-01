@@ -267,6 +267,20 @@ The API request's `actor_id` field MUST remain accepted for v1 wire compatibilit
 
 The local project policy MUST assign Reader, Agent, Operator or Owner to an OS principal. Reader is read-only. Agent can perform ordinary task, calendar, recurrence and reminder operations. Operator additionally manages confirmed project region and holiday datasets. Owner manages store bootstrap/migration/snapshots and privileged sink/security/ACL policy. Unknown or unregistered operations MUST be denied; there MUST NOT be a default role grant for an unknown operation. Authorization denials MUST be appended to the private security audit with OS principal, client type, operation and timestamp.
 
+#### Scenario: Deny an unregistered operation
+
+- **WHEN** an authenticated OS principal invokes an operation absent from the explicit permission matrix
+- **THEN** Todoing denies the operation
+- **AND** appends the denial to the private security audit with principal, client type, operation and timestamp
+
+
 ### Requirement: Protect local project storage with OS permissions
 
 The `.todoing` directory and all descendants MUST be protected from other local OS principals. Unix directories MUST use owner-only mode 0700 and regular files owner-only mode 0600 (owner-only executable hooks may use 0700). Windows MUST use a protected DACL granting Full Control only to the current OS SID and SYSTEM, with no inherited or additional principal ACEs. Symlinks and Windows reparse points MUST be rejected. Failure to establish or verify the security boundary MUST fail closed before opening the database or processing an API/CLI request.
+
+#### Scenario: Reject access by another OS principal
+
+- **WHEN** a process running as a different OS principal attempts to access the private project store
+- **THEN** the operating-system ACL denies access
+- **AND** Todoing fails closed before reading the database or processing the request
+
