@@ -6,7 +6,7 @@ use crate::{
         TimedExpansionOptions, UntilBoundary,
     },
     schedule_queries::{self, Exclusion},
-    storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
+    storage::{ApiIdempotencyContext, LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
 };
 use chrono::{DateTime, Datelike, NaiveDateTime, SecondsFormat, Utc};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
@@ -760,52 +760,15 @@ fn valid_mutation_request_id(value: &str) -> bool {
         && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
 }
 
-#[derive(Clone, Debug)]
-struct ApiIdempotencyContext {
-    project_id: String,
-    actor_id: String,
-    operation: String,
-    request_id: String,
-}
-
 fn persist_api_response_in_transaction(
     transaction: &Transaction<'_>,
     context: Option<&ApiIdempotencyContext>,
     response: &Value,
 ) -> Result<(), ApiError> {
-    let Some(context) = context else {
-        return Ok(());
-    };
-    let response_json = serde_json::to_string(response).map_err(|error| ApiError {
-        code: "internal_error",
-        message: format!("Cannot serialize API response: {error}"),
-        retryable: false,
-        details: json!({}),
-    })?;
-    let completed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-    let changed = transaction
-        .execute(
-            "UPDATE api_requests
-             SET state='completed',response_json=?1,completed_at=?2
-             WHERE project_id=?3 AND actor_id=?4 AND operation=?5
-               AND request_id=?6 AND state='processing'",
-            rusqlite::params![
-                response_json,
-                completed_at,
-                context.project_id,
-                context.actor_id,
-                context.operation,
-                context.request_id
-            ],
-        )
-        .map_err(|error| store_error(error.into()))?;
-    if changed != 1 {
-        return Err(ApiError {
-            code: "idempotency_claim_lost",
-            message: "API request reservation is missing while committing the mutation".into(),
-            retryable: false,
-            details: json!({}),
-        });
+    if let Some(context) = context {
+        context
+            .persist_in_transaction(transaction, response)
+            .map_err(store_error)?;
     }
     Ok(())
 }
