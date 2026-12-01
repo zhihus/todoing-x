@@ -653,8 +653,7 @@ mod tests {
         let valid = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;S-1-5-18)";
         assert!(validate_private_windows_sddl(valid, "S-1-5-21-1").is_ok());
 
-        let well_known_system_alias =
-            "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;SY)";
+        let well_known_system_alias = "O:SYG:SYD:PAI(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;SY)";
         assert!(validate_private_windows_sddl(well_known_system_alias, "S-1-5-21-1").is_ok());
 
         let broad =
