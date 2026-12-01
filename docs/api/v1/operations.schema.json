@@ -294,10 +294,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/api_capabilities"
-      }
+      "additionalProperties": false
     },
     "store_init": {
       "title": "Todoing API v1 request: store.init",
@@ -367,10 +364,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/store_init"
-      }
+      "additionalProperties": false
     },
     "store_migrate": {
       "title": "Todoing API v1 request: store.migrate",
@@ -425,10 +419,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/store_migrate"
-      }
+      "additionalProperties": false
     },
     "store_info": {
       "title": "Todoing API v1 request: store.info",
@@ -479,10 +470,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/store_info"
-      }
+      "additionalProperties": false
     },
     "store_verify": {
       "title": "Todoing API v1 request: store.verify",
@@ -537,10 +525,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/store_verify"
-      }
+      "additionalProperties": false
     },
     "store_snapshot": {
       "title": "Todoing API v1 request: store.snapshot",
@@ -600,10 +585,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/store_snapshot"
-      }
+      "additionalProperties": false
     },
     "store_snapshot_verify": {
       "title": "Todoing API v1 request: store.snapshot.verify",
@@ -666,10 +648,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/store_snapshot_verify"
-      }
+      "additionalProperties": false
     },
     "store_snapshot_restore": {
       "title": "Todoing API v1 request: store.snapshot.restore",
@@ -732,10 +711,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/store_snapshot_restore"
-      }
+      "additionalProperties": false
     },
     "task_temporal_set": {
       "title": "Todoing API v1 request: task.temporal.set",
@@ -837,10 +813,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_temporal_set"
-      }
+      "additionalProperties": false
     },
     "alarm_create": {
       "title": "Todoing API v1 request: alarm.create",
@@ -944,10 +917,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/alarm_create"
-      }
+      "additionalProperties": false
     },
     "alarm_update": {
       "title": "Todoing API v1 request: alarm.update",
@@ -1051,10 +1021,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/alarm_update"
-      }
+      "additionalProperties": false
     },
     "alarm_get": {
       "title": "Todoing API v1 request: alarm.get",
@@ -1130,10 +1097,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/alarm_get"
-      }
+      "additionalProperties": false
     },
     "alarm_list": {
       "title": "Todoing API v1 request: alarm.list",
@@ -1209,10 +1173,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/alarm_list"
-      }
+      "additionalProperties": false
     },
     "delivery_history_list": {
       "title": "Todoing API v1 request: delivery.history.list",
@@ -1282,10 +1243,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/delivery_history_list"
-      }
+      "additionalProperties": false
     },
     "delivery_retry": {
       "title": "Todoing API v1 request: delivery.retry",
@@ -1342,10 +1300,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/delivery_retry"
-      }
+      "additionalProperties": false
     },
     "calendar_event_create": {
       "title": "Todoing API v1 request: calendar.event.create",
@@ -1443,10 +1398,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/calendar_event_create"
-      }
+      "additionalProperties": false
     },
     "calendar_event_update": {
       "title": "Todoing API v1 request: calendar.event.update",
@@ -1544,10 +1496,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/calendar_event_update"
-      }
+      "additionalProperties": false
     },
     "calendar_event_get": {
       "title": "Todoing API v1 request: calendar.event.get",
@@ -1604,10 +1553,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/calendar_event_get"
-      }
+      "additionalProperties": false
     },
     "calendar_event_list": {
       "title": "Todoing API v1 request: calendar.event.list",
@@ -1669,10 +1615,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/calendar_event_list"
-      }
+      "additionalProperties": false
     },
     "calendar_event_cancel": {
       "title": "Todoing API v1 request: calendar.event.cancel",
@@ -1729,10 +1672,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/calendar_event_cancel"
-      }
+      "additionalProperties": false
     },
     "schedule_agenda": {
       "title": "Todoing API v1 request: schedule.agenda",
@@ -1793,10 +1733,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/schedule_agenda"
-      }
+      "additionalProperties": false
     },
     "schedule_busy": {
       "title": "Todoing API v1 request: schedule.busy",
@@ -1857,10 +1794,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/schedule_busy"
-      }
+      "additionalProperties": false
     },
     "schedule_overlaps": {
       "title": "Todoing API v1 request: schedule.overlaps",
@@ -1960,10 +1894,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/schedule_overlaps"
-      }
+      "additionalProperties": false
     },
     "recurrence_series_create": {
       "title": "Todoing API v1 request: recurrence.series.create",
@@ -2078,10 +2009,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/recurrence_series_create"
-      }
+      "additionalProperties": false
     },
     "recurrence_series_get": {
       "title": "Todoing API v1 request: recurrence.series.get",
@@ -2138,10 +2066,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/recurrence_series_get"
-      }
+      "additionalProperties": false
     },
     "recurrence_series_expand": {
       "title": "Todoing API v1 request: recurrence.series.expand",
@@ -2210,10 +2135,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/recurrence_series_expand"
-      }
+      "additionalProperties": false
     },
     "recurrence_series_edit_preview": {
       "title": "Todoing API v1 request: recurrence.series.edit.preview",
@@ -2339,10 +2261,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/recurrence_series_edit_preview"
-      }
+      "additionalProperties": false
     },
     "recurrence_series_edit_commit": {
       "title": "Todoing API v1 request: recurrence.series.edit.commit",
@@ -2468,10 +2387,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/recurrence_series_edit_commit"
-      }
+      "additionalProperties": false
     },
     "recurrence_occurrence_exclude": {
       "title": "Todoing API v1 request: recurrence.occurrence.exclude",
@@ -2528,10 +2444,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/recurrence_occurrence_exclude"
-      }
+      "additionalProperties": false
     },
     "recurrence_occurrence_override": {
       "title": "Todoing API v1 request: recurrence.occurrence.override",
@@ -2630,10 +2543,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/recurrence_occurrence_override"
-      }
+      "additionalProperties": false
     },
     "recurrence_occurrence_status_set": {
       "title": "Todoing API v1 request: recurrence.occurrence.status.set",
@@ -2694,10 +2604,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/recurrence_occurrence_status_set"
-      }
+      "additionalProperties": false
     },
     "task_create": {
       "title": "Todoing API v1 request: task.create",
@@ -2769,10 +2676,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_create"
-      }
+      "additionalProperties": false
     },
     "task_list": {
       "title": "Todoing API v1 request: task.list",
@@ -2864,10 +2768,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_list"
-      }
+      "additionalProperties": false
     },
     "task_get": {
       "title": "Todoing API v1 request: task.get",
@@ -2924,10 +2825,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_get"
-      }
+      "additionalProperties": false
     },
     "task_archive": {
       "title": "Todoing API v1 request: task.archive",
@@ -2984,10 +2882,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_archive"
-      }
+      "additionalProperties": false
     },
     "task_restore": {
       "title": "Todoing API v1 request: task.restore",
@@ -3044,10 +2939,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_restore"
-      }
+      "additionalProperties": false
     },
     "task_update": {
       "title": "Todoing API v1 request: task.update",
@@ -3108,10 +3000,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_update"
-      }
+      "additionalProperties": false
     },
     "task_status_set": {
       "title": "Todoing API v1 request: task.status.set",
@@ -3172,10 +3061,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_status_set"
-      }
+      "additionalProperties": false
     },
     "task_complete": {
       "title": "Todoing API v1 request: task.complete",
@@ -3232,10 +3118,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_complete"
-      }
+      "additionalProperties": false
     },
     "task_cancel": {
       "title": "Todoing API v1 request: task.cancel",
@@ -3298,10 +3181,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_cancel"
-      }
+      "additionalProperties": false
     },
     "task_reopen": {
       "title": "Todoing API v1 request: task.reopen",
@@ -3364,10 +3244,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_reopen"
-      }
+      "additionalProperties": false
     },
     "task_label_add": {
       "title": "Todoing API v1 request: task.label.add",
@@ -3428,10 +3305,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_label_add"
-      }
+      "additionalProperties": false
     },
     "task_label_remove": {
       "title": "Todoing API v1 request: task.label.remove",
@@ -3492,10 +3366,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_label_remove"
-      }
+      "additionalProperties": false
     },
     "task_commit_add": {
       "title": "Todoing API v1 request: task.commit.add",
@@ -3556,10 +3427,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_commit_add"
-      }
+      "additionalProperties": false
     },
     "task_dependency_add": {
       "title": "Todoing API v1 request: task.dependency.add",
@@ -3620,10 +3488,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_dependency_add"
-      }
+      "additionalProperties": false
     },
     "task_dependency_remove": {
       "title": "Todoing API v1 request: task.dependency.remove",
@@ -3684,10 +3549,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_dependency_remove"
-      }
+      "additionalProperties": false
     },
     "task_dependency_list": {
       "title": "Todoing API v1 request: task.dependency.list",
@@ -3744,10 +3606,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_dependency_list"
-      }
+      "additionalProperties": false
     },
     "task_history_list": {
       "title": "Todoing API v1 request: task.history.list",
@@ -3817,10 +3676,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_history_list"
-      }
+      "additionalProperties": false
     },
     "task_version_list": {
       "title": "Todoing API v1 request: task.version.list",
@@ -3890,10 +3746,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_version_list"
-      }
+      "additionalProperties": false
     },
     "task_version_get": {
       "title": "Todoing API v1 request: task.version.get",
@@ -3954,10 +3807,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_version_get"
-      }
+      "additionalProperties": false
     },
     "task_version_compare": {
       "title": "Todoing API v1 request: task.version.compare",
@@ -4022,10 +3872,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_version_compare"
-      }
+      "additionalProperties": false
     },
     "task_version_approve": {
       "title": "Todoing API v1 request: task.version.approve",
@@ -4086,10 +3933,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_version_approve"
-      }
+      "additionalProperties": false
     },
     "task_lock_acquire": {
       "title": "Todoing API v1 request: task.lock.acquire",
@@ -4146,10 +3990,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_lock_acquire"
-      }
+      "additionalProperties": false
     },
     "task_lock_heartbeat": {
       "title": "Todoing API v1 request: task.lock.heartbeat",
@@ -4214,10 +4055,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_lock_heartbeat"
-      }
+      "additionalProperties": false
     },
     "task_lock_release": {
       "title": "Todoing API v1 request: task.lock.release",
@@ -4282,10 +4120,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_lock_release"
-      }
+      "additionalProperties": false
     },
     "task_lock_recover": {
       "title": "Todoing API v1 request: task.lock.recover",
@@ -4342,10 +4177,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_lock_recover"
-      }
+      "additionalProperties": false
     },
     "task_external-ref_add": {
       "title": "Todoing API v1 request: task.external-ref.add",
@@ -4417,10 +4249,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_external-ref_add"
-      }
+      "additionalProperties": false
     },
     "task_external-ref_list": {
       "title": "Todoing API v1 request: task.external-ref.list",
@@ -4480,10 +4309,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_external-ref_list"
-      }
+      "additionalProperties": false
     },
     "task_external-ref_remove": {
       "title": "Todoing API v1 request: task.external-ref.remove",
@@ -4544,10 +4370,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_external-ref_remove"
-      }
+      "additionalProperties": false
     },
     "task_review_add": {
       "title": "Todoing API v1 request: task.review.add",
@@ -4624,10 +4447,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_review_add"
-      }
+      "additionalProperties": false
     },
     "task_review_list": {
       "title": "Todoing API v1 request: task.review.list",
@@ -4697,10 +4517,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_review_list"
-      }
+      "additionalProperties": false
     },
     "task_commit_finalize": {
       "title": "Todoing API v1 request: task.commit.finalize",
@@ -4761,10 +4578,7 @@
           "maxLength": 128
         }
       },
-      "additionalProperties": false,
-      "x-response-schema": {
-        "$ref": "operation-responses.schema.json#/$defs/task_commit_finalize"
-      }
+      "additionalProperties": false
     }
   }
 }
