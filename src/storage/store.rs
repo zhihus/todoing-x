@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 16;
+const SCHEMA_VERSION: u32 = 17;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -43,6 +43,8 @@ const FALLBACK_DELIVERIES_SCHEMA: &str =
     include_str!("../../migrations/0015_fallback_delivery.sql");
 const API_REQUEST_IDEMPOTENCY_SCHEMA: &str =
     include_str!("../../migrations/0016_api_request_idempotency.sql");
+const API_REQUEST_OPERATION_SCOPE_SCHEMA: &str =
+    include_str!("../../migrations/0017_api_request_operation_scope.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "api_requests"),
@@ -360,6 +362,15 @@ impl Store {
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (16, ?1, ?2)",
             params![api_request_idempotency_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(API_REQUEST_OPERATION_SCOPE_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '17' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (17, ?1, ?2)",
+            params![api_request_operation_scope_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -1287,6 +1298,32 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 16 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 16, 17)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 16 {
+            verify_migration_checksum(&transaction, 16, api_request_idempotency_schema_checksum())?;
+            transaction.execute_batch(API_REQUEST_OPERATION_SCOPE_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '17' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (17, ?1, ?2)",
+                params![
+                    api_request_operation_scope_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -1614,4 +1651,10 @@ fn fallback_deliveries_schema_checksum() -> String {
 
 fn api_request_idempotency_schema_checksum() -> String {
     hex::encode(Sha256::digest(API_REQUEST_IDEMPOTENCY_SCHEMA.as_bytes()))
+}
+
+fn api_request_operation_scope_schema_checksum() -> String {
+    hex::encode(Sha256::digest(
+        API_REQUEST_OPERATION_SCOPE_SCHEMA.as_bytes(),
+    ))
 }

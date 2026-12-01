@@ -741,6 +741,17 @@ fn valid_mutation_request_id(value: &str) -> bool {
         && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
 }
 
+fn normalize_needs_input_response(mut data: Value, request_id: Option<String>) -> Value {
+    if data.get("status").and_then(Value::as_str) != Some("needs_input") {
+        return data;
+    }
+    if let Some(object) = data.as_object_mut() {
+        object.insert("api_version".into(), json!(1));
+        object.insert("request_id".into(), request_id.map_or(Value::Null, |value| json!(value)));
+    }
+    data
+}
+
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     if request.operation != "store.init" {
         let secured = if request.operation == "store.migrate" {
@@ -797,7 +808,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             .is_some_and(|value| value.is_empty() || value.chars().count() > 128)
         || ProjectId::new(request.project_id.clone()).is_err()
     {
-        return execute_once(request, root);
+        let request_id = request.request_id.clone();
+        return execute_once(request, root).map(|data| normalize_needs_input_response(data, request_id));
     }
 
     let project_id = ProjectId::new(request.project_id.clone()).map_err(|error| ApiError {
@@ -814,6 +826,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         retryable: false,
         details: json!({}),
     })?;
+    let operation = request.operation.clone();
     let canonical_request = serde_json::to_vec(&json!({
         "api_version": request.api_version,
         "project_id": request.project_id,
@@ -836,11 +849,28 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| store_error(error.into()))?;
+        let legacy_started_at: Option<String> = transaction
+            .query_row(
+                "SELECT started_at FROM api_requests_legacy_v16
+                 WHERE project_id=?1 AND request_id=?2 LIMIT 1",
+                rusqlite::params![request.project_id, request_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| store_error(error.into()))?;
+        if let Some(started_at) = legacy_started_at {
+            return Err(ApiError {
+                code: "idempotency_key_legacy_scope",
+                message: "request_id was used before operation-scoped idempotency; use a new UUID".into(),
+                retryable: false,
+                details: json!({"started_at": started_at, "migration": "v16_to_v17"}),
+            });
+        }
         let existing: Option<(String, String, Option<String>, String)> = transaction
             .query_row(
                 "SELECT request_hash,state,response_json,started_at
-                 FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3",
-                rusqlite::params![request.project_id, actor_id, request_id],
+                 FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+                rusqlite::params![request.project_id, actor_id, operation, request_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
@@ -878,11 +908,12 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         }
         transaction
             .execute(
-                "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-                 VALUES (?1,?2,?3,?4,'processing',?5)",
+                "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
+                 VALUES (?1,?2,?3,?4,?5,'processing',?6)",
                 rusqlite::params![
                     request.project_id,
                     actor_id,
+                    operation,
                     request_id,
                     request_hash,
                     now
@@ -899,10 +930,10 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             if response.get("status").and_then(Value::as_str) == Some("needs_input") {
                 let connection = store.connection().map_err(store_error)?;
                 connection.execute(
-                    "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3 AND state='processing'",
-                    rusqlite::params![project_id.as_str(), actor_id, request_id],
+                    "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
+                    rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
                 ).map_err(|error| store_error(error.into()))?;
-                return Ok(response);
+                return Ok(normalize_needs_input_response(response, Some(request_id)));
             }
             let response_json = serde_json::to_string(&response).map_err(|error| ApiError {
                 code: "internal_error",
@@ -914,21 +945,41 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             connection
                 .execute(
                     "UPDATE api_requests SET state='completed',response_json=?1,completed_at=?2
-                     WHERE project_id=?3 AND actor_id=?4 AND request_id=?5 AND state='processing'",
+                     WHERE project_id=?3 AND actor_id=?4 AND operation=?5 AND request_id=?6 AND state='processing'",
                     rusqlite::params![
                         response_json,
                         now,
                         project_id.as_str(),
                         actor_id,
+                        operation,
                         request_id
                     ],
                 )
                 .map_err(|error| store_error(error.into()))?;
             Ok(response)
         }
+        Err(error) if error.code == "invalid_request" => {
+            // Argument and domain validation failures occur before a mutation.
+            // They must not burn the caller's idempotency key.
+            let mut connection = store.connection().map_err(store_error)?;
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(error.into()))?;
+            transaction
+                .execute(
+                    "DELETE FROM api_requests
+                     WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
+                    rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
+                )
+                .map_err(|error| store_error(error.into()))?;
+            transaction
+                .commit()
+                .map_err(|error| store_error(error.into()))?;
+            Err(error)
+        }
         Err(error) => {
-            // Keep the durable processing claim: the handler may have performed a
-            // side effect before returning an error. Replaying could duplicate it.
+            // For non-validation failures, keep the claim: a handler may have
+            // committed a side effect before returning the error. Replaying could duplicate it.
             Err(error)
         }
     }
@@ -1074,13 +1125,37 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
         "api.capabilities" => {
             parse_args::<EmptyArgs>(request.args).map_err(invalid)?;
             let schema_version = store.verify().map_err(store_error)?.schema_version;
+            let holiday_coverage = crate::holiday::list_project_calendars(root).map_err(|error| ApiError {
+                code: error.code(),
+                message: error.to_string(),
+                retryable: false,
+                details: json!({}),
+            })?;
             Ok(json!({
                 "api_version": 1,
                 "schema_version": schema_version,
+                "schema_versions": {"request": 1, "response": 1, "operations": 1},
+                "operation_schemas": {
+                    "version": 1,
+                    "index": "docs/api/v1/operations.schema.json"
+                },
                 "operations": API_OPERATIONS,
+                "limits": {
+                    "request_id_max_length": 128,
+                    "actor_id_max_length": 128
+                },
+                "recurrence_grammar_version": "unversioned",
+                "project_timezone": timezone_status,
+                "holiday_coverage": holiday_coverage,
+                "sink_contract": {"version": 1, "status": "implemented"},
+                "platform_security": {
+                    "idempotency_actor_identity": "os_process_identity",
+                    "audit_actor_identity": "os_process_identity",
+                    "os_acl": "enforced"
+                },
                 "features": {
                     "request_idempotency": true,
-                    "idempotency_scope": "mutating_operations",
+                    "idempotency_scope": "project_client_type_os_actor_operation_request_id",
                     "delivery_history": true,
                     "manual_delivery_retry": true,
                     "structured_needs_input": true,
@@ -1832,7 +1907,13 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     if series.7 == 0 {
                         return Ok(series_edit_needs_input(
                             "recurrence.segment_inactive",
-                            "This recurrence segment was superseded by a whole-series edit; expand the root series instead."
+                            "This recurrence segment was superseded by a whole-series edit; expand the root series instead.",
+                            json!({
+                "series_id": args.series_id,
+                "range_start": args.range_start,
+                "range_end": args.range_end,
+                "max_results": args.max_results
+                            }),
                         ));
                     }
                     let root_series_id: String = transaction.query_row(
@@ -1944,8 +2025,14 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             if series.8 == 0 {
                 return Ok(series_edit_needs_input(
                     "recurrence.segment_inactive",
-                    "This recurrence segment was superseded by a whole-series edit; expand the root series instead."
-                ));
+                    "This recurrence segment was superseded by a whole-series edit; expand the root series instead.",
+                            json!({
+                "series_id": args.series_id,
+                "range_start": args.range_start,
+                "range_end": args.range_end,
+                "max_results": args.max_results
+                            }),
+                        ));
             }
             let root_series_id: String = transaction.query_row(
                 "SELECT COALESCE(parent_series_id, series_id) FROM recurrence_series WHERE series_id=?1",
@@ -2912,11 +2999,77 @@ fn unpack_holiday_expansion(expansion: HolidayExpansion) -> Result<Option<Holida
     }
 }
 
-fn series_edit_needs_input(code: &str, message: impl Into<String>) -> Value {
+fn recurrence_needs_input_options(code: &str) -> Vec<Value> {
+    let (choice_id, choice_label) = match code {
+        "recurrence.segment_inactive" => (
+            "expand_root_series",
+            "Expand the active root series instead",
+        ),
+        "recurrence.boundary_mismatch" => (
+            "select_matching_boundary",
+            "Select a boundary with the original local time",
+        ),
+        "recurrence.boundary_invalid" | "recurrence.boundary_not_candidate" => (
+            "select_valid_boundary",
+            "Select a valid occurrence as the series boundary",
+        ),
+        "recurrence.dtstart_derived" => {
+            ("derive_dtstart", "Remove DTSTART and let Todoing derive it")
+        }
+        "recurrence.segment_scope" => (
+            "target_root_series",
+            "Target the root series for a whole-series edit",
+        ),
+        "recurrence.segment_has_children" | "recurrence.segment_not_latest" => (
+            "target_latest_segment",
+            "Target the latest active recurrence segment",
+        ),
+        "recurrence.result_limit_exceeded" => (
+            "narrow_evaluation_window",
+            "Narrow the evaluation window or adjust max_results",
+        ),
+        "recurrence.identity_collision" => (
+            "revise_recurrence_rule",
+            "Revise the recurrence rule to avoid identity collisions",
+        ),
+        "recurrence.no_future_candidate" => (
+            "revise_rule_or_window",
+            "Revise the rule or widen the evaluation window",
+        ),
+        "timezone.local_time_unresolvable" => (
+            "choose_resolvable_local_time",
+            "Choose a local time that exists in the project timezone",
+        ),
+        _ => (
+            "revise_recurrence_parameters",
+            "Revise recurrence parameters and submit a new request",
+        ),
+    };
+    vec![
+        json!({"id": choice_id, "label": choice_label}),
+        json!({"id": "cancel_edit", "label": "Cancel this edit"}),
+    ]
+}
+
+fn recurrence_edit_context(args: &RecurrenceSeriesEditArgs) -> Value {
+    json!({
+        "series_id": args.series_id,
+        "scope": args.scope,
+        "boundary_recurrence_id": args.boundary_recurrence_id,
+        "recurrence_rule": args.recurrence_rule,
+        "range_start": args.range_start,
+        "range_end": args.range_end,
+        "max_results": args.max_results
+    })
+}
+
+fn series_edit_needs_input(code: &str, message: impl Into<String>, context: Value) -> Value {
     json!({
         "status": "needs_input",
         "code": code,
         "message": message.into(),
+        "context": context,
+        "options": recurrence_needs_input_options(code),
         "mutation_applied": false
     })
 }
@@ -2982,6 +3135,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.segment_inactive",
             "The selected recurrence segment has been superseded by a whole-series edit.",
+            recurrence_edit_context(args),
         ));
     }
     let root_series_id = series.10.clone().unwrap_or_else(|| args.series_id.clone());
@@ -3104,6 +3258,7 @@ fn recurrence_series_edit_preview(
                 return Ok(series_edit_needs_input(
                     "recurrence.boundary_mismatch",
                     "The boundary must retain the original series wall-clock time.",
+                    recurrence_edit_context(args),
                 ));
             }
             local.date()
@@ -3112,6 +3267,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.boundary_invalid",
                 "The selected boundary precedes the original series DTSTART.",
+                recurrence_edit_context(args),
             ));
         }
         let boundary_end = parsed_boundary_date
@@ -3143,12 +3299,19 @@ fn recurrence_series_edit_preview(
         );
         let old_candidates = match old_candidates {
             Ok(value) => value.dates,
-            Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string())),
+            Err(error) => {
+                return Ok(series_edit_needs_input(
+                    error.code(),
+                    error.to_string(),
+                    recurrence_edit_context(args),
+                ));
+            }
         };
         if old_candidates.last().copied() != Some(parsed_boundary_date) {
             return Ok(series_edit_needs_input(
                 "recurrence.boundary_not_candidate",
                 "The selected boundary is not a candidate under the original recurrence rule.",
+                recurrence_edit_context(args),
             ));
         }
         old_count_through_boundary = old_rule.count.map(|_| old_candidates.len() as u32);
@@ -3160,6 +3323,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
             "All-day DTSTART is derived from the series boundary and cannot be supplied separately.",
+            recurrence_edit_context(args),
         ));
     }
     let proposed_local_start = if !all_day {
@@ -3184,6 +3348,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
             "Whole-series edits retain the original DTSTART.",
+            recurrence_edit_context(args),
         ));
     }
     let time_of_day = proposed_local_start
@@ -3227,12 +3392,19 @@ fn recurrence_series_edit_preview(
     );
     let expanded = match expanded {
         Ok(value) => value.dates,
-        Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string())),
+        Err(error) => {
+            return Ok(series_edit_needs_input(
+                error.code(),
+                error.to_string(),
+                recurrence_edit_context(args),
+            ));
+        }
     };
     if args.scope == "this_and_following" && expanded.is_empty() {
         return Ok(series_edit_needs_input(
             "recurrence.no_future_candidate",
             "The proposed rule has no valid candidate after the selected boundary inside the evaluation window.",
+            recurrence_edit_context(args),
         ));
     }
     if args.scope == "this_and_following" {
@@ -3240,6 +3412,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.dtstart_derived",
                 "The proposed timed DTSTART must be the first valid candidate after the selected boundary.",
+                recurrence_edit_context(args),
             ));
         }
         effective_start_date = expanded[0];
@@ -3267,12 +3440,14 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.segment_scope",
             "Whole-series edits must target the root series ID.",
+            recurrence_edit_context(args),
         ));
     }
     if args.scope == "this_and_following" && child_count > 0 {
         return Ok(series_edit_needs_input(
             "recurrence.segment_has_children",
             "A segment with an active following segment cannot be split again.",
+            recurrence_edit_context(args),
         ));
     }
     if args.scope == "this_and_following" && series.10.is_some() {
@@ -3297,6 +3472,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.segment_not_latest",
                 "Only the latest active segment can be edited with this_and_following.",
+                recurrence_edit_context(args),
             ));
         }
     }
@@ -3343,6 +3519,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.result_limit_exceeded",
             "The pinned occurrence set exceeds max_results; widen the bounded evaluation strategy.",
+            recurrence_edit_context(args),
         ));
     }
     let pinned_json: String = connection
@@ -3424,6 +3601,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.identity_collision",
                 "A new candidate falls on a date already represented by a pinned occurrence with a different recurrence identity.",
+                recurrence_edit_context(args),
             ));
         }
         if all_day {
@@ -3438,6 +3616,7 @@ fn recurrence_series_edit_preview(
                     return Ok(series_edit_needs_input(
                         "timezone.local_time_unresolvable",
                         error.to_string(),
+                        recurrence_edit_context(args),
                     ));
                 }
             };
@@ -3707,13 +3886,15 @@ fn api_exit_code(code: &str) -> i32 {
         | "external_ref_conflict"
         | "review_id_conflict"
         | "delivery_not_retryable"
-        | "idempotency_key_reused" => 4,
+        | "idempotency_key_reused"
+        | "idempotency_key_legacy_scope" => 4,
         "io_error"
         | "store_corrupt"
         | "store_busy"
         | "history_record_failed"
         | "snapshot_checksum_mismatch"
-        | "request_in_progress" => 5,
+        | "request_in_progress"
+        | "actor_identity_unavailable" => 5,
         "migration_conflict" | "store_already_initialized" => 6,
         _ => 70,
     }
@@ -3740,6 +3921,12 @@ pub fn run() {
         Err(error) => (None, Err(error)),
     };
     match response {
+        Ok(data) if data.get("status").and_then(Value::as_str) == Some("needs_input") => {
+            println!(
+                "{}",
+                serde_json::to_string(&data).expect("needs_input response serialization")
+            );
+        }
         Ok(data) => println!(
             "{}",
             serde_json::to_string(&Success {
@@ -3771,9 +3958,9 @@ pub fn run() {
 /// Execute a JSON API v1 request (the same format `todoing api` reads from
 /// stdin) and return the HTTP status code plus the response body.
 ///
-/// On success the body is the `data` field of the API response; on failure it
-/// is `{"error": message}`. This lets the embedded UI server reuse the exact
-/// same business logic as the CLI without spawning a subprocess.
+/// On success the body is the `data` field of the API response; a clarification
+/// response is returned at the top level. This lets the embedded UI server reuse
+/// the exact same business logic as the CLI without spawning a subprocess.
 pub fn handle(input: &str, root: &Path) -> (u16, Value) {
     let parsed: Result<Request, _> = serde_json::from_str(input);
     let (request_id, result) = match parsed {
@@ -3888,8 +4075,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(capabilities["api_version"], 1);
-        assert_eq!(capabilities["schema_version"], 16);
+        assert_eq!(capabilities["schema_version"], 17);
+        assert_eq!(capabilities["operation_schemas"]["version"], 1);
         assert_eq!(capabilities["features"]["request_idempotency"], true);
+        assert_eq!(
+            capabilities["features"]["idempotency_scope"],
+            "project_client_type_os_actor_operation_request_id"
+        );
+        assert_eq!(capabilities["features"]["structured_needs_input"], true);
+        assert_eq!(
+            capabilities["platform_security"]["idempotency_actor_identity"],
+            "os_process_identity"
+        );
         assert_eq!(capabilities["features"]["delivery_history"], true);
         assert_eq!(capabilities["features"]["manual_delivery_retry"], true);
         assert!(
@@ -3899,6 +4096,34 @@ mod tests {
                 .iter()
                 .any(|value| value == "api.capabilities")
         );
+    }
+
+    #[test]
+    fn per_operation_request_schemas_cover_the_complete_api_registry() {
+        let schema: Value =
+            serde_json::from_str(include_str!("../docs/api/v1/operations.schema.json")).unwrap();
+        assert_eq!(
+            schema["oneOf"].as_array().unwrap().len(),
+            API_OPERATIONS.len()
+        );
+        for operation in API_OPERATIONS {
+            let key = operation.replace('.', "_");
+            let definition = schema["$defs"]
+                .get(&key)
+                .expect("operation schema is missing");
+            assert_eq!(definition["properties"]["operation"]["const"], *operation);
+            let required = definition["required"].as_array().unwrap();
+            assert!(required.iter().any(|field| field == "args"));
+            assert_eq!(
+                required.iter().any(|field| field == "request_id"),
+                API_IDEMPOTENT_WRITE_OPERATIONS.contains(operation)
+            );
+            assert_eq!(definition["properties"]["args"]["type"], "object");
+            assert_eq!(
+                definition["properties"]["args"]["additionalProperties"],
+                false
+            );
+        }
     }
 
     #[test]
@@ -4114,6 +4339,40 @@ mod tests {
     }
 
     #[test]
+    fn validation_failure_does_not_reserve_mutation_request_id() {
+        let root = setup_project();
+        let request_id = "00000000-0000-4000-8000-000000000105";
+        let mut invalid_request = request(
+            "api-test-project",
+            "task.create",
+            json!({}),
+        );
+        invalid_request.request_id = Some(request_id.into());
+        let error = execute(invalid_request, root.path()).unwrap_err();
+        assert_eq!(error.code, "invalid_request");
+
+        let store = Store::open(root.path(), None).unwrap();
+        let os_actor_id = crate::security::actor_key("api").unwrap();
+        let remaining_claims: i64 = store.connection().unwrap().query_row(
+            "SELECT COUNT(*) FROM api_requests
+             WHERE project_id='api-test-project' AND actor_id=?1
+               AND operation='task.create' AND request_id=?2",
+            rusqlite::params![os_actor_id, request_id],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(remaining_claims, 0);
+
+        let mut corrected_request = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"created after correcting validation"}),
+        );
+        corrected_request.request_id = Some(request_id.into());
+        let created = execute(corrected_request, root.path()).unwrap();
+        assert_eq!(created["task"]["title"], "created after correcting validation");
+    }
+
+    #[test]
     fn request_idempotency_fails_closed_for_an_interrupted_request() {
         let root = setup_project();
         let request = request(
@@ -4143,8 +4402,8 @@ mod tests {
         )
         .unwrap();
         store.connection().unwrap().execute(
-            "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-             VALUES (?1,?2,?3,?4,'processing','2026-01-01T00:00:00Z')",
+            "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
+             VALUES (?1,?2,'task.create',?3,?4,'processing','2026-01-01T00:00:00Z')",
             rusqlite::params![
                 "api-test-project",
                 crate::security::actor_key("api").unwrap(),
@@ -4155,6 +4414,43 @@ mod tests {
 
         let error = execute(request, root.path()).unwrap_err();
         assert_eq!(error.code, "request_in_progress");
+        let count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='must not run twice'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn request_idempotency_rejects_legacy_unscoped_keys_after_upgrade() {
+        let root = setup_project();
+        let mut request = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"must not run twice"}),
+        );
+        request.request_id = Some("00000000-0000-4000-8000-000000000103".into());
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        store.connection().unwrap().execute(
+            "INSERT INTO api_requests_legacy_v16(
+                project_id,actor_id,request_id,request_hash,state,response_json,started_at,completed_at
+             ) VALUES ('api-test-project','legacy-actor','00000000-0000-4000-8000-000000000103',
+                       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                       'completed','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')",
+            [],
+        ).unwrap();
+
+        let error = execute(request, root.path()).unwrap_err();
+        assert_eq!(error.code, "idempotency_key_legacy_scope");
         let count: i64 = store
             .connection()
             .unwrap()
@@ -4179,8 +4475,20 @@ mod tests {
         );
         first.request_id = Some("00000000-0000-4000-8000-000000000102".into());
         let created = execute(first.clone(), root.path()).unwrap();
-        let replayed = execute(first.clone(), root.path()).unwrap();
+        let mut replay_claim = first.clone();
+        replay_claim.actor_id = "untrusted-other-actor".into();
+        let replayed = execute(replay_claim, root.path()).unwrap();
         assert_eq!(created, replayed);
+
+        let task_id = created["task"]["id"].as_i64().unwrap();
+        let mut second_operation = request(
+            "api-test-project",
+            "task.update",
+            json!({"task_id": task_id, "patch": {"title": "updated under same UUID"}}),
+        );
+        second_operation.request_id = first.request_id.clone();
+        let updated = execute(second_operation, root.path()).unwrap();
+        assert_eq!(updated["task"]["title"], "updated under same UUID");
 
         let store = Store::open(
             root.path(),
@@ -4191,7 +4499,7 @@ mod tests {
             .connection()
             .unwrap()
             .query_row(
-                "SELECT COUNT(*) FROM tasks WHERE title='idempotent task'",
+                "SELECT COUNT(*) FROM tasks WHERE title='updated under same UUID'",
                 [],
                 |row| row.get(0),
             )
@@ -6352,6 +6660,34 @@ mod tests {
     }
 
     #[test]
+    fn recurrence_needs_input_options_cover_every_stable_decision_code() {
+        let cases = [
+            ("recurrence.segment_inactive", "expand_root_series"),
+            ("recurrence.boundary_mismatch", "select_matching_boundary"),
+            ("recurrence.boundary_invalid", "select_valid_boundary"),
+            ("recurrence.boundary_not_candidate", "select_valid_boundary"),
+            ("recurrence.dtstart_derived", "derive_dtstart"),
+            ("recurrence.segment_scope", "target_root_series"),
+            ("recurrence.segment_has_children", "target_latest_segment"),
+            ("recurrence.segment_not_latest", "target_latest_segment"),
+            ("recurrence.result_limit_exceeded", "narrow_evaluation_window"),
+            ("recurrence.identity_collision", "revise_recurrence_rule"),
+            ("recurrence.no_future_candidate", "revise_rule_or_window"),
+            ("timezone.local_time_unresolvable", "choose_resolvable_local_time"),
+            ("recurrence.unknown", "revise_recurrence_parameters"),
+        ];
+        for (code, expected_option) in cases {
+            let response = series_edit_needs_input(code, "A decision is required", json!({"series_id":"probe"}));
+            assert_eq!(response["status"], "needs_input");
+            assert_eq!(response["code"], code);
+            assert_eq!(response["context"]["series_id"], "probe");
+            assert_eq!(response["options"][0]["id"], expected_option);
+            assert_eq!(response["options"][1]["id"], "cancel_edit");
+            assert_eq!(response["mutation_applied"], false);
+        }
+    }
+
+    #[test]
     fn recurrence_series_edit_preview_is_read_only_and_commit_rejects_stale_state() {
         let root = setup_project();
         let task = execute(
@@ -6442,6 +6778,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bounded["status"], "needs_input");
+        assert_eq!(bounded["api_version"], 1);
+        assert!(bounded["request_id"].as_str().is_some());
+        assert_eq!(bounded["context"]["series_id"], "series-edit-whole");
+        assert_eq!(bounded["options"][0]["id"], "narrow_evaluation_window");
         assert_eq!(bounded["mutation_applied"], false);
         let preview = execute(
             request(
@@ -6872,21 +7212,37 @@ mod tests {
                 .all(|segment| segment["segment_active"] == 0)
         );
 
-        let inactive_expand = execute(
-            request(
-                "api-test-project",
-                "recurrence.series.expand",
-                json!({
-                    "series_id":new_series_id,
-                    "range_start":"2027-03-29",
-                    "range_end":"2027-04-25"
-                }),
-            ),
-            root.path(),
-        )
-        .unwrap();
+        let inactive_request = request(
+            "api-test-project",
+            "recurrence.series.expand",
+            json!({
+                "series_id":new_series_id,
+                "range_start":"2027-03-29",
+                "range_end":"2027-04-25"
+            }),
+        );
+        let inactive_request_id = inactive_request.request_id.clone().unwrap();
+        let inactive_expand = execute(inactive_request, root.path()).unwrap();
         assert_eq!(inactive_expand["status"], "needs_input");
+        assert_eq!(inactive_expand["api_version"], 1);
+        assert_eq!(inactive_expand["request_id"], inactive_request_id);
+        assert_eq!(inactive_expand["context"]["series_id"], new_series_id);
+        assert_eq!(inactive_expand["options"][0]["id"], "expand_root_series");
         assert_eq!(inactive_expand["mutation_applied"], false);
+
+        let store = Store::open(root.path(), None).unwrap();
+        let os_actor_id = crate::security::actor_key("api").unwrap();
+        let remaining_claims: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests
+                 WHERE project_id=?1 AND actor_id=?2 AND operation='recurrence.series.expand' AND request_id=?3",
+                rusqlite::params!["api-test-project", os_actor_id, inactive_request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_claims, 0);
 
         let root_expand = execute(
             request(

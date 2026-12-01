@@ -92,7 +92,9 @@
                 "holiday.invalid_range",
                 "holiday.invalid_year",
                 "holiday.region_required",
-                "holiday.source_unavailable"
+                "holiday.source_unavailable",
+                "actor_identity_unavailable",
+                "idempotency_key_legacy_scope"
               ]
             },
             "message": {
@@ -106,6 +108,71 @@
             }
           },
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "api_version",
+        "request_id",
+        "status",
+        "code",
+        "message",
+        "context",
+        "options",
+        "mutation_applied"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "status": {
+          "const": "needs_input"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "type": "object"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "mutation_applied": {
+          "const": false
         }
       },
       "additionalProperties": false

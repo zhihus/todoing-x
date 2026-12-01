@@ -93,7 +93,7 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 16);
+    assert_eq!(report.schema_version, 17);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn schema_v12_adds_fenced_delivery_claims_and_scheduler_watermark() {
         )
         .unwrap();
     assert_eq!(scheduler_table, 1);
-    assert_eq!(store.verify().unwrap().schema_version, 16);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
 }
 
 #[test]
@@ -197,14 +197,15 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
          ALTER TABLE recovery_batches DROP COLUMN claim_token;
          ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
          DROP TABLE api_requests;
-         DELETE FROM schema_migrations WHERE version IN (12,13,14,15,16);
+         DROP TABLE api_requests_legacy_v16;
+         DELETE FROM schema_migrations WHERE version IN (12,13,14,15,16,17);
          UPDATE store_metadata SET value='11' WHERE key='schema_version';",
         )
         .unwrap();
     drop(connection);
 
     let migrated = Store::open(root.path(), None).unwrap();
-    assert_eq!(migrated.verify().unwrap().schema_version, 16);
+    assert_eq!(migrated.verify().unwrap().schema_version, 17);
     let backup_dir = root.path().join(".todoing").join("backups");
     let manifests = std::fs::read_dir(&backup_dir)
         .unwrap()
@@ -287,7 +288,7 @@ fn schema_v13_persists_immutable_delivery_recipient_snapshot() {
         [], |row| row.get(0)
     ).unwrap();
     assert_eq!(default_value, "'{}'");
-    assert_eq!(store.verify().unwrap().schema_version, 16);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
 }
 
 #[test]
@@ -319,7 +320,7 @@ fn schema_v15_supports_explicit_fallback_delivery_identity() {
         )
         .unwrap();
     assert_eq!(fallback_index, 1);
-    assert_eq!(store.verify().unwrap().schema_version, 16);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
 }
 
 #[test]
@@ -402,7 +403,7 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
             .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
             .is_err()
     );
-    assert_eq!(store.verify().unwrap().schema_version, 16);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
 }
 
 #[test]
@@ -561,14 +562,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '17' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '18' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(17))
+        Err(StoreError::UnsupportedSchemaVersion(18))
     ));
 }
 
@@ -592,6 +593,70 @@ fn verify_rejects_migration_checksum_drift() {
 }
 
 #[test]
+fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let database = store.database_path().to_path_buf();
+    drop(store);
+
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE api_requests;
+             DROP TABLE api_requests_legacy_v16;
+             DELETE FROM schema_migrations WHERE version=17;
+             UPDATE store_metadata SET value='16' WHERE key='schema_version';",
+        )
+        .unwrap();
+    connection
+        .execute_batch(include_str!(
+            "../../migrations/0016_api_request_idempotency.sql"
+        ))
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO api_requests(
+                project_id,actor_id,request_id,request_hash,state,response_json,started_at,completed_at
+             ) VALUES (
+                'legacy-project','legacy-actor','00000000-0000-4000-8000-000000000104',
+                'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                'completed','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'
+             )",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let migrated = Store::open(root.path(), None).unwrap();
+    assert_eq!(migrated.verify().unwrap().schema_version, 17);
+    let connection = migrated.connection().unwrap();
+    let legacy_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM api_requests_legacy_v16", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(legacy_count, 1);
+    let operation_column: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('api_requests') WHERE name='operation'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(operation_column, 1);
+    let backup_found = std::fs::read_dir(root.path().join(".todoing").join("backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("pre-upgrade-v16-to-v17")
+        });
+    assert!(backup_found, "v16-to-v17 migration must create a backup");
+}
+
+#[test]
 fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
@@ -599,14 +664,15 @@ fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
     connection
         .execute_batch(
             "DROP TABLE api_requests;
-             DELETE FROM schema_migrations WHERE version=16;
+             DROP TABLE api_requests_legacy_v16;
+             DELETE FROM schema_migrations WHERE version IN (16,17);
              UPDATE store_metadata SET value='15' WHERE key='schema_version';",
         )
         .unwrap();
     drop(connection);
 
     let reopened = Store::open(root.path(), None).unwrap();
-    assert_eq!(reopened.verify().unwrap().schema_version, 16);
+    assert_eq!(reopened.verify().unwrap().schema_version, 17);
     let ledger_exists: i64 = reopened
         .connection()
         .unwrap()
@@ -665,7 +731,7 @@ fn open_rejects_checksum_drift_and_succeeds_after_checksum_repair() {
     drop(connection);
 
     let reopened = Store::open(root.path(), None).unwrap();
-    assert_eq!(reopened.verify().unwrap().schema_version, 16);
+    assert_eq!(reopened.verify().unwrap().schema_version, 17);
 }
 
 #[test]
@@ -1003,7 +1069,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect();
-    assert_eq!(backup_files.len(), 15);
+    assert_eq!(backup_files.len(), 16);
     for backup_path in &backup_files {
         let manifest_path = backup_path.with_file_name(format!(
             "{}.manifest.json",
@@ -1019,7 +1085,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
     }
 
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 16);
+    assert_eq!(report.schema_version, 17);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -1199,7 +1265,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 16);
+    assert_eq!(report.schema_version, 17);
 
     let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
         .unwrap()
@@ -1207,7 +1273,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 14);
+    assert_eq!(backup_files.len(), 15);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
@@ -1468,7 +1534,7 @@ fn failed_archive_schema_migration_rolls_back_all_ddl_and_version_changes() {
         Some(&ProjectId::new("task-repository-tests").unwrap()),
     )
     .unwrap();
-    assert_eq!(reopened.verify().unwrap().schema_version, 16);
+    assert_eq!(reopened.verify().unwrap().schema_version, 17);
     let migrated = reopened.connection().unwrap();
     let archive_index: i64 = migrated
         .query_row(
@@ -1626,7 +1692,7 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
     let source_hash = hex::encode(sha2::Sha256::digest(std::fs::read(&source_copy).unwrap()));
 
     let store = Store::open(root.path(), Some(&ProjectId::new(project).unwrap())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 16);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
 
     let source_after = std::fs::read(&source_copy).unwrap();
     assert_eq!(
