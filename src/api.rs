@@ -622,6 +622,10 @@ const API_OPERATIONS: &[&str] = &[
     "store.snapshot.verify",
     "store.snapshot.restore",
     "task.temporal.set",
+    "task.update",
+    "task.label.add",
+    "task.label.remove",
+    "task.commit.add",
     "alarm.create",
     "alarm.update",
     "alarm.get",
@@ -2553,7 +2557,16 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             if let Some(body) = args.patch.body {
                 task.body = body;
             }
-            let updated = repository.update(&task, &actor).map_err(store_error)?;
+            let updated = repository.update_with_api_response(
+                &task,
+                &actor,
+                idempotency_context.as_ref(),
+                |updated| {
+                    task_value(&repository, updated)
+                        .map(|task| json!({"task": task}))
+                        .map_err(|error| error.message)
+                },
+            ).map_err(store_error)?;
             Ok(json!({"task": task_value(&repository, &updated)?}))
         }
         "task.status.set" => {
@@ -2732,7 +2745,16 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     .retain(|label| !label.eq_ignore_ascii_case(&args.label));
             }
             let changed = before != task.labels;
-            let updated = repository.update(&task, &actor).map_err(store_error)?;
+            let updated = repository.update_with_api_response(
+                &task,
+                &actor,
+                idempotency_context.as_ref(),
+                |updated| {
+                    task_value(&repository, updated)
+                        .map(|task| json!({"task": task, "no_op": !changed}))
+                        .map_err(|error| error.message)
+                },
+            ).map_err(store_error)?;
             Ok(json!({"task": task_value(&repository, &updated)?, "no_op": !changed}))
         }
         "task.commit.add" => {
@@ -2775,7 +2797,16 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 task.commit_refs.push(sha.clone());
             }
             let changed = before != task.commit_refs;
-            let updated = repository.update(&task, &actor).map_err(store_error)?;
+            let updated = repository.update_with_api_response(
+                &task,
+                &actor,
+                idempotency_context.as_ref(),
+                |updated| {
+                    task_value(&repository, updated)
+                        .map(|task| json!({"task": task, "commit_sha": sha, "no_op": !changed}))
+                        .map_err(|error| error.message)
+                },
+            ).map_err(store_error)?;
             Ok(
                 json!({"task": task_value(&repository, &updated)?, "commit_sha": sha, "no_op": !changed}),
             )
