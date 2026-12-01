@@ -2601,10 +2601,11 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 &task,
                 &actor,
                 idempotency_context.as_ref(),
-                |updated| {
-                    task_value(&repository, updated)
+                |transaction, updated| {
+                    repository
+                        .task_value_in_transaction(transaction, updated)
                         .map(|task| json!({"task": task}))
-                        .map_err(|error| error.message)
+                        .map_err(|error| error.to_string())
                 },
             ).map_err(store_error)?;
             Ok(json!({"task": task_value(&repository, &updated)?}))
@@ -2789,10 +2790,11 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 &task,
                 &actor,
                 idempotency_context.as_ref(),
-                |updated| {
-                    task_value(&repository, updated)
+                |transaction, updated| {
+                    repository
+                        .task_value_in_transaction(transaction, updated)
                         .map(|task| json!({"task": task, "no_op": !changed}))
-                        .map_err(|error| error.message)
+                        .map_err(|error| error.to_string())
                 },
             ).map_err(store_error)?;
             Ok(json!({"task": task_value(&repository, &updated)?, "no_op": !changed}))
@@ -2841,10 +2843,11 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 &task,
                 &actor,
                 idempotency_context.as_ref(),
-                |updated| {
-                    task_value(&repository, updated)
+                |transaction, updated| {
+                    repository
+                        .task_value_in_transaction(transaction, updated)
                         .map(|task| json!({"task": task, "commit_sha": sha, "no_op": !changed}))
-                        .map_err(|error| error.message)
+                        .map_err(|error| error.to_string())
                 },
             ).map_err(store_error)?;
             Ok(
