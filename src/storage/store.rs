@@ -2476,12 +2476,8 @@ mod maintenance_recovery_tests {
             Some(response)
         );
         // Recovery is safe to invoke again after a restart.
-        recover_maintenance_journals(
-            &store.todoing_dir,
-            &store.database_path,
-            Some(&project_id),
-        )
-        .unwrap();
+        recover_maintenance_journals(&store.todoing_dir, &store.database_path, Some(&project_id))
+            .unwrap();
     }
 
     #[test]
@@ -2569,12 +2565,8 @@ mod maintenance_recovery_tests {
 
         // Simulate termination after the staged DB and journal are durable but
         // before the staged DB replaces the active database.
-        recover_maintenance_journals(
-            &store.todoing_dir,
-            &store.database_path,
-            Some(&project_id),
-        )
-        .unwrap();
+        recover_maintenance_journals(&store.todoing_dir, &store.database_path, Some(&project_id))
+            .unwrap();
 
         assert!(!stage_path.exists());
         assert!(!journal_path.exists());
