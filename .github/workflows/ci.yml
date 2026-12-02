@@ -49,6 +49,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Verify pinned regional provider registry
         run: python scripts/update-region-reference-data.py --check
+      - name: Verify Russian regional holiday rules
+        run: python scripts/update-russian-region-reference.py --check
       - run: cargo test --lib region::tests
       - run: cargo test --lib region::persistence_tests
       - run: cargo test --lib holiday::tests
