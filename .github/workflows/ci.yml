@@ -14,11 +14,7 @@ jobs:
   # Draft PRs get compile/lint feedback without waiting for the full test matrix.
   fast-check:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.96.0
@@ -175,6 +171,7 @@ jobs:
           retention-days: 7
 
   sqlite-lock-spike:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     strategy:
       fail-fast: false
       matrix:
