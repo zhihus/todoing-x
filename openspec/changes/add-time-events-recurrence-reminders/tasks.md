@@ -85,7 +85,8 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - CI Run #1769 on commit `75d73f1` failed. `fast-check` stopped at `cargo fmt --check` because `src/holiday.rs` contained Cyrillic text in a Rust byte-string literal. Both `region-reference-tests` jobs also stopped at `cargo test --lib region::tests` for the same compile error.
 - In that run, both reference-data generator checks passed on Ubuntu and Windows: `update-region-reference-data.py --check` and `update-russian-region-reference.py --check`.
 - The failing test literal was corrected in commit `076b706` by using a UTF-8 string and `.as_bytes()`.
-- **Not yet verified on `076b706`:** `cargo fmt --check`, Rust compilation/tests, Clippy and the full Linux/Windows matrix. The later focused test steps were skipped after the compile failure. Do not mark the subdivision/provider-coverage task complete until the focused Linux and Windows Rust tests pass on the corrected commit.
+- Static follow-up commits `f0ee499` and `df3d163` added the embedded Russian rules JSON hash to cache provenance, kept legacy provenance readable, and added tests for version changes/stale hashes/backward compatibility.
+- **Not yet verified on current head `df3d163`:** `cargo fmt --check`, Rust compilation/tests (including the new cache-versioning tests), Clippy and the full Linux/Windows matrix. The later focused test steps were skipped after the compile failure. Do not mark the subdivision/provider-coverage task complete until focused Linux and Windows Rust tests pass on the current head.
 
 ### 3. Verification and completion
 
