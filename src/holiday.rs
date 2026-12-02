@@ -141,6 +141,8 @@ struct RussiaHolidayProvenance {
     national_payload_json: String,
     regional_source: String,
     regional_source_commit: String,
+    #[serde(default)]
+    regional_rules_sha256: Option<String>,
     subdivision_code: String,
 }
 
@@ -696,7 +698,16 @@ fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError>
                 serde_json::from_str(&dataset.source_payload_json)
                     .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
             let registry = russian_regional_registry()?;
-            if provenance.format_version != 1
+            let rules_hash_valid = match provenance.format_version {
+                // Older cached datasets predate explicit rule-snapshot hashing.
+                1 => provenance.regional_rules_sha256.is_none(),
+                2 => {
+                    provenance.regional_rules_sha256.as_deref()
+                        == Some(russian_regional_rules_sha256().as_str())
+                }
+                _ => false,
+            };
+            if !rules_hash_valid
                 || provenance.national_source != SOURCE_ID
                 || provenance.regional_source != RUSSIA_RULES_SOURCE
                 || provenance.regional_source_commit != registry.source_commit
@@ -755,6 +766,12 @@ fn russian_regional_registry() -> Result<RussiaRegionalRegistry, HolidayError> {
     Ok(registry)
 }
 
+fn russian_regional_rules_sha256() -> String {
+    hex::encode(Sha256::digest(include_bytes!(
+        "../data/region/russia-regional-rules.json"
+    )))
+}
+
 fn augment_russian_regional_holidays(
     dataset: &mut HolidayDataset,
     subdivision_code: &str,
@@ -788,11 +805,12 @@ fn augment_russian_regional_holidays(
     dataset.holidays.dedup_by(|left, right| left.date == right.date && left.name == right.name);
 
     let provenance = RussiaHolidayProvenance {
-        format_version: 1,
+        format_version: 2,
         national_source: SOURCE_ID.into(),
         national_payload_json: dataset.source_payload_json.clone(),
         regional_source: RUSSIA_RULES_SOURCE.into(),
         regional_source_commit: registry.source_commit,
+        regional_rules_sha256: Some(russian_regional_rules_sha256()),
         subdivision_code: subdivision_code.into(),
     };
     dataset.source_payload_json = serde_json::to_string(&provenance)
@@ -1167,6 +1185,38 @@ mod tests {
 
         let calendar = restored.to_calendar().unwrap();
         assert!(calendar.dates.contains(&NaiveDate::from_ymd_opt(2026, 6, 24).unwrap()));
+    }
+
+    #[test]
+    fn russian_dataset_version_tracks_the_embedded_rules_snapshot() {
+        let dataset = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
+        let provenance: RussiaHolidayProvenance =
+            serde_json::from_str(&dataset.source_payload_json).unwrap();
+        let expected_rules_hash = russian_regional_rules_sha256();
+
+        assert_eq!(provenance.format_version, 2);
+        assert_eq!(
+            provenance.regional_rules_sha256.as_deref(),
+            Some(expected_rules_hash.as_str())
+        );
+        assert_eq!(
+            dataset.dataset_version,
+            hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()))
+        );
+    }
+
+    #[test]
+    fn legacy_russian_dataset_provenance_without_rules_hash_remains_readable() {
+        let mut dataset = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
+        let mut provenance: RussiaHolidayProvenance =
+            serde_json::from_str(&dataset.source_payload_json).unwrap();
+        provenance.format_version = 1;
+        provenance.regional_rules_sha256 = None;
+        dataset.source_payload_json = serde_json::to_string(&provenance).unwrap();
+        dataset.dataset_version =
+            hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()));
+
+        validate_dataset(&dataset).unwrap();
     }
 
     #[test]
