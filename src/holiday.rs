@@ -12,7 +12,9 @@ use tempfile::NamedTempFile;
 
 const API_BASE: &str = "https://nagerholidays.com/api/v4/Holidays";
 const SOURCE_ID: &str = "nager.date.community.api.v4";
-const RUSSIA_SOURCE_ID: &str = "nager.date.community.api.v4+jollyday.ru.regional.v1";
+const RUSSIA_SOURCE_ID: &str = "nager.date.community.api.v4+russia.working-days.v1";
+const LEGACY_RUSSIA_SOURCE_ID: &str =
+    "nager.date.community.api.v4+jollyday.ru.regional.v1";
 const RUSSIA_RULES_SOURCE: &str = "focus-shift/jollyday";
 const MAX_RESPONSE_BYTES: u64 = 1_048_576;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -673,6 +675,7 @@ fn load_current_dataset(
     // reapplied; the old immutable version is intentionally preserved.
     let legacy_cache = dataset.country_code == "RU"
         && (dataset.source == SOURCE_ID
+            || dataset.source == LEGACY_RUSSIA_SOURCE_ID
             || (dataset.source == RUSSIA_SOURCE_ID
                 && serde_json::from_str::<RussiaHolidayProvenance>(&dataset.source_payload_json)
                     .is_ok_and(|provenance| provenance.format_version < 3)));
@@ -831,7 +834,7 @@ fn validate_legacy_russian_dataset(dataset: &HolidayDataset) -> Result<String, H
                 .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
             Ok(dataset.source_payload_json.clone())
         }
-        RUSSIA_SOURCE_ID => {
+        LEGACY_RUSSIA_SOURCE_ID | RUSSIA_SOURCE_ID => {
             let provenance: RussiaHolidayProvenance =
                 serde_json::from_str(&dataset.source_payload_json)
                     .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
@@ -1473,6 +1476,7 @@ mod tests {
     fn legacy_russian_cache_is_upgraded_offline_and_keeps_immutable_history() {
         let root = tempfile::tempdir().unwrap();
         let mut legacy = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
+        legacy.source = LEGACY_RUSSIA_SOURCE_ID.into();
         let mut legacy_json: serde_json::Value =
             serde_json::from_str(&legacy.source_payload_json).unwrap();
         legacy_json["format_version"] = serde_json::json!(1);
