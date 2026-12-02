@@ -586,6 +586,27 @@ fn validate_dataset(dataset: &HolidayDataset) -> Result<(), HolidayError> {
             "holiday dataset metadata is invalid".into(),
         ));
     }
+    if let Some(subdivision_code) = dataset.subdivision_code.as_deref() {
+        let source: Vec<ApiHoliday> = serde_json::from_str(&dataset.source_payload_json)
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+        let regional_coverage_confirmed = source.iter().any(|item| {
+            if item.country_code != dataset.country_code || item.national_holiday {
+                return false;
+            }
+            let Ok(date) = NaiveDate::parse_from_str(&item.date, "%Y-%m-%d") else {
+                return false;
+            };
+            date.year() == dataset.year
+                && item.holiday_types.iter().any(|kind| kind == "Public")
+                && item.subdivision_codes.as_ref().is_some_and(|codes| {
+                    codes.iter().any(|code| code == subdivision_code)
+                })
+        });
+        if !regional_coverage_confirmed {
+            return Err(HolidayError::CoverageMissing);
+        }
+    }
+
     let mut previous: Option<(&str, &str)> = None;
     for holiday in &dataset.holidays {
         let date = NaiveDate::parse_from_str(&holiday.date, "%Y-%m-%d")
@@ -861,6 +882,52 @@ mod tests {
             calendar.covered_from,
             NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
         );
+    }
+
+    #[test]
+    fn subdivision_year_requires_matching_public_regional_coverage() {
+        assert_eq!(
+            parse_api_payload(NATIONAL_PAYLOAD.as_bytes(), "ES", Some("ES-MD"), 2026)
+                .unwrap_err()
+                .code(),
+            "holiday.coverage_missing"
+        );
+
+        let other_subdivision = PAYLOAD.replace("ES-MD", "ES-CT");
+        assert_eq!(
+            parse_api_payload(
+                other_subdivision.as_bytes(),
+                "ES",
+                Some("ES-MD"),
+                2026
+            )
+            .unwrap_err()
+            .code(),
+            "holiday.coverage_missing"
+        );
+
+        assert_eq!(
+            parse_api_payload(b"[]", "ES", Some("ES-MD"), 2026)
+                .unwrap_err()
+                .code(),
+            "holiday.coverage_missing"
+        );
+    }
+
+    #[test]
+    fn cache_validation_rechecks_regional_coverage_in_source_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let mut dataset = parse(Some("ES-MD"));
+        dataset.source_payload_json = NATIONAL_PAYLOAD.to_string();
+        dataset.dataset_version = hex::encode(Sha256::digest(
+            dataset.source_payload_json.as_bytes()
+        ));
+
+        assert_eq!(
+            install_dataset(root.path(), dataset).unwrap_err().code(),
+            "holiday.coverage_missing"
+        );
+        assert!(list_project_calendars(root.path()).unwrap().is_empty());
     }
 
     #[test]

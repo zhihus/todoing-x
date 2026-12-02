@@ -61,7 +61,7 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - [x] Add immutable SHA-256 source-payload versions, atomic current pointer, cache integrity checks and failed-refresh preservation tests.
 - [x] Add explicit `holidays refresh/status` CLI, local-only calendar loading and `store.info` coverage/version metadata.
 - [x] Add explicit post-init `region set/status` commands so users can confirm/change subdivision without altering timezone or system-detection baseline.
-- [ ] Validate configured subdivision codes against the official ISO 3166-2 registry and verify Nager.Date regional coverage before marking a region/year dataset complete.
+- [ ] Validate configured subdivision codes against the official ISO 3166-2 registry and verify Nager.Date regional coverage before marking a region/year dataset complete. Nager.Date coverage now fails closed for subdivision/year datasets unless the source payload contains at least one `Public` regional holiday explicitly mapped to the selected subdivision; cached datasets recheck this evidence from the immutable source payload. Official ISO registry membership validation remains open pending an authoritative machine-readable registry source.
 - [x] Implement multi-year local holiday calendar range loading with a combined version and fail-closed coverage; verify that a missing year rejects the whole range.
 - [x] Wire the verified multi-year local calendar loader into scheduler/tick execution: `run_tick` expands active series through the API handler, which calls `read_project_calendar_range` for WEEKDAYS rules; a missing required year returns `needs_input` and does not materialize occurrences.
 - [x] Implement alarms, recipient snapshots and durable per-recipient delivery records.
