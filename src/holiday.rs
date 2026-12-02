@@ -701,7 +701,10 @@ fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError>
                 || provenance.regional_source != RUSSIA_RULES_SOURCE
                 || provenance.regional_source_commit != registry.source_commit
                 || provenance.subdivision_code != subdivision
-                || serde_json::from_str::<Vec<ApiHoliday>>(&provenance.national_payload_json).is_err()
+                || serde_json::from_str::<Vec<ApiHoliday>>(
+                    &provenance.national_payload_json,
+                )
+                .is_err()
             {
                 return Err(HolidayError::InvalidDataset(
                     "Russian regional dataset provenance is invalid".into(),
