@@ -3,6 +3,7 @@ pub mod config;
 pub mod domain;
 mod git_safety;
 pub mod holiday;
+pub mod identity;
 pub mod initialization;
 pub mod migration;
 pub mod identity;
