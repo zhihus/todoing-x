@@ -54,7 +54,7 @@ Unknown or duplicate components are rejected. Clients must not silently normaliz
 
 - `COUNT` counts matching candidates from DTSTART before EXDATE filtering and before clipping to a requested query window.
 - `WEEKDAYS` requires a locally installed holiday dataset covering the required date range. Missing coverage fails closed with `holiday.coverage_missing`; expansion does not download data.
-- For Russia, the current dataset includes Nager.Date fixed federal public-holiday dates and the eight supported regional rule sets, but not annual Government-approved transfers of weekends/working days. `WEEKDAYS` therefore excludes only dates present in the dataset and is not a complete Russian production/workday calendar; do not use it as the sole source for payroll or legal workday calculations.
+- For Russia, the local dataset combines Nager.Date federal dates, the Article 112 fixed holiday on 8 January, Government-approved weekend transfers for 2024–2027, statutory weekend substitutions outside the special January 1–8 procedure, and (when selected) the eight supported regional rule sets. Transfer schedules currently cover only 2024–2027 and a Monday–Friday week; other Russian years fail closed with `holiday.coverage_missing`. Six-day schedules and shortened workday hours are not modelled, so this is not a complete payroll calendar.
 - For monthly days 29–31 that do not exist in a month, the caller must select the configured missing-day policy (ask, last day, or skip).
 - For yearly 29 February, the caller must select the configured leap-day policy (ask, skip, February 28, or March 1).
 - Expansion is bounded by the requested window and result limit.
