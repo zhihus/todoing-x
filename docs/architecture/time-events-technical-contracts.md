@@ -326,7 +326,7 @@ This section supersedes earlier implementation-status notes in this document. Ar
 
 ### Busy delivery policies
 - `deliver_anyway` is the default.
-- `skip` records a terminal skipped outcome with `skipped_at` and reason `busy_policy`; the public delivery-history response reports `status: skipped`.
+- Busy-policy `skip` currently persists `deliveries.status='cancelled'` with `skipped_at` and reason `busy_policy`; delivery history projects this row as public `status: skipped`. This storage/API status mismatch is known and must be normalized without losing existing history.
 - `defer_until_free` moves the scheduled delivery to the end of the continuous merged busy interval. Overlapping and touching intervals are merged; the next tick recalculates the interval and can extend the defer time.
 - The alarm's own source item is excluded from busy checks.
 - **Known contract limitation:** the current skip record stores the policy reason, not a durable list of every overlapping conflict reference. Do not describe that richer conflict audit as implemented.
