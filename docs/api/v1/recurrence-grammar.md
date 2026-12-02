@@ -24,12 +24,12 @@ Supported frequencies:
 
 Weekday tokens are `MO`, `TU`, `WE`, `TH`, `FR`, `SA`, and `SU`. Weekly `BYDAY` accepts a comma-separated list without duplicates. Ordinal monthly `BYDAY` accepts one weekday with ordinal 1–5 or -1 (last).
 
-Optional boundary: exactly one of `COUNT=<positive integer>` or `UNTIL=<YYYY-MM-DD or RFC3339 instant>`. They are mutually exclusive. Date-only expansion requires a date `UNTIL`; timed expansion uses an instant boundary.
+Optional end condition: omit both `COUNT` and `UNTIL` for an unbounded series. Otherwise specify exactly one of `COUNT=<positive integer>` or `UNTIL=<YYYY-MM-DD or RFC3339 instant>`; they are mutually exclusive. Date-only expansion requires a date `UNTIL`; timed expansion uses an instant boundary. An unbounded series continues until the user cancels or edits it. If the user has not stated an end condition, the client must ask whether the series is indefinite, limited to a number of occurrences, or ends on a date.
 
 ## Examples
 
 ```text
-DAILY;COUNT=10
+DAILY\nDAILY;COUNT=10
 WEEKLY;BYDAY=MO,WE,FR;UNTIL=2027-03-31
 MONTHLY;BYMONTHDAY=15
 MONTHLY;BYDAY=-1FR
