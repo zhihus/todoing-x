@@ -4828,7 +4828,7 @@ mod tests {
             ],
         ).unwrap();
 
-        let error = execute(request, root.path()).unwrap_err();
+        let error = execute(request, root.path(), false).unwrap_err();
         assert_eq!(error.code, "request_in_progress");
         let count: i64 = store
             .connection()
@@ -4865,7 +4865,7 @@ mod tests {
             [],
         ).unwrap();
 
-        let error = execute(request, root.path()).unwrap_err();
+        let error = execute(request, root.path(), false).unwrap_err();
         assert_eq!(error.code, "idempotency_key_legacy_scope");
         let count: i64 = store
             .connection()
@@ -8413,7 +8413,7 @@ mod tests {
             let request: Request = serde_json::from_value(case["request"].clone())
                 .expect("legacy request remains deserializable");
             let request_id = request.request_id.clone();
-            let data = execute(request, root.path()).expect("legacy operation succeeds");
+            let data = execute(request, root.path(), false).expect("legacy operation succeeds");
             for key in case["legacy_data_keys"].as_array().unwrap() {
                 let key = key.as_str().unwrap();
                 assert!(data.get(key).is_some(), "legacy response lost field {key}");
