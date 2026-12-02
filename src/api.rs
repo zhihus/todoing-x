@@ -864,7 +864,11 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     execute_with_authorization(request, root, false)
 }
 
-fn execute_with_authorization(request: Request, root: &Path, skip_authorization: bool) -> Result<Value, ApiError> {
+fn execute_with_authorization(
+    request: Request,
+    root: &Path,
+    skip_authorization: bool,
+) -> Result<Value, ApiError> {
     if !skip_authorization && request.operation != "store.init" {
         let secured = if request.operation == "store.migrate" {
             crate::security::prepare_project_store(root)
