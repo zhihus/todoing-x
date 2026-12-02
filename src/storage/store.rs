@@ -502,7 +502,8 @@ impl Store {
                 row.get::<_, i64>(2)? != 0,
             ))
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub(crate) fn connection(&self) -> Result<Connection, StoreError> {
