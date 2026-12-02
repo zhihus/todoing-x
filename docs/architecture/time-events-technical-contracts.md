@@ -247,7 +247,7 @@ Todoing создаёт календарь, расписания и напоми�
 
 Остаются verification prerequisites:
 - подтвердить покрытие Nager.Date для целевых country/subdivision/year и валидировать subdivision по официальному ISO 3166-2 registry;
-- завершить и проверить OS ACL, actor authorization, API request idempotency и secret redaction;
+- проверить OS-derived actor identity, API request idempotency и secret redaction;
 - завершить delivery/tick, recovery, retry, fallback и sink integration tests на Windows и Linux;
 - добавить migration failure/restart и checksum-mismatch recovery tests; backup-gate уже реализован;
 - проверить, что приватные данные расписаний и доставок не отслеживаются Git;
@@ -283,7 +283,7 @@ The client returns the selected option in a new mutation request with a new requ
 Stable error codes for this change:
 - `validation.invalid_field`, `validation.invalid_interval`;
 - `recurrence.unsupported_component`, `recurrence.invalid_rule`, `recurrence.invalid_boundary`;
-- `project.scope_violation`, `auth.permission_denied`, `auth.store_acl_invalid`;
+- `project.scope_violation`;
 - `idempotency.key_reused`;
 - `storage.backup_failed`, `storage.integrity_check_failed`, `storage.migration_failed`, `storage.schema_checksum_mismatch`;
 - `sink.invalid_config`, `sink.contract_violation`, `sink.delivery_failed`;
@@ -332,13 +332,9 @@ This section supersedes earlier implementation-status notes in this document. Ar
 ### Sink v1
 The authoritative request/response and transport limits are in [docs/sinks.md](../sinks.md). Both command and webhook paths validate the same response DTO. Empty command stdout or a webhook 2xx without a valid v1 JSON body is not success. Request/response limits are 256 KiB/64 KiB; default timeouts are 30 seconds for commands and 15 seconds for webhooks.
 
-### Local identity, roles and private storage
-- The caller-supplied API `actor_id` remains in the v1 envelope for compatibility but is untrusted attribution and is not used as an identity credential.
-- The audit/idempotency principal is derived from the executing OS account: UID on Unix, SID on Windows, namespaced by local client type.
-- Local project roles are Reader, Agent, Operator and Owner. Unknown operations fail closed; an unregistered operation does not receive a default Agent role.
-- Unix private storage uses owner-only directory/file modes (0700/0600). Windows private storage uses a protected DACL intended to grant Full Control only to the current SID and SYSTEM. Reparse points/symlinks are rejected.
-- Denials are appended to `.todoing/security-audit.jsonl`; successful domain mutations continue to use their existing append-only operation histories.
-- **Trust boundary:** processes running as the same OS user share that OS principal. This does not distinguish two agents running under one account and is not a network authentication service.
+### Local identity
+
+The API `actor_id` remains accepted for v1 compatibility but is not an identity credential. Audit and idempotency use the OS-derived principal, namespaced by local client type. Todoing does not assign application roles or inspect/tighten filesystem permissions.
 
 ### Remaining implementation boundaries
 - Explicit one-hop fallback outbox acceptance tests are not complete; a schema shape or serialized fallback request alone is not proof of end-to-end enqueue/dispatch.
