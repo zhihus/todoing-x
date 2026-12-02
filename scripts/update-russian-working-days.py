@@ -176,9 +176,10 @@ def validate() -> None:
         if year in seen_years:
             raise SystemExit(f"duplicate transfer schedule for {year}")
         seen_years.add(year)
-        if date.fromisoformat(year_record["decree"]["date"]).year >= year:
-            # The annual transfer resolution must be adopted before its target year.
-            pass
+        decree_date = date.fromisoformat(year_record["decree"]["date"])
+        publication_date = date.fromisoformat(year_record["decree"]["official_publication"])
+        if decree_date.year >= year or publication_date.year >= year:
+            raise SystemExit(f"decree for {year} was not adopted/published before its target year")
         seen_targets: set[str] = set()
         for transfer in year_record["transfers"]:
             source = date.fromisoformat(transfer["from"])
@@ -197,7 +198,7 @@ def validate() -> None:
             raise SystemExit(f"non-official resolution URL for {year}")
 
 def render() -> str:
-    return json.dumps(DATA, ensure_ascii=False, indent=2) + "\\n"
+    return json.dumps(DATA, ensure_ascii=False, indent=2) + "\n"
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -209,7 +210,7 @@ def main() -> int:
     expected = render()
     if args.write:
         OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-        OUTPUT.write_text(expected, encoding="utf-8", newline="\\n")
+        OUTPUT.write_text(expected, encoding="utf-8", newline="\n")
         print(f"wrote {OUTPUT.relative_to(ROOT)}")
         return 0
     actual = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else ""

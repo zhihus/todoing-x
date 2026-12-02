@@ -59,6 +59,8 @@ jobs:
         run: python scripts/update-region-reference-data.py --check
       - name: Verify Russian regional holiday rules
         run: python scripts/update-russian-region-reference.py --check
+      - name: Verify Russian annual working-day transfers
+        run: python scripts/update-russian-working-days.py --check
       - run: cargo test --lib region::tests
       - run: cargo test --lib region::persistence_tests
       - run: cargo test --lib holiday::tests
@@ -234,6 +236,8 @@ jobs:
           python-version: "3.12"
       - name: Verify pinned regional provider registry
         run: python scripts/update-region-reference-data.py --check
+      - name: Verify Russian annual working-day transfers
+        run: python scripts/update-russian-working-days.py --check
       - name: Install OpenSpec CLI
         run: npm install --global @fission-ai/openspec@1.16.0
       - name: Validate OpenSpec changes and specs
