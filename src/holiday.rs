@@ -1273,9 +1273,10 @@ mod tests {
             serde_json::from_str(&upgraded.source_payload_json).unwrap();
 
         assert_eq!(upgraded_provenance.format_version, 2);
+        let expected_rules_hash = russian_regional_rules_sha256();
         assert_eq!(
             upgraded_provenance.regional_rules_sha256.as_deref(),
-            Some(russian_regional_rules_sha256().as_str())
+            Some(expected_rules_hash.as_str())
         );
         assert_ne!(upgraded.dataset_version, legacy_version);
         assert!(legacy_path.is_file());
