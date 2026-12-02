@@ -696,11 +696,11 @@ fn load_current_dataset(
         let payload = validate_legacy_russian_dataset(&dataset)?;
         let upgraded = parse_api_payload(payload.as_bytes(), country_code, subdivision_code, year)
             .map_err(|error| match error {
-            HolidayError::CoverageMissing => HolidayError::CoverageMissing,
-            other => HolidayError::CacheCorrupt(format!(
-                "legacy Russian holiday cache cannot be upgraded: {other}"
-            )),
-        })?;
+                HolidayError::CoverageMissing => HolidayError::CoverageMissing,
+                other => HolidayError::CacheCorrupt(format!(
+                    "legacy Russian holiday cache cannot be upgraded: {other}"
+                )),
+            })?;
         install_dataset(root, upgraded.clone()).map_err(|error| match error {
             HolidayError::CoverageMissing => HolidayError::CoverageMissing,
             other => HolidayError::CacheCorrupt(format!(
@@ -1630,7 +1630,9 @@ mod tests {
         fs::create_dir_all(directory.join("versions")).unwrap();
         let stale_bytes = serde_json::to_vec(&stale).unwrap();
         fs::write(
-            directory.join("versions").join(format!("{stale_version}.json")),
+            directory
+                .join("versions")
+                .join(format!("{stale_version}.json")),
             &stale_bytes,
         )
         .unwrap();
@@ -1647,8 +1649,18 @@ mod tests {
 
         let refreshed = load_current_dataset(root.path(), "RU", None, 2026).unwrap();
         assert_ne!(refreshed.dataset_version, stale_version);
-        assert!(refreshed.holidays.iter().any(|holiday| holiday.date == "2026-01-08"));
-        assert!(directory.join("versions").join(format!("{stale_version}.json")).is_file());
+        assert!(
+            refreshed
+                .holidays
+                .iter()
+                .any(|holiday| holiday.date == "2026-01-08")
+        );
+        assert!(
+            directory
+                .join("versions")
+                .join(format!("{stale_version}.json"))
+                .is_file()
+        );
     }
 
     #[test]
