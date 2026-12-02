@@ -37,7 +37,7 @@ struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Actor identity recorded in task history (or TODOING_ACTOR_ID)"
+        help = "Legacy actor label accepted for compatibility; audit identity is derived from the OS account"
     )]
     actor: Option<String>,
     #[command(subcommand)]
