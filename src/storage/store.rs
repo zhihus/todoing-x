@@ -222,6 +222,7 @@ impl Store {
     pub fn initialize(root: impl AsRef<Path>, project_id: ProjectId) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
         let todoing_dir = root.join(".todoing");
+        fs::create_dir_all(&todoing_dir)?;
 
         let database_path = todoing_dir.join("todoing.db");
         if database_path.exists() {
