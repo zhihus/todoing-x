@@ -5,11 +5,11 @@ mod git_safety;
 pub mod holiday;
 pub mod initialization;
 pub mod migration;
+pub mod identity;
 #[rustfmt::skip]
 pub mod recurrence;
 pub mod region;
 pub mod schedule_queries;
-pub mod identity;
 pub mod storage;
 pub mod timezone;
 pub mod ui_server;
