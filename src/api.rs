@@ -4986,14 +4986,18 @@ mod tests {
     fn atomic_idempotency_commit_failure_rolls_back_task_create() {
         let root = setup_project();
         let store = Store::open(root.path(), None).unwrap();
-        store.connection().unwrap().execute_batch(
-            "CREATE TRIGGER reject_task_create_idempotency
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_task_create_idempotency
              BEFORE INSERT ON api_requests
              WHEN NEW.operation = 'task.create'
              BEGIN
                  SELECT RAISE(ABORT, 'injected idempotency persistence failure');
-             END;"
-        ).unwrap();
+             END;",
+            )
+            .unwrap();
 
         let mutation = request(
             "api-test-project",
@@ -5003,21 +5007,27 @@ mod tests {
         assert!(execute(mutation, root.path()).is_err());
 
         let connection = store.connection().unwrap();
-        let task_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM tasks WHERE title='Must roll back with response claim'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        let audit_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM operation_history WHERE operation='task.create'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        let claim_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM api_requests WHERE operation='task.create'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let task_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='Must roll back with response claim'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let audit_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM operation_history WHERE operation='task.create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let claim_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE operation='task.create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!((task_count, audit_count, claim_count), (0, 0, 0));
     }
 
@@ -5025,14 +5035,18 @@ mod tests {
     fn atomic_idempotency_commit_failure_rolls_back_calendar_event_create() {
         let root = setup_project();
         let store = Store::open(root.path(), None).unwrap();
-        store.connection().unwrap().execute_batch(
-            "CREATE TRIGGER reject_calendar_event_idempotency
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_calendar_event_idempotency
              BEFORE INSERT ON api_requests
              WHEN NEW.operation = 'calendar.event.create'
              BEGIN
                  SELECT RAISE(ABORT, 'injected idempotency persistence failure');
-             END;"
-        ).unwrap();
+             END;",
+            )
+            .unwrap();
 
         let mutation = request(
             "api-test-project",
@@ -5049,21 +5063,27 @@ mod tests {
         assert!(execute(mutation, root.path()).is_err());
 
         let connection = store.connection().unwrap();
-        let event_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM calendar_events WHERE event_id='must-roll-back'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        let audit_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM calendar_event_history WHERE event_id='must-roll-back'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        let claim_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM api_requests WHERE operation='calendar.event.create'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let event_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE event_id='must-roll-back'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let audit_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_event_history WHERE event_id='must-roll-back'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let claim_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE operation='calendar.event.create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!((event_count, audit_count, claim_count), (0, 0, 0));
     }
 
@@ -5077,17 +5097,22 @@ mod tests {
                 json!({"title":"Lock target"}),
             ),
             root.path(),
-        ).unwrap();
+        )
+        .unwrap();
         let task_id = created["task"]["id"].as_i64().unwrap();
         let store = Store::open(root.path(), None).unwrap();
-        store.connection().unwrap().execute_batch(
-            "CREATE TRIGGER reject_lock_acquire_idempotency
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_lock_acquire_idempotency
              BEFORE INSERT ON api_requests
              WHEN NEW.operation = 'task.lock.acquire'
              BEGIN
                  SELECT RAISE(ABORT, 'injected idempotency persistence failure');
-             END;"
-        ).unwrap();
+             END;",
+            )
+            .unwrap();
 
         let mutation = request(
             "api-test-project",
@@ -5097,16 +5122,20 @@ mod tests {
         assert!(execute(mutation, root.path()).is_err());
 
         let connection = store.connection().unwrap();
-        let lock_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM task_locks WHERE task_id=?1",
-            [task_id],
-            |row| row.get(0),
-        ).unwrap();
-        let claim_count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM api_requests WHERE operation='task.lock.acquire'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let lock_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM task_locks WHERE task_id=?1",
+                [task_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let claim_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE operation='task.lock.acquire'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!((lock_count, claim_count), (0, 0));
     }
 
