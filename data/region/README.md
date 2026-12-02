@@ -70,7 +70,7 @@ python scripts/update-russian-region-reference.py --check
 python scripts/update-russian-working-days.py --check
 ```
 
-CI runs both checks and the focused Rust region/holiday tests on Linux and Windows for draft PRs.
+CI runs all three reference-data generator checks and the focused Rust region/holiday tests on Linux and Windows for draft PRs.
 
 ## Validation rule
 
