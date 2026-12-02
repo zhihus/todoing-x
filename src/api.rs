@@ -864,10 +864,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     execute_internal(request, root)
 }
 
-fn execute_internal(
-    request: Request,
-    root: &Path,
-) -> Result<Value, ApiError> {
+fn execute_internal(request: Request, root: &Path) -> Result<Value, ApiError> {
     if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         && !request
             .request_id
@@ -4235,8 +4232,7 @@ pub fn expand_series_for_scheduler(
         }),
         lock_token: None,
     };
-    execute_internal(request, root)
-        .map_err(|error| format!("{}: {}", error.code, error.message))
+    execute_internal(request, root).map_err(|error| format!("{}: {}", error.code, error.message))
 }
 
 /// Execute a JSON API v1 request (the same format `todoing api` reads from
