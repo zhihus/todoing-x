@@ -65,28 +65,9 @@ fn materialize_recurrences(
     now: DateTime<Utc>,
 ) -> Result<(usize, usize, Vec<Value>), String> {
     let window_end = now + ChronoDuration::days(RECURRENCE_LOOKAHEAD_DAYS);
-    let series = {
-        let connection = store.connection().map_err(|error| error.to_string())?;
-        let mut statement = connection
-            .prepare(
-                "SELECT series_id, timezone_id, all_day
-                 FROM recurrence_series
-                 WHERE segment_active = 1
-                 ORDER BY series_id",
-            )
-            .map_err(|error| error.to_string())?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)? != 0,
-                ))
-            })
-            .map_err(|error| error.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?
-    };
+    let series = store
+        .active_recurrence_series()
+        .map_err(|error| error.to_string())?;
 
     let mut processed = 0;
     let mut materialized = 0;
@@ -616,7 +597,7 @@ mod tests {
         todoing::initialization::initialize(root.path(), Some(project_id.clone()), Some("UTC"))
             .unwrap();
         let store = Store::open(root.path(), Some(&project_id)).unwrap();
-        let connection = store.connection().unwrap();
+        let connection = rusqlite::Connection::open(store.database_path()).unwrap();
         connection.execute(
             "INSERT INTO calendar_events(event_id,title,timezone_id,start_at,end_at,status,created_at,updated_at)
              VALUES ('event-recurring','Daily event','UTC','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z','active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
@@ -654,8 +635,7 @@ mod tests {
 
         assert_eq!(report.recurrence_series_processed, 1);
         assert!(report.recurrence_occurrences_materialized >= 360);
-        let count: i64 = store
-            .connection()
+        let count: i64 = rusqlite::Connection::open(store.database_path())
             .unwrap()
             .query_row(
                 "SELECT COUNT(*) FROM occurrences WHERE series_id='series-daily'",
