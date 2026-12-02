@@ -32,28 +32,6 @@ jobs:
       - run: cargo fmt --check
       - run: cargo check --all-targets
 
-  targeted-process-tick-test:
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.96.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: Swatinem/rust-cache@v2
-      - name: Build embedded UI assets
-        working-directory: ui
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
-      - name: Run concurrent tick process integration test
-        run: cargo test --test cli concurrent_cli_ticks_plan_one_delivery_across_processes -- --exact
-
   test:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     strategy:
