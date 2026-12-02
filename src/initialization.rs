@@ -40,6 +40,7 @@ pub fn initialize_with_region(
 ) -> Result<InitializationReport, StoreError> {
     crate::git_safety::protect_private_project_data(root)?;
     let todoing_dir = root.join(TODOING_DIR);
+    fs::create_dir_all(&todoing_dir)?;
 
     let database_path = todoing_dir.join("todoing.db");
     if database_path.exists() {
