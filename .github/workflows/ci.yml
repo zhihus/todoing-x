@@ -159,7 +159,6 @@ jobs:
               if result.returncode != 0:
                   raise SystemExit(f"Release binary smoke test failed for {args}: {result.stderr}")
           print(f"PASS: {manifest['version']} {platform}-{arch} release package and binary smoke tests verified")
-          print(f"PASS: {manifest['version']} {platform}-{arch} release package verified")
           PY
 
       - name: Upload verified CI artifacts
