@@ -641,6 +641,21 @@ mod persistence_tests {
     }
 
     #[test]
+    fn accepts_only_russian_regions_with_verified_regional_rules() {
+        let root = tempfile::tempdir().unwrap();
+        let config =
+            initialize_project_region(root.path(), Some("RU"), Some("RU-CU")).unwrap();
+        assert_eq!(config.project_country_code.as_deref(), Some("RU"));
+        assert_eq!(config.project_subdivision_code.as_deref(), Some("RU-CU"));
+
+        let unsupported = tempfile::tempdir().unwrap();
+        assert!(initialize_project_region(unsupported.path(), Some("RU"), Some("RU-AD")).is_err());
+
+        let deferred = tempfile::tempdir().unwrap();
+        assert!(initialize_project_region(deferred.path(), Some("RU"), Some("RU-TA")).is_err());
+    }
+
+    #[test]
     fn invalid_country_code_is_rejected() {
         let root = tempfile::tempdir().unwrap();
         assert!(initialize_project_region(root.path(), Some("ZZ"), None).is_err());
