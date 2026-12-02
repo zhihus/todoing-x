@@ -953,15 +953,6 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     let request_hash = hex::encode(Sha256::digest(&canonical_request));
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-    let idempotency_context = ApiIdempotencyContext {
-        project_id: project_id.as_str().to_owned(),
-        actor_id: actor_id.clone(),
-        operation: operation.clone(),
-        request_id: request_id.clone(),
-        request_hash: request_hash.clone(),
-        started_at: now.clone(),
-    };
-
     {
         let mut connection = store.connection().map_err(store_error)?;
         let transaction = connection
