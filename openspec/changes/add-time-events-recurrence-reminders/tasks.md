@@ -85,9 +85,9 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 
 - CI Run #1769 on commit `75d73f1` failed. `fast-check` stopped at `cargo fmt --check` because `src/holiday.rs` contained Cyrillic text in a Rust byte-string literal. Both focused Linux/Windows jobs also failed to compile at `cargo test --lib region::tests` for the same source error.
 - In that run, the two then-existing generator checks passed on Ubuntu and Windows: `update-region-reference-data.py --check` and `update-russian-region-reference.py --check`. The Russian working-day generator was added later and has **not** been run.
-- The UTF-8 test fixture was corrected in `076b706`. Subsequent static changes added the Russian five-day transfer registry (2024–2027), Article 112's fixed 8 January date, combined calendar-snapshot/engine fingerprinting, and offline migration for legacy national and regional Russian caches.
-- New unrun Rust tests cover transfer-day inclusion, fail-closed behavior outside the pinned years, stale snapshot rejection, and migration of legacy regional/national caches while retaining immutable history.
-- **Not tested on current code commit `a183d4e`:** `cargo fmt --check`, Rust compilation, focused Rust tests, all three reference generator checks, Clippy, full Rust tests and the Linux/Windows matrix. No CI run exists for the current code. Do not mark the regional/calendar verification tasks complete until those checks pass.
+- The UTF-8 test fixture was corrected in `076b706`. Subsequent static changes added the Russian five-day transfer registry (2024–2027), Article 112's fixed 8 January holiday, engine-plus-data snapshot fingerprinting, and offline migration for legacy national/regional caches, including stale v4 snapshots.
+- New unrun Rust tests cover transfer-day inclusion, fail-closed behavior outside the pinned years, stale snapshot rejection and offline migration of legacy regional/national caches while retaining immutable history.
+- **Not tested on current code commit `39b1c2d`:** `cargo fmt --check`, Rust compilation, focused Rust tests, all three reference generator checks, Clippy, full Rust tests and the Linux/Windows matrix. No CI run exists for the current code. Do not mark the regional/calendar verification tasks complete until those checks pass.
 
 
 ### 3. Verification and completion

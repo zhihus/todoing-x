@@ -48,16 +48,18 @@ The transfer registry records Government resolutions for 2024–2027: No. 1314, 
 **Coverage is limited to 2024–2027 and a Monday–Friday workweek.** Other Russian years fail closed with `holiday.coverage_missing` until their transfer schedule is pinned. This is not a complete payroll calendar: six-day schedules, working Saturdays, shortened workday hours and regional holidays outside the eight listed subjects are not represented. Tatarstan and Bashkortostan remain deferred; the other 73 subjects are not marked covered. The eight imported regional law references still need independent verification against official regional publication portals.
 
 The Russian cache fingerprint covers the calendar-engine version and both embedded JSON snapshots (`russia-regional-rules.json` and `russia-working-days.json`). Legacy national and regional Russian caches are rebuilt offline from their retained Nager payload; the previous immutable version is retained and the current pointer advances to the new snapshot. The Rust changes, new cache-migration tests and new transfer-registry generator check have not yet been run; see the OpenSpec verification status.
-Regenerate/check the Russian rules with:
+Check all Russian reference inputs:
 
 ```sh
 python scripts/update-russian-region-reference.py --check
+python scripts/update-russian-working-days.py --check
 ```
 
-Regenerate both reference files only after intentionally changing the pinned source:
+Regenerate the corresponding snapshot only after verifying and intentionally changing its pinned legal/source input:
 
 ```sh
 python scripts/update-russian-region-reference.py --write
+python scripts/update-russian-working-days.py --write
 ```
 
 ## Verification commands
@@ -65,6 +67,7 @@ python scripts/update-russian-region-reference.py --write
 ```sh
 python scripts/update-region-reference-data.py --check
 python scripts/update-russian-region-reference.py --check
+python scripts/update-russian-working-days.py --check
 ```
 
 CI runs both checks and the focused Rust region/holiday tests on Linux and Windows for draft PRs.
