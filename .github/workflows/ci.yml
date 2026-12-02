@@ -158,6 +158,11 @@ jobs:
               if manifest["source_commit"] not in version_txt or manifest["version"] not in version_txt:
                   raise SystemExit("Portable VERSION.txt provenance is incomplete")
 
+          for args in (["--help"], ["version"]):
+              result = subprocess.run([str(binary), *args], capture_output=True, text=True)
+              if result.returncode != 0:
+                  raise SystemExit(f"Release binary smoke test failed for {args}: {result.stderr}")
+          print(f"PASS: {manifest['version']} {platform}-{arch} release package and binary smoke tests verified")
           print(f"PASS: {manifest['version']} {platform}-{arch} release package verified")
           PY
 
