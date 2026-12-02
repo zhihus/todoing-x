@@ -1133,15 +1133,6 @@ fn open_sqlite_context(
 ) -> SqliteContext {
     let store =
         SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
-    if let Err(message) = todoing::security::authorize_operation(root, required_operation) {
-        todoing::security::record_denial(root, "cli", required_operation, &message);
-        let code = if message.starts_with("auth.permission_denied") {
-            "auth.permission_denied"
-        } else {
-            "auth.store_acl_invalid"
-        };
-        cli_failure(json_output, code, 4, message, false);
-    }
     let config_path = root.join(".todoing").join("config.toml");
     let config_text = fs::read_to_string(&config_path).unwrap_or_else(|error| {
         cli_failure(
@@ -1156,14 +1147,14 @@ fn open_sqlite_context(
         cli_failure(json_output, "config_invalid", 2, error.to_string(), false)
     });
     let actor_id = ActorId::new(
-        todoing::security::actor_key("cli").unwrap_or_else(|message| {
-            cli_failure(json_output, "auth.store_acl_invalid", 2, message, false)
+        todoing::identity::actor_key("cli").unwrap_or_else(|message| {
+            cli_failure(json_output, "actor_identity_unavailable", 2, message, false)
         }),
     )
     .unwrap_or_else(|error| {
         cli_failure(
             json_output,
-            "auth.store_acl_invalid",
+            "actor_identity_unavailable",
             2,
             error.to_string(),
             false,
@@ -1457,13 +1448,13 @@ fn run_sqlite(cli: Cli) {
         let project_id = ProjectId::new(args.project_id.clone()).unwrap_or_else(|error| {
             cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
         });
-        let actor_id = ActorId::new(todoing::security::actor_key("cli").unwrap_or_else(
-            |message| cli_failure(json_output, "auth.store_acl_invalid", 2, message, false),
+        let actor_id = ActorId::new(todoing::identity::actor_key("cli").unwrap_or_else(
+            |message| cli_failure(json_output, "actor_identity_unavailable", 2, message, false),
         ))
         .unwrap_or_else(|error| {
             cli_failure(
                 json_output,
-                "auth.store_acl_invalid",
+                "actor_identity_unavailable",
                 2,
                 error.to_string(),
                 false,
