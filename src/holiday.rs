@@ -397,14 +397,6 @@ fn parse_api_payload(
             continue;
         }
         let subdivisions = item.subdivision_codes.unwrap_or_default();
-        if subdivisions
-            .iter()
-            .any(|code| !crate::region::is_iso_subdivision_code(country_code, code))
-        {
-            return Err(HolidayError::InvalidDataset(
-                "holiday response contains an invalid ISO 3166-2 subdivision code".into(),
-            ));
-        }
         if item.national_holiday && !subdivisions.is_empty() {
             return Err(HolidayError::InvalidDataset(
                 "national holiday unexpectedly lists subdivisions".into(),
@@ -415,12 +407,36 @@ fn parse_api_payload(
                 "regional public holiday has no subdivision coverage".into(),
             ));
         }
+
+        let mut supported_subdivisions = Vec::new();
+        for code in &subdivisions {
+            if !crate::region::has_iso_subdivision_code_format(country_code, code) {
+                return Err(HolidayError::InvalidDataset(
+                    "holiday response contains a malformed or wrong-country subdivision code"
+                        .into(),
+                ));
+            }
+            if !crate::region::is_iso_subdivision_code(country_code, code) {
+                // Some Nager providers currently publish local identifiers that are not ISO 3166-2.
+                // Keep country-wide holidays usable, but never treat these identifiers as ISO regions.
+                continue;
+            }
+            if !crate::region::is_nager_subdivision_supported(country_code, code) {
+                return Err(HolidayError::InvalidDataset(
+                    "holiday response subdivision is absent from the pinned Nager provider registry"
+                        .into(),
+                ));
+            }
+            supported_subdivisions.push(code.as_str());
+        }
+        if !item.national_holiday && supported_subdivisions.is_empty() {
+            continue;
+        }
         if !item.national_holiday && subdivision_code.is_none() {
             return Err(HolidayError::RegionRequired);
         }
         let applies = item.national_holiday
-            || subdivision_code
-                .is_some_and(|selected| subdivisions.iter().any(|code| code == selected));
+            || subdivision_code.is_some_and(|selected| supported_subdivisions.contains(&selected));
         if applies {
             holidays.push(HolidayDate {
                 date: item.date,
@@ -586,27 +602,6 @@ fn validate_dataset(dataset: &HolidayDataset) -> Result<(), HolidayError> {
             "holiday dataset metadata is invalid".into(),
         ));
     }
-    if let Some(subdivision_code) = dataset.subdivision_code.as_deref() {
-        let source: Vec<ApiHoliday> = serde_json::from_str(&dataset.source_payload_json)
-            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
-        let regional_coverage_confirmed = source.iter().any(|item| {
-            if item.country_code != dataset.country_code || item.national_holiday {
-                return false;
-            }
-            let Ok(date) = NaiveDate::parse_from_str(&item.date, "%Y-%m-%d") else {
-                return false;
-            };
-            date.year() == dataset.year
-                && item.holiday_types.iter().any(|kind| kind == "Public")
-                && item.subdivision_codes.as_ref().is_some_and(|codes| {
-                    codes.iter().any(|code| code == subdivision_code)
-                })
-        });
-        if !regional_coverage_confirmed {
-            return Err(HolidayError::CoverageMissing);
-        }
-    }
-
     let mut previous: Option<(&str, &str)> = None;
     for holiday in &dataset.holidays {
         let date = NaiveDate::parse_from_str(&holiday.date, "%Y-%m-%d")
@@ -639,6 +634,13 @@ fn validate_region(country_code: &str, subdivision_code: Option<&str>) -> Result
     {
         return Err(HolidayError::InvalidDataset(
             "invalid ISO 3166-2 subdivision code".into(),
+        ));
+    }
+    if subdivision_code
+        .is_some_and(|code| !crate::region::is_nager_subdivision_supported(country_code, code))
+    {
+        return Err(HolidayError::InvalidDataset(
+            "subdivision is not supported by the pinned Nager.Date provider registry".into(),
         ));
     }
     Ok(())
@@ -885,49 +887,58 @@ mod tests {
     }
 
     #[test]
-    fn subdivision_year_requires_matching_public_regional_coverage() {
-        assert_eq!(
-            parse_api_payload(NATIONAL_PAYLOAD.as_bytes(), "ES", Some("ES-MD"), 2026)
-                .unwrap_err()
-                .code(),
-            "holiday.coverage_missing"
-        );
+    fn selected_region_coverage_comes_from_pinned_provider_registry() {
+        let empty = parse_api_payload(b"[]", "ES", Some("ES-MD"), 2026).unwrap();
+        assert!(empty.holidays.is_empty());
+
+        let national = parse_api_payload(NATIONAL_PAYLOAD.as_bytes(), "ES", Some("ES-MD"), 2026)
+            .unwrap();
+        assert_eq!(national.holidays.len(), 1);
 
         let other_subdivision = PAYLOAD.replace("ES-MD", "ES-CT");
-        assert_eq!(
-            parse_api_payload(
-                other_subdivision.as_bytes(),
-                "ES",
-                Some("ES-MD"),
-                2026
-            )
-            .unwrap_err()
-            .code(),
-            "holiday.coverage_missing"
-        );
-
-        assert_eq!(
-            parse_api_payload(b"[]", "ES", Some("ES-MD"), 2026)
-                .unwrap_err()
-                .code(),
-            "holiday.coverage_missing"
-        );
+        let madrid = parse_api_payload(
+            other_subdivision.as_bytes(),
+            "ES",
+            Some("ES-MD"),
+            2026,
+        )
+        .unwrap();
+        assert_eq!(madrid.holidays.len(), 1);
     }
 
     #[test]
-    fn cache_validation_rechecks_regional_coverage_in_source_payload() {
+    fn cache_validation_rejects_subdivision_without_nager_provider_support() {
         let root = tempfile::tempdir().unwrap();
         let mut dataset = parse(Some("ES-MD"));
-        dataset.source_payload_json = NATIONAL_PAYLOAD.to_string();
-        dataset.dataset_version = hex::encode(Sha256::digest(
-            dataset.source_payload_json.as_bytes()
-        ));
+        dataset.subdivision_code = Some("ES-CE".to_string());
 
         assert_eq!(
             install_dataset(root.path(), dataset).unwrap_err().code(),
-            "holiday.coverage_missing"
+            "holiday.dataset_invalid"
         );
         assert!(list_project_calendars(root.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn non_iso_nager_region_identifiers_are_not_treated_as_iso_regions() {
+        let payload = r#"[
+          {"date":"2026-01-01","name":"National","countryCode":"MZ","nationalHoliday":true,"subdivisionCodes":null,"holidayTypes":["Public"]},
+          {"date":"2026-02-01","name":"Local identifier","countryCode":"MZ","nationalHoliday":false,"subdivisionCodes":["MZ-CD"],"holidayTypes":["Public"]}
+        ]"#;
+        let dataset = parse_api_payload(payload.as_bytes(), "MZ", None, 2026).unwrap();
+        assert_eq!(dataset.holidays.len(), 1);
+        assert_eq!(dataset.holidays[0].name, "National");
+    }
+
+    #[test]
+    fn rejects_iso_region_in_payload_when_not_in_pinned_nager_manifest() {
+        let payload = PAYLOAD.replace("ES-MD", "ES-CE");
+        assert_eq!(
+            parse_api_payload(payload.as_bytes(), "ES", Some("ES-MD"), 2026)
+                .unwrap_err()
+                .code(),
+            "holiday.dataset_invalid"
+        );
     }
 
     #[test]

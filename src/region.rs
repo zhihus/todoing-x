@@ -1,4 +1,8 @@
 use serde::Serialize;
+use std::{
+    collections::HashSet,
+    sync::OnceLock,
+};
 
 /// Result of best-effort system region discovery.
 ///
@@ -84,8 +88,57 @@ pub fn is_iso_country_code(value: &str) -> bool {
         .any(|code| code == value)
 }
 
-/// Validate ISO 3166-2 code structure and country prefix, not registry membership.
-pub fn is_iso_subdivision_code(country_code: &str, subdivision_code: &str) -> bool {
+#[derive(serde::Deserialize)]
+struct IsoSubdivisionCodeRegistry {
+    format_version: u32,
+    codes: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct NagerSubdivisionRegistry {
+    format_version: u32,
+    providers: Vec<NagerSubdivisionProvider>,
+}
+
+#[derive(serde::Deserialize)]
+struct NagerSubdivisionProvider {
+    country_code: String,
+    subdivisions: Vec<String>,
+}
+
+fn iso_subdivision_codes() -> &'static HashSet<String> {
+    static CODES: OnceLock<HashSet<String>> = OnceLock::new();
+    CODES.get_or_init(|| {
+        let registry: IsoSubdivisionCodeRegistry =
+            serde_json::from_str(include_str!("../data/region/iso-3166-2.json"))
+                .expect("embedded ISO 3166-2 registry must be valid JSON");
+        assert_eq!(registry.format_version, 1, "unsupported ISO registry format");
+        registry.codes.into_iter().collect()
+    })
+}
+
+fn nager_subdivision_codes() -> &'static HashSet<String> {
+    static CODES: OnceLock<HashSet<String>> = OnceLock::new();
+    CODES.get_or_init(|| {
+        let registry: NagerSubdivisionRegistry =
+            serde_json::from_str(include_str!("../data/region/nager-subdivisions.json"))
+                .expect("embedded Nager subdivision registry must be valid JSON");
+        assert_eq!(registry.format_version, 1, "unsupported Nager registry format");
+        registry
+            .providers
+            .into_iter()
+            .flat_map(|provider| {
+                provider
+                    .subdivisions
+                    .into_iter()
+                    .filter(move |code| code.starts_with(&format!("{}-", provider.country_code)))
+            })
+            .collect()
+    })
+}
+
+/// Check the ISO 3166-2 syntax and country prefix without consulting the registry.
+pub fn has_iso_subdivision_code_format(country_code: &str, subdivision_code: &str) -> bool {
     let Some(suffix) = subdivision_code.strip_prefix(&format!("{country_code}-")) else {
         return false;
     };
@@ -93,6 +146,18 @@ pub fn is_iso_subdivision_code(country_code: &str, subdivision_code: &str) -> bo
         && suffix
             .bytes()
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+}
+
+/// Check exact membership in the pinned ISO 3166-2 registry.
+pub fn is_iso_subdivision_code(country_code: &str, subdivision_code: &str) -> bool {
+    has_iso_subdivision_code_format(country_code, subdivision_code)
+        && iso_subdivision_codes().contains(subdivision_code)
+}
+
+/// Check the intersection of ISO 3166-2 and the pinned Nager.Date provider registry.
+pub fn is_nager_subdivision_supported(country_code: &str, subdivision_code: &str) -> bool {
+    is_iso_subdivision_code(country_code, subdivision_code)
+        && nager_subdivision_codes().contains(subdivision_code)
 }
 
 #[cfg(windows)]
@@ -202,6 +267,22 @@ mod tests {
         assert_eq!(country_from_locale("de_DE.UTF-8"), Some("DE".into()));
         let parsed = country_from_locale("en_US@euro");
         assert_eq!(parsed, Some("US".into()));
+    }
+
+    #[test]
+    fn pinned_subdivision_registries_require_exact_iso_and_nager_membership() {
+        assert!(is_iso_subdivision_code("IT", "IT-21"));
+        assert!(!is_iso_subdivision_code("IT", "IT-999"));
+        assert!(!is_iso_subdivision_code("MZ", "MZ-CD"));
+        assert!(!is_iso_subdivision_code("KR", "KR-51"));
+
+        assert!(is_nager_subdivision_supported("IT", "IT-21"));
+        assert!(!is_nager_subdivision_supported("ES", "ES-CE"));
+        assert!(!is_nager_subdivision_supported("MZ", "MZ-CD"));
+        assert!(!is_nager_subdivision_supported("KR", "KR-51"));
+
+        assert_eq!(iso_subdivision_codes().len(), 5046);
+        assert_eq!(nager_subdivision_codes().len(), 308);
     }
 
     #[test]
@@ -322,6 +403,11 @@ impl ProjectRegionConfig {
             if !is_iso_subdivision_code(country, subdivision) {
                 return Err(format!(
                     "invalid ISO 3166-2 subdivision code: {subdivision}"
+                ));
+            }
+            if !is_nager_subdivision_supported(country, subdivision) {
+                return Err(format!(
+                    "subdivision is not supported by the pinned Nager.Date provider registry: {subdivision}"
                 ));
             }
         }
@@ -485,6 +571,12 @@ mod persistence_tests {
         let root = tempfile::tempdir().unwrap();
         assert!(initialize_project_region(root.path(), None, Some("ES-MD")).is_err());
         assert!(initialize_project_region(root.path(), Some("US"), Some("ES-MD")).is_err());
+    }
+
+    #[test]
+    fn rejects_iso_subdivision_without_nager_provider_support() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(initialize_project_region(root.path(), Some("ES"), Some("ES-CE")).is_err());
     }
 
     #[test]
