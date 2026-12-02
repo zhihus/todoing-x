@@ -632,6 +632,35 @@ fn load_current_dataset(
             "holiday cache identity does not match its directory".into(),
         ));
     }
+
+    // Migrate legacy Russian regional datasets offline. Their original Nager
+    // payload is retained in provenance, so current pinned regional rules can
+    // be reapplied without contacting the external API.
+    if dataset.source == RUSSIA_SOURCE_ID {
+        let provenance: RussiaHolidayProvenance =
+            serde_json::from_str(&dataset.source_payload_json)
+                .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
+        if provenance.format_version == 1 {
+            let upgraded = parse_api_payload(
+                provenance.national_payload_json.as_bytes(),
+                country_code,
+                subdivision_code,
+                year,
+            )
+            .map_err(|error| {
+                HolidayError::CacheCorrupt(format!(
+                    "legacy Russian holiday cache cannot be upgraded: {error}"
+                ))
+            })?;
+            install_dataset(root, upgraded.clone()).map_err(|error| {
+                HolidayError::CacheCorrupt(format!(
+                    "legacy Russian holiday cache upgrade failed: {error}"
+                ))
+            })?;
+            return Ok(upgraded);
+        }
+    }
+
     Ok(dataset)
 }
 
@@ -1219,17 +1248,43 @@ mod tests {
     }
 
     #[test]
-    fn legacy_russian_dataset_provenance_without_rules_hash_remains_readable() {
-        let mut dataset = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
+    fn legacy_russian_cache_is_upgraded_offline_and_keeps_immutable_history() {
+        let root = tempfile::tempdir().unwrap();
+        let mut legacy = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
         let mut provenance: RussiaHolidayProvenance =
-            serde_json::from_str(&dataset.source_payload_json).unwrap();
+            serde_json::from_str(&legacy.source_payload_json).unwrap();
         provenance.format_version = 1;
         provenance.regional_rules_sha256 = None;
-        dataset.source_payload_json = serde_json::to_string(&provenance).unwrap();
-        dataset.dataset_version =
-            hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()));
+        legacy.source_payload_json = serde_json::to_string(&provenance).unwrap();
+        legacy.dataset_version =
+            hex::encode(Sha256::digest(legacy.source_payload_json.as_bytes()));
+        let legacy_version = legacy.dataset_version.clone();
 
-        validate_dataset(&dataset).unwrap();
+        install_dataset(root.path(), legacy).unwrap();
+        let directory = cache_directory(root.path(), "RU", Some("RU-CU"), 2026);
+        let legacy_path = directory
+            .join("versions")
+            .join(format!("{legacy_version}.json"));
+        assert!(legacy_path.is_file());
+
+        let upgraded =
+            load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
+        let upgraded_provenance: RussiaHolidayProvenance =
+            serde_json::from_str(&upgraded.source_payload_json).unwrap();
+
+        assert_eq!(upgraded_provenance.format_version, 2);
+        assert_eq!(
+            upgraded_provenance.regional_rules_sha256.as_deref(),
+            Some(russian_regional_rules_sha256().as_str())
+        );
+        assert_ne!(upgraded.dataset_version, legacy_version);
+        assert!(legacy_path.is_file());
+
+        let pointer: CurrentPointer = serde_json::from_slice(
+            &fs::read(directory.join("current.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pointer.dataset_version, upgraded.dataset_version);
     }
 
     #[test]
