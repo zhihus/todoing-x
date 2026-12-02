@@ -339,8 +339,8 @@ The authoritative request/response and transport limits are in [docs/sinks.md](.
 The API `actor_id` remains accepted for v1 compatibility but is not an identity credential. Audit and idempotency use the OS-derived principal, namespaced by local client type. Todoing does not assign application roles or inspect/tighten filesystem permissions.
 
 ### Remaining implementation boundaries
-- Explicit one-hop fallback outbox acceptance tests are not complete; a schema shape or serialized fallback request alone is not proof of end-to-end enqueue/dispatch.
+- **Covered:** configured fallback tests prove terminal-only enqueue, independent fallback delivery identity/history and recursion prevention. They do not by themselves prove successful end-to-end execution of the fallback sink and recording of its final external result; that integration path still requires a focused test.
 - Acknowledgement, completion, snooze and user skip actions are not complete.
 - Tick materializes active recurrence series through a rolling 365-day window before alarm planning; expansion is bounded and does not generate an infinite series.
 - All 35 SQL-backed mutating API operations use transaction-local response persistence: the request ledger, domain mutation and operation audit commit together; missing context fails closed. The two file-backed operations, snapshot and restore, use a durable maintenance journal and staged database with startup recovery. Failure-injection rollback tests cover TaskRepository, a direct SQL-handler and lock-service path. CI Run #1792 passed all four idempotency tests and the registry test on Linux and Windows.
-- Migration failure/restart/checksum-mismatch recovery and the official subdivision/holiday-coverage verification remain open.
+- Migration failure/restart and checksum-drift detection/repair have dedicated tests in the repository. The full Rust test job and OpenSpec validation are skipped for this Draft PR, so those suites have not been re-run against the current head. Official Russian production-calendar fixture verification and independent regional-law verification remain open.
