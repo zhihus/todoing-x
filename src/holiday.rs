@@ -145,7 +145,6 @@ struct RussiaHolidayProvenance {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RussiaRegionalRegistry {
     format_version: u32,
     source_commit: String,
@@ -153,7 +152,6 @@ struct RussiaRegionalRegistry {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RussiaRegionalSubdivision {
     subdivision_code: String,
     rules: Vec<RussiaRegionalRule>,
@@ -817,8 +815,8 @@ fn russian_regional_rule_date(
             })?;
             let observed = if *move_weekend_to_next_monday {
                 match date.weekday() {
-                    Weekday::Saturday => date + ChronoDuration::days(2),
-                    Weekday::Sunday => date + ChronoDuration::days(1),
+                    Weekday::Sat => date + ChronoDuration::days(2),
+                    Weekday::Sun => date + ChronoDuration::days(1),
                     _ => date,
                 }
             } else {
