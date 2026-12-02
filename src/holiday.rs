@@ -219,6 +219,7 @@ enum RussiaRegionalRule {
         days: i64,
         name: String,
     },
+    #[serde(rename = "last_monday_before_november_25")]
     LastMondayBeforeNovember25 {
         name: String,
     },
