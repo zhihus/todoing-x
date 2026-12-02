@@ -43,10 +43,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - uses: Swatinem/rust-cache@v2
+      - name: Build embedded UI assets
+        working-directory: ui
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
       - name: Verify pinned regional provider registry
         run: python scripts/update-region-reference-data.py --check
       - name: Verify Russian regional holiday rules
