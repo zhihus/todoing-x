@@ -27,6 +27,93 @@ pub struct Task {
     pub dependencies: Vec<TaskId>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ApiIdempotencyContext {
+    pub project_id: String,
+    pub actor_id: String,
+    pub operation: String,
+    pub request_id: String,
+    pub request_hash: String,
+    pub started_at: String,
+}
+
+impl ApiIdempotencyContext {
+    pub fn persist_in_transaction(
+        &self,
+        transaction: &Transaction<'_>,
+        response: &Value,
+    ) -> Result<(), StoreError> {
+        let response_json = serde_json::to_string(response).map_err(|error| {
+            StoreError::InvalidConfig(format!("Cannot serialize API response: {error}"))
+        })?;
+        let completed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+        let existing: Option<(String, String, String)> = transaction
+            .query_row(
+                "SELECT request_hash,state,transaction_mode FROM api_requests
+                 WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+                params![
+                    self.project_id,
+                    self.actor_id,
+                    self.operation,
+                    self.request_id
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        match existing {
+            Some((stored_hash, _, _)) if stored_hash != self.request_hash => {
+                return Err(StoreError::ApiIdempotencyKeyReused);
+            }
+            Some((_, state, _)) if state == "completed" => {
+                return Err(StoreError::ApiIdempotencyReplay);
+            }
+            Some((_, _, mode)) if mode != "atomic_v1" => {
+                return Err(StoreError::InvalidConfig(
+                    "A legacy API request claim cannot be completed atomically".into(),
+                ));
+            }
+            Some(_) => {
+                let changed = transaction.execute(
+                    "UPDATE api_requests
+                     SET state='completed',response_json=?1,completed_at=?2
+                     WHERE project_id=?3 AND actor_id=?4 AND operation=?5
+                       AND request_id=?6 AND state='processing' AND transaction_mode='atomic_v1'",
+                    params![
+                        response_json,
+                        completed_at,
+                        self.project_id,
+                        self.actor_id,
+                        self.operation,
+                        self.request_id
+                    ],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::ApiIdempotencyReplay);
+                }
+            }
+            None => {
+                transaction.execute(
+                    "INSERT INTO api_requests(
+                        project_id,actor_id,operation,request_id,request_hash,state,
+                        response_json,started_at,completed_at,transaction_mode
+                     ) VALUES (?1,?2,?3,?4,?5,'completed',?6,?7,?8,'atomic_v1')",
+                    params![
+                        self.project_id,
+                        self.actor_id,
+                        self.operation,
+                        self.request_id,
+                        self.request_hash,
+                        response_json,
+                        self.started_at,
+                        completed_at
+                    ],
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewTask {
     pub title: String,
@@ -133,6 +220,7 @@ pub struct TaskRepository {
     store: Store,
     config: ProjectConfig,
     lock_credential: Option<LockCredential>,
+    api_idempotency: Option<ApiIdempotencyContext>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +258,7 @@ impl TaskRepository {
             store,
             config,
             lock_credential: None,
+            api_idempotency: None,
         })
     }
 
@@ -191,8 +280,37 @@ impl TaskRepository {
         repository
     }
 
+    pub fn with_api_idempotency(&self, context: ApiIdempotencyContext) -> Self {
+        let mut repository = self.clone();
+        repository.api_idempotency = Some(context);
+        repository
+    }
+
+    pub fn task_value_in_transaction(
+        &self,
+        transaction: &Transaction<'_>,
+        task: &Task,
+    ) -> Result<Value, StoreError> {
+        api_task_value(transaction, task)
+    }
+
+    fn persist_api_response(
+        &self,
+        transaction: &Transaction<'_>,
+        response: &Value,
+    ) -> Result<(), StoreError> {
+        if let Some(context) = &self.api_idempotency {
+            context.persist_in_transaction(transaction, response)?;
+        }
+        Ok(())
+    }
+
     pub fn lock_service(&self) -> Result<TaskLockService, StoreError> {
-        TaskLockService::new(self.store.clone(), self.config.clone())
+        let service = TaskLockService::new(self.store.clone(), self.config.clone())?;
+        Ok(match &self.api_idempotency {
+            Some(context) => service.with_api_idempotency(context.clone()),
+            None => service,
+        })
     }
 
     fn check_lock(
@@ -296,6 +414,23 @@ impl TaskRepository {
             None,
             None,
         )?;
+        if self
+            .api_idempotency
+            .as_ref()
+            .is_some_and(|context| context.operation == "task.create")
+        {
+            let event_id: Option<i64> = transaction.query_row(
+                "SELECT event_id FROM operation_history WHERE task_id=?1 AND operation='task.create' ORDER BY event_id DESC LIMIT 1",
+                params![id.get()],
+                |row| row.get(0),
+            )?;
+            let response = json!({
+                "task": api_task_value(&transaction, &task)?,
+                "version_no": 1,
+                "event_id": event_id
+            });
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
 
         Ok(task)
@@ -498,6 +633,13 @@ impl TaskRepository {
                 Some(r#"{"no_op":true}"#),
                 None,
             )?;
+            let response = json!({
+                "task": api_task_value(&transaction, &previous)?,
+                "no_op": true
+            });
+            if self.api_idempotency.is_some() {
+                self.persist_api_response(&transaction, &response)?;
+            }
             transaction.commit()?;
             return Ok(TaskArchiveResult {
                 task: previous,
@@ -522,11 +664,31 @@ impl TaskRepository {
             None,
             None,
         )?;
+        let response = json!({
+            "task": api_task_value(&transaction, &task)?,
+            "no_op": false
+        });
+        if self.api_idempotency.is_some() {
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(TaskArchiveResult { task, no_op: false })
     }
 
     pub fn update(&self, task: &Task, actor: &ActorContext) -> Result<Task, StoreError> {
+        self.update_with_api_response(task, actor, None, |_, _| Ok(Value::Null))
+    }
+
+    pub fn update_with_api_response<F>(
+        &self,
+        task: &Task,
+        actor: &ActorContext,
+        idempotency: Option<&ApiIdempotencyContext>,
+        build_response: F,
+    ) -> Result<Task, StoreError>
+    where
+        F: FnOnce(&Transaction<'_>, &Task) -> Result<Value, String>,
+    {
         if let Err(error) = validate_task_input(&task.title, &task.labels, &task.commit_refs) {
             return self.reject_operation(
                 Some(task.id),
@@ -634,6 +796,13 @@ impl TaskRepository {
         }
 
         if same_task_state(&previous, &updated) {
+            if let Some(context) = idempotency {
+                let response =
+                    build_response(&transaction, &previous).map_err(StoreError::InvalidConfig)?;
+                context.persist_in_transaction(&transaction, &response)?;
+                transaction.commit()?;
+                return Ok(previous);
+            }
             drop(transaction);
             return Ok(previous);
         }
@@ -652,6 +821,11 @@ impl TaskRepository {
             None,
             revision.as_deref(),
         )?;
+        if let Some(context) = idempotency {
+            let response =
+                build_response(&transaction, &result).map_err(StoreError::InvalidConfig)?;
+            context.persist_in_transaction(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(result)
     }
@@ -734,6 +908,10 @@ impl TaskRepository {
             None,
             Some(&revision),
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &result)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(result)
     }
@@ -877,6 +1055,10 @@ impl TaskRepository {
             None,
             Some(&revision),
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &result)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(result)
     }
@@ -944,6 +1126,10 @@ impl TaskRepository {
             details_json,
             None,
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &result)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(result)
     }
@@ -1047,7 +1233,13 @@ impl TaskRepository {
             |row| row.get(0),
         )?;
         if exists {
-            drop(transaction);
+            if self.api_idempotency.is_some() {
+                let response = json!({"task": api_task_value(&transaction, &previous)?});
+                self.persist_api_response(&transaction, &response)?;
+                transaction.commit()?;
+            } else {
+                drop(transaction);
+            }
             return Ok(());
         }
 
@@ -1108,6 +1300,10 @@ impl TaskRepository {
             None,
             None,
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &updated)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -1191,6 +1387,10 @@ impl TaskRepository {
             None,
             None,
         )?;
+        if self.api_idempotency.is_some() {
+            let response = json!({"task": api_task_value(&transaction, &updated)?});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -1422,6 +1622,10 @@ impl TaskRepository {
             approved_at,
             approved_by: actor.actor_id().clone(),
         };
+        if self.api_idempotency.is_some() {
+            let response = json!({"baseline": baseline});
+            self.persist_api_response(&transaction, &response)?;
+        }
         transaction.commit()?;
         Ok(baseline)
     }
@@ -1783,10 +1987,12 @@ impl TaskRepository {
                         "task.external-ref.add",
                         &json!({"reference_id": reference_id, "no_op": true}).to_string(),
                     )?;
-                    tx.commit()?;
-                    return Ok(json!({"reference_id": reference_id, "task_id": task_id,
+                    let response = json!({"reference_id": reference_id, "task_id": task_id,
                         "namespace": namespace.trim(), "value": value.trim(),
-                        "relation": relation.trim(), "scope": scope, "no_op": true}));
+                        "relation": relation.trim(), "scope": scope, "no_op": true});
+                    self.persist_api_response(&tx, &response)?;
+                    tx.commit()?;
+                    return Ok(response);
                 }
                 return Err(StoreError::InvalidTask("external_ref_conflict".into()));
             }
@@ -1806,10 +2012,12 @@ impl TaskRepository {
             params![reference_id, task_id.get(), namespace.trim(), value.trim(), relation.trim(), scope, now],
         )?;
         record_extension_change(&tx, task_id, actor, "task.external-ref.add", &before, &now)?;
-        tx.commit()?;
-        Ok(json!({"reference_id": reference_id, "task_id": task_id,
+        let response = json!({"reference_id": reference_id, "task_id": task_id,
             "namespace": namespace.trim(), "value": value.trim(),
-            "relation": relation.trim(), "scope": scope, "no_op": false}))
+            "relation": relation.trim(), "scope": scope, "no_op": false});
+        self.persist_api_response(&tx, &response)?;
+        tx.commit()?;
+        Ok(response)
     }
 
     pub fn external_reference_list(
@@ -1867,8 +2075,10 @@ impl TaskRepository {
                 "task.external-ref.remove",
                 &json!({"reference_id": reference_id, "no_op": true}).to_string(),
             )?;
+            let response = json!({"reference_id": reference_id, "no_op": true});
+            self.persist_api_response(&tx, &response)?;
             tx.commit()?;
-            return Ok(json!({"reference_id": reference_id, "no_op": true}));
+            return Ok(response);
         }
         let now = now_string();
         let before = snapshot_json(&tx, &task)?;
@@ -1885,8 +2095,10 @@ impl TaskRepository {
             &before,
             &now,
         )?;
+        let response = json!({"reference_id": reference_id, "no_op": false});
+        self.persist_api_response(&tx, &response)?;
         tx.commit()?;
-        Ok(json!({"reference_id": reference_id, "no_op": false}))
+        Ok(response)
     }
 
     // Private helper called only by review_add; a struct would add no reuse benefit.
@@ -1949,13 +2161,13 @@ impl TaskRepository {
                     params![task_id.get()],
                     |row| row.get(0),
                 )?;
-                tx.commit()?;
-                return Ok(
-                    json!({"review_id": review_id, "task_id": task_id, "reviewed_version_no": version_no,
+                let response = json!({"review_id": review_id, "task_id": task_id, "reviewed_version_no": version_no,
                     "task_version_no": task_version_no, "revision_count": revision_count,
                     "reviewer": reviewer.trim(), "outcome": outcome, "comments": comments,
-                    "actor_id": a, "created_at": created_at, "no_op": true}),
-                );
+                    "actor_id": a, "created_at": created_at, "no_op": true});
+                self.persist_api_response(&tx, &response)?;
+                tx.commit()?;
+                return Ok(response);
             }
             return Err(StoreError::InvalidTask("review_id_conflict".into()));
         }
@@ -1988,13 +2200,13 @@ impl TaskRepository {
             params![task_id.get()],
             |row| row.get(0),
         )?;
-        tx.commit()?;
-        Ok(
-            json!({"review_id": review_id, "task_id": task_id, "reviewed_version_no": version_no,
+        let response = json!({"review_id": review_id, "task_id": task_id, "reviewed_version_no": version_no,
             "task_version_no": task_version_no, "revision_count": revision_count,
             "reviewer": reviewer.trim(), "outcome": outcome, "comments": comments,
-            "actor_id": actor.actor_id().as_str(), "created_at": now, "no_op": false}),
-        )
+            "actor_id": actor.actor_id().as_str(), "created_at": now, "no_op": false});
+        self.persist_api_response(&tx, &response)?;
+        tx.commit()?;
+        Ok(response)
     }
 
     pub fn review_list(
@@ -2074,9 +2286,11 @@ impl TaskRepository {
                 params![task_id.get()],
                 |row| row.get(0),
             )?;
+            let response = json!({"task_id": task_id, "final_commit_sha": sha,
+                "task_version_no": task_version_no, "no_op": true});
+            self.persist_api_response(&tx, &response)?;
             tx.commit()?;
-            return Ok(json!({"task_id": task_id, "final_commit_sha": sha,
-                "task_version_no": task_version_no, "no_op": true}));
+            return Ok(response);
         }
         if task.outcome.is_some() {
             return Err(StoreError::TaskTerminal);
@@ -2107,9 +2321,11 @@ impl TaskRepository {
         )?;
         record_extension_change(&tx, task_id, actor, "task.commit.finalize", &before, &now)?;
         let task_version_no = next_version_no(&tx, task_id)? - 1;
+        let response = json!({"task_id": task_id, "final_commit_sha": sha,
+            "task_version_no": task_version_no, "no_op": false});
+        self.persist_api_response(&tx, &response)?;
         tx.commit()?;
-        Ok(json!({"task_id": task_id, "final_commit_sha": sha,
-            "task_version_no": task_version_no, "no_op": false}))
+        Ok(response)
     }
 
     pub fn extension_metadata(&self, task_id: TaskId) -> Result<Value, StoreError> {
@@ -2142,6 +2358,38 @@ impl TaskRepository {
             "external_references": external_references}),
         )
     }
+}
+
+fn api_task_value(transaction: &Transaction<'_>, task: &Task) -> Result<Value, StoreError> {
+    let (revision_count, final_commit_sha): (i64, Option<String>) = transaction.query_row(
+        "SELECT revision_count,final_commit_sha FROM tasks WHERE task_id=?1",
+        params![task.id.get()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let mut statement = transaction.prepare(
+        "SELECT reference_id,namespace,value,relation,scope,created_at
+         FROM task_external_references WHERE task_id=?1 AND removed_at IS NULL
+         ORDER BY created_at,reference_id",
+    )?;
+    let external_references = statement
+        .query_map(params![task.id.get()], |row| {
+            Ok(json!({
+                "reference_id": row.get::<_, String>(0)?,
+                "namespace": row.get::<_, String>(1)?,
+                "value": row.get::<_, String>(2)?,
+                "relation": row.get::<_, String>(3)?,
+                "scope": row.get::<_, String>(4)?,
+                "created_at": row.get::<_, String>(5)?
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut value = serde_json::to_value(task)
+        .map_err(|error| StoreError::InvalidConfig(format!("Cannot serialize task: {error}")))?;
+    let object = value.as_object_mut().expect("Task serializes as an object");
+    object.insert("revision_count".into(), json!(revision_count));
+    object.insert("final_commit_sha".into(), json!(final_commit_sha));
+    object.insert("external_references".into(), json!(external_references));
+    Ok(value)
 }
 
 fn record_extension_noop(

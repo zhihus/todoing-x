@@ -1,5 +1,4 @@
-use super::Store;
-use super::StoreError;
+use super::{ApiIdempotencyContext, Store, StoreError};
 use crate::{
     config::ProjectConfig,
     domain::{ActorContext, TaskId},
@@ -91,6 +90,7 @@ pub struct TaskLockService {
     store: Store,
     config: ProjectConfig,
     clock: Arc<dyn Clock>,
+    api_idempotency: Option<ApiIdempotencyContext>,
 }
 
 #[derive(Clone, Debug)]
@@ -121,11 +121,29 @@ impl TaskLockService {
             store,
             config,
             clock,
+            api_idempotency: None,
         })
     }
 
+    pub fn with_api_idempotency(mut self, context: ApiIdempotencyContext) -> Self {
+        self.api_idempotency = Some(context);
+        self
+    }
+
+    fn persist_api_response(
+        &self,
+        transaction: &Transaction<'_>,
+        response: &serde_json::Value,
+    ) -> Result<(), StoreError> {
+        if let Some(context) = &self.api_idempotency {
+            context.persist_in_transaction(transaction, response)?;
+        }
+        Ok(())
+    }
+
     /// Reconstructs a current lock grant from the bearer token supplied by the API client.
-    /// The token is compared against the persisted hash and is never stored in SQLite.
+    /// The task_locks table stores only the token hash; API idempotency may cache the grant
+    /// response in the owner-only project store so a same-request retry can replay it.
     pub fn grant_from_token(&self, task_id: TaskId, token: &str) -> Result<LockGrant, StoreError> {
         let connection = self.store.connection()?;
         let record = load_lock(&connection, task_id)?.ok_or(StoreError::StaleLock)?;
@@ -270,9 +288,7 @@ impl TaskLockService {
             generation,
             None,
         )?;
-        transaction.commit()?;
-
-        Ok(LockGrant {
+        let grant = LockGrant {
             task_id,
             owner_id: owner_id.to_owned(),
             token,
@@ -280,7 +296,18 @@ impl TaskLockService {
             acquired_at: now,
             heartbeat_at: now,
             expires_at,
-        })
+        };
+        let response = serde_json::json!({
+            "owner_id": grant.owner_id,
+            "lock_token": grant.token,
+            "fencing_generation": grant.fencing_generation,
+            "acquired_at": grant.acquired_at,
+            "heartbeat_at": grant.heartbeat_at,
+            "expires_at": grant.expires_at
+        });
+        self.persist_api_response(&transaction, &response)?;
+        transaction.commit()?;
+        Ok(grant)
     }
 
     pub fn heartbeat(
@@ -335,9 +362,7 @@ impl TaskLockService {
             grant.fencing_generation,
             None,
         )?;
-        transaction.commit()?;
-
-        Ok(LockGrant {
+        let renewed = LockGrant {
             task_id: grant.task_id,
             owner_id: grant.owner_id.clone(),
             token: grant.token.clone(),
@@ -345,7 +370,14 @@ impl TaskLockService {
             acquired_at: grant.acquired_at,
             heartbeat_at: now,
             expires_at,
-        })
+        };
+        let response = serde_json::json!({
+            "heartbeat_at": renewed.heartbeat_at,
+            "expires_at": renewed.expires_at
+        });
+        self.persist_api_response(&transaction, &response)?;
+        transaction.commit()?;
+        Ok(renewed)
     }
 
     pub fn release(&self, grant: &LockGrant, actor: &ActorContext) -> Result<(), StoreError> {
@@ -385,6 +417,13 @@ impl TaskLockService {
             now,
             grant.fencing_generation,
             None,
+        )?;
+        self.persist_api_response(
+            &transaction,
+            &serde_json::json!({
+                "released": true,
+                "fencing_generation": grant.fencing_generation
+            }),
         )?;
         transaction.commit()?;
         Ok(())
@@ -495,9 +534,7 @@ impl TaskLockService {
             generation,
             None,
         )?;
-        transaction.commit()?;
-
-        Ok(LockGrant {
+        let grant = LockGrant {
             task_id,
             owner_id: new_owner_id.to_owned(),
             token,
@@ -505,7 +542,18 @@ impl TaskLockService {
             acquired_at: now,
             heartbeat_at: now,
             expires_at: new_expiry,
-        })
+        };
+        let response = serde_json::json!({
+            "owner_id": grant.owner_id,
+            "lock_token": grant.token,
+            "fencing_generation": grant.fencing_generation,
+            "acquired_at": grant.acquired_at,
+            "heartbeat_at": grant.heartbeat_at,
+            "expires_at": grant.expires_at
+        });
+        self.persist_api_response(&transaction, &response)?;
+        transaction.commit()?;
+        Ok(grant)
     }
 
     fn expiry_from(&self, now: i64) -> Result<i64, StoreError> {

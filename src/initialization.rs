@@ -39,8 +39,8 @@ pub fn initialize_with_region(
     requested_subdivision_code: Option<&str>,
 ) -> Result<InitializationReport, StoreError> {
     crate::git_safety::protect_private_project_data(root)?;
-    crate::security::prepare_project_store(root).map_err(StoreError::InvalidConfig)?;
     let todoing_dir = root.join(TODOING_DIR);
+    fs::create_dir_all(&todoing_dir)?;
 
     let database_path = todoing_dir.join("todoing.db");
     if database_path.exists() {
@@ -151,7 +151,7 @@ mod tests {
         let report = initialize(root.path(), None, None).unwrap();
         assert!(report.project_id.starts_with("p-"));
         assert_eq!(report.project_id.len(), 34);
-        assert_eq!(report.schema_version, 16);
+        assert_eq!(report.schema_version, 18);
         let store = Store::open(
             root.path(),
             Some(&ProjectId::new(report.project_id).unwrap()),

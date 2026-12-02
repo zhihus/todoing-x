@@ -1,0 +1,3366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:todoing:api:v1:operation-responses",
+  "title": "Todoing API v1 operation response data",
+  "description": "Operation-specific response data schema registry. Select the property whose key equals the operation in the originating request, then validate the transport response's data member against that property's schema. This registry is also a valid JSON Schema and its operation keys are checked against the request operation registry in CI.",
+  "$defs": {
+    "ExternalReference": {
+      "type": "object",
+      "properties": {
+        "reference_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "integer"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "relation": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "removed_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reference_id",
+        "task_id",
+        "namespace",
+        "value",
+        "relation",
+        "scope",
+        "created_at",
+        "removed_at",
+        "removed_by"
+      ],
+      "additionalProperties": false
+    },
+    "Task": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "archived_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "commit_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "revision_count": {
+          "type": "integer"
+        },
+        "final_commit_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "external_references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExternalReference"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status_id",
+        "outcome",
+        "body",
+        "created_at",
+        "updated_at",
+        "archived_at",
+        "archived_by",
+        "labels",
+        "commit_refs",
+        "dependencies",
+        "revision_count",
+        "final_commit_sha",
+        "external_references"
+      ],
+      "additionalProperties": false
+    },
+    "TaskVersion": {
+      "type": "object",
+      "properties": {
+        "version_id": {
+          "type": "integer"
+        },
+        "task_id": {
+          "type": "integer"
+        },
+        "version_no": {
+          "type": "integer"
+        },
+        "snapshot_json": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "actor_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version_id",
+        "task_id",
+        "version_no",
+        "snapshot_json",
+        "created_at",
+        "actor_id"
+      ],
+      "additionalProperties": false
+    },
+    "TaskBaseline": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "integer"
+        },
+        "version_id": {
+          "type": "integer"
+        },
+        "version_no": {
+          "type": "integer"
+        },
+        "approved_at": {
+          "type": "string"
+        },
+        "approved_by": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "version_id",
+        "version_no",
+        "approved_at",
+        "approved_by"
+      ],
+      "additionalProperties": false
+    },
+    "TaskFieldChange": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "before": {},
+        "after": {}
+      },
+      "required": [
+        "field",
+        "before",
+        "after"
+      ],
+      "additionalProperties": false
+    },
+    "TaskVersionDiff": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "integer"
+        },
+        "from_version": {
+          "type": "integer"
+        },
+        "to_version": {
+          "type": "integer"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskFieldChange"
+          }
+        }
+      },
+      "required": [
+        "task_id",
+        "from_version",
+        "to_version",
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "HistoryEntry": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "type": "integer"
+        },
+        "task_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "actor_id": {
+          "type": "string"
+        },
+        "occurred_at": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "previous_json": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested_json": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "error_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "details_json": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "config_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fencing_generation": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "event_id",
+        "task_id",
+        "actor_id",
+        "occurred_at",
+        "operation",
+        "previous_json",
+        "requested_json",
+        "outcome",
+        "error_code",
+        "details_json",
+        "config_revision",
+        "fencing_generation"
+      ],
+      "additionalProperties": false
+    },
+    "DependencyState": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "integer"
+        },
+        "status_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "locked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task_id",
+        "status_id",
+        "outcome",
+        "archived",
+        "locked"
+      ],
+      "additionalProperties": false
+    },
+    "IntegrityReport": {
+      "type": "object",
+      "properties": {
+        "integrity_check": {
+          "type": "string"
+        },
+        "foreign_key_violations": {
+          "type": "integer"
+        },
+        "schema_version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "integrity_check",
+        "foreign_key_violations",
+        "schema_version"
+      ],
+      "additionalProperties": false
+    },
+    "SnapshotReport": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "size_bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "SnapshotVerificationReport": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "integrity": {
+          "$ref": "#/$defs/IntegrityReport"
+        }
+      },
+      "required": [
+        "path",
+        "size_bytes",
+        "sha256",
+        "integrity"
+      ],
+      "additionalProperties": false
+    },
+    "InitializationReport": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "type": "integer"
+        },
+        "timezone_id": {
+          "type": "string"
+        },
+        "region_detection": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "project_country_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_subdivision_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project_id",
+        "schema_version",
+        "timezone_id",
+        "region_detection",
+        "project_country_code",
+        "project_subdivision_code"
+      ],
+      "additionalProperties": false
+    },
+    "MigrationSourceHash": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "MigrationReport": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "task_count": {
+          "type": "integer"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source_hashes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MigrationSourceHash"
+          }
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "activated": {
+          "type": "boolean"
+        },
+        "report_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project_id",
+        "task_count",
+        "warnings",
+        "source_hashes",
+        "dry_run",
+        "activated",
+        "report_path"
+      ],
+      "additionalProperties": false
+    },
+    "LockGrant": {
+      "type": "object",
+      "properties": {
+        "owner_id": {
+          "type": "string"
+        },
+        "lock_token": {
+          "type": "string"
+        },
+        "fencing_generation": {
+          "type": "integer"
+        },
+        "acquired_at": {
+          "type": "integer"
+        },
+        "heartbeat_at": {
+          "type": "integer"
+        },
+        "expires_at": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "owner_id",
+        "lock_token",
+        "fencing_generation",
+        "acquired_at",
+        "heartbeat_at",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "AlarmRecipient": {
+      "type": "object",
+      "properties": {
+        "recipient_key": {
+          "type": "string"
+        },
+        "recipient_snapshot": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "recipient_key",
+        "recipient_snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "Alarm": {
+      "type": "object",
+      "properties": {
+        "alarm_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "event_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trigger_type": {
+          "type": "string"
+        },
+        "trigger_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offset_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "busy_policy": {
+          "type": "string"
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AlarmRecipient"
+          }
+        }
+      },
+      "required": [
+        "alarm_id",
+        "task_id",
+        "event_id",
+        "occurrence_id",
+        "trigger_type",
+        "trigger_at",
+        "offset_seconds",
+        "enabled",
+        "busy_policy",
+        "recipients"
+      ],
+      "additionalProperties": false
+    },
+    "DeliveryAttempt": {
+      "type": "object",
+      "properties": {
+        "cycle_id": {
+          "type": "string"
+        },
+        "attempt_number": {
+          "type": "integer"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "completed_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "error_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cycle_id",
+        "attempt_number",
+        "started_at",
+        "completed_at",
+        "outcome",
+        "error_code"
+      ],
+      "additionalProperties": false
+    },
+    "DeliveryDetails": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "delivery_kind": {
+          "type": "string"
+        },
+        "scheduled_at": {
+          "type": "string"
+        },
+        "next_attempt_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attempt_count": {
+          "type": "integer"
+        },
+        "error_classification": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "failure_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent_delivery_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skipped_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "delivery_kind",
+        "scheduled_at",
+        "next_attempt_at",
+        "attempt_count",
+        "error_classification",
+        "failure_reason",
+        "parent_delivery_id",
+        "skipped_at"
+      ],
+      "additionalProperties": false
+    },
+    "EventParticipant": {
+      "type": "object",
+      "properties": {
+        "participant_id": {
+          "type": "string"
+        },
+        "display_label": {
+          "type": "string"
+        },
+        "routing_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "participant_id",
+        "display_label",
+        "routing_key"
+      ],
+      "additionalProperties": false
+    },
+    "CalendarEvent": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timezone_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "title",
+        "description",
+        "start_at",
+        "end_at",
+        "start_date",
+        "end_date",
+        "timezone_id",
+        "status",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "Occurrence": {
+      "type": "object",
+      "properties": {
+        "occurrence_id": {
+          "type": "string"
+        },
+        "series_id": {
+          "type": "string"
+        },
+        "recurrence_id": {
+          "type": "string"
+        },
+        "start_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "due_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "series_id",
+        "recurrence_id",
+        "start_at",
+        "end_at",
+        "due_at",
+        "start_date",
+        "end_date",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "OccurrenceWithOverride": {
+      "type": "object",
+      "properties": {
+        "occurrence_id": {
+          "type": "string"
+        },
+        "series_id": {
+          "type": "string"
+        },
+        "recurrence_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "start_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "due_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "excluded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "series_id",
+        "recurrence_id",
+        "status",
+        "start_at",
+        "end_at",
+        "due_at",
+        "start_date",
+        "end_date",
+        "title",
+        "description",
+        "excluded"
+      ],
+      "additionalProperties": false
+    },
+    "RecurrenceSeries": {
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "event_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recurrence_rule": {
+          "type": "string"
+        },
+        "timezone_id": {
+          "type": "string"
+        },
+        "dtstart": {
+          "type": "string"
+        },
+        "occurrence_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "until_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "all_day": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ]
+        },
+        "duration_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "duration_days": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "monthly_missing_day_policy": {
+          "type": "string"
+        },
+        "leap_day_policy": {
+          "type": "string"
+        },
+        "parent_series_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment_start_recurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment_boundary_recurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment_active": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "series_id",
+        "task_id",
+        "event_id",
+        "recurrence_rule",
+        "timezone_id",
+        "dtstart",
+        "occurrence_count",
+        "until_at",
+        "all_day",
+        "duration_seconds",
+        "duration_days",
+        "monthly_missing_day_policy",
+        "leap_day_policy",
+        "parent_series_id",
+        "segment_start_recurrence_id",
+        "segment_boundary_recurrence_id",
+        "segment_active",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "RecurrenceSegment": {
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "type": "string"
+        },
+        "recurrence_rule": {
+          "type": "string"
+        },
+        "timezone_id": {
+          "type": "string"
+        },
+        "dtstart": {
+          "type": "string"
+        },
+        "segment_start_recurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment_boundary_recurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment_active": {
+          "type": "integer"
+        },
+        "occurrence_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "until_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "series_id",
+        "recurrence_rule",
+        "timezone_id",
+        "dtstart",
+        "segment_start_recurrence_id",
+        "segment_boundary_recurrence_id",
+        "segment_active",
+        "occurrence_count",
+        "until_at"
+      ],
+      "additionalProperties": false
+    },
+    "AllDayOccurrence": {
+      "type": "object",
+      "properties": {
+        "occurrence_id": {
+          "type": "string"
+        },
+        "recurrence_id": {
+          "type": "string"
+        },
+        "start_date": {
+          "type": "string"
+        },
+        "end_date": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "recurrence_id",
+        "start_date",
+        "end_date"
+      ],
+      "additionalProperties": false
+    },
+    "TimedOccurrence": {
+      "type": "object",
+      "properties": {
+        "occurrence_id": {
+          "type": "string"
+        },
+        "recurrence_id": {
+          "type": "string"
+        },
+        "start_at": {
+          "type": "string"
+        },
+        "end_at": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "recurrence_id",
+        "start_at",
+        "end_at",
+        "resolution"
+      ],
+      "additionalProperties": false
+    },
+    "TimedExpandedOccurrence": {
+      "type": "object",
+      "properties": {
+        "occurrence_id": {
+          "type": "string"
+        },
+        "recurrence_id": {
+          "type": "string"
+        },
+        "start_at": {
+          "type": "string"
+        },
+        "end_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "recurrence_id",
+        "start_at",
+        "end_at"
+      ],
+      "additionalProperties": false
+    },
+    "NeedsInputOption": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "NeedsInputData": {
+      "type": "object",
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "status": {
+          "const": "needs_input"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "context": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NeedsInputOption"
+          }
+        },
+        "mutation_applied": {
+          "const": false
+        }
+      },
+      "required": [
+        "api_version",
+        "request_id",
+        "status",
+        "code",
+        "message",
+        "context",
+        "options",
+        "mutation_applied"
+      ],
+      "additionalProperties": false
+    },
+    "RecurrenceEditPreview": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "preview"
+        },
+        "preview_id": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "series_id": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "series",
+            "this_and_following"
+          ]
+        },
+        "boundary_recurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effective_boundary_recurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effective_dtstart": {
+          "type": "string"
+        },
+        "canonical_proposal": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "pinned_occurrences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "new_candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "old_count_through_boundary": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mutation_applied": {
+          "const": false
+        }
+      },
+      "required": [
+        "status",
+        "preview_id",
+        "fingerprint",
+        "series_id",
+        "scope",
+        "boundary_recurrence_id",
+        "effective_boundary_recurrence_id",
+        "effective_dtstart",
+        "canonical_proposal",
+        "pinned_occurrences",
+        "new_candidates",
+        "old_count_through_boundary",
+        "mutation_applied"
+      ],
+      "additionalProperties": false
+    },
+    "SeriesEditCommit": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "committed"
+        },
+        "scope": {
+          "const": "series"
+        },
+        "series_id": {
+          "type": "string"
+        },
+        "preview_id": {
+          "type": "string"
+        },
+        "superseded_segments": {
+          "type": "integer"
+        },
+        "mutation_applied": {
+          "const": true
+        }
+      },
+      "required": [
+        "status",
+        "scope",
+        "series_id",
+        "preview_id",
+        "superseded_segments",
+        "mutation_applied"
+      ],
+      "additionalProperties": false
+    },
+    "FollowingEditCommit": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "committed"
+        },
+        "scope": {
+          "const": "this_and_following"
+        },
+        "series_id": {
+          "type": "string"
+        },
+        "new_series_id": {
+          "type": "string"
+        },
+        "preview_id": {
+          "type": "string"
+        },
+        "boundary_recurrence_id": {
+          "type": "string"
+        },
+        "effective_dtstart": {
+          "type": "string"
+        },
+        "mutation_applied": {
+          "const": true
+        }
+      },
+      "required": [
+        "status",
+        "scope",
+        "series_id",
+        "new_series_id",
+        "preview_id",
+        "boundary_recurrence_id",
+        "effective_dtstart",
+        "mutation_applied"
+      ],
+      "additionalProperties": false
+    },
+    "ScheduleConflict": {
+      "$ref": "#/$defs/ScheduleItem"
+    },
+    "ScheduleItem": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "event_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "series_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "timezone_id": {
+          "type": "string"
+        },
+        "all_day": {
+          "type": "boolean"
+        },
+        "start_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "due_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time_blocking": {
+          "type": "boolean"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "start_at": {
+                  "type": "string"
+                },
+                "end_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "start_at",
+                "end_at"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "task_id",
+        "event_id",
+        "occurrence_id",
+        "series_id",
+        "recurrence_id",
+        "title",
+        "timezone_id",
+        "all_day",
+        "start_at",
+        "end_at",
+        "due_at",
+        "start_date",
+        "end_date",
+        "time_blocking",
+        "busy",
+        "interval"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectTimezoneStatus": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true
+    },
+    "ProjectRegionStatus": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true
+    },
+    "HolidayCoverage": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "schema_version": {
+          "type": "integer"
+        },
+        "schema_versions": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "integer"
+            },
+            "response": {
+              "type": "integer"
+            },
+            "operations": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "request",
+            "response",
+            "operations"
+          ],
+          "additionalProperties": false
+        },
+        "operation_schemas": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "integer"
+            },
+            "index": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "index"
+          ],
+          "additionalProperties": false
+        },
+        "response_schemas": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "integer"
+            },
+            "index": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "index"
+          ],
+          "additionalProperties": false
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "request_id_max_length": {
+              "type": "integer"
+            },
+            "actor_id_max_length": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "request_id_max_length",
+            "actor_id_max_length"
+          ],
+          "additionalProperties": false
+        },
+        "recurrence_grammar_version": {
+          "type": "string"
+        },
+        "project_timezone": {
+          "$ref": "#/$defs/ProjectTimezoneStatus"
+        },
+        "holiday_coverage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HolidayCoverage"
+          }
+        },
+        "sink_contract": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "integer"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        "platform_security": {
+          "type": "object",
+          "properties": {
+            "idempotency_actor_identity": {
+              "type": "string"
+            },
+            "audit_actor_identity": {
+              "type": "string"
+            },
+            "os_acl": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "idempotency_actor_identity",
+            "audit_actor_identity",
+            "os_acl"
+          ],
+          "additionalProperties": false
+        },
+        "features": {
+          "type": "object",
+          "properties": {
+            "request_idempotency": {
+              "type": "boolean"
+            },
+            "idempotency_scope": {
+              "type": "string"
+            },
+            "delivery_history": {
+              "type": "boolean"
+            },
+            "manual_delivery_retry": {
+              "type": "boolean"
+            },
+            "structured_needs_input": {
+              "type": "boolean"
+            },
+            "response_replay": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "request_idempotency",
+            "idempotency_scope",
+            "delivery_history",
+            "manual_delivery_retry",
+            "structured_needs_input",
+            "response_replay"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "api_version",
+        "schema_version",
+        "schema_versions",
+        "operation_schemas",
+        "response_schemas",
+        "operations",
+        "limits",
+        "recurrence_grammar_version",
+        "project_timezone",
+        "holiday_coverage",
+        "sink_contract",
+        "platform_security",
+        "features"
+      ],
+      "additionalProperties": false
+    },
+    "TaskTemporal": {
+      "type": "object",
+      "properties": {
+        "start_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "due_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timezone_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "all_day": {
+          "type": "boolean"
+        },
+        "start_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "due_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "time_blocking": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "start_at",
+        "due_at",
+        "timezone_id",
+        "all_day",
+        "start_date",
+        "due_date",
+        "duration_seconds",
+        "time_blocking"
+      ],
+      "additionalProperties": false
+    },
+    "StoreInfo": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "type": "integer"
+        },
+        "api_version": {
+          "const": 1
+        },
+        "task_count": {
+          "type": "integer"
+        },
+        "timezone": {
+          "$ref": "#/$defs/ProjectTimezoneStatus"
+        },
+        "region": {
+          "$ref": "#/$defs/ProjectRegionStatus"
+        },
+        "holiday_datasets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "project_id",
+        "schema_version",
+        "api_version",
+        "task_count",
+        "timezone",
+        "region",
+        "holiday_datasets"
+      ],
+      "additionalProperties": false
+    },
+    "AlarmWriteResult": {
+      "type": "object",
+      "properties": {
+        "alarm_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "event_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurrence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trigger_type": {
+          "type": "string"
+        },
+        "trigger_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offset_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "busy_policy": {
+          "type": "string"
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AlarmRecipient"
+          }
+        }
+      },
+      "required": [
+        "alarm_id",
+        "task_id",
+        "event_id",
+        "occurrence_id",
+        "trigger_type",
+        "trigger_at",
+        "offset_seconds",
+        "enabled",
+        "busy_policy",
+        "recipients"
+      ],
+      "additionalProperties": false
+    },
+    "ScheduleItems": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduleItem"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "ScheduleConflicts": {
+      "type": "object",
+      "properties": {
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduleConflict"
+          }
+        }
+      },
+      "required": [
+        "conflicts"
+      ],
+      "additionalProperties": false
+    },
+    "EventWriteResult": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "object",
+          "properties": {
+            "event_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "start_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "end_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "start_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "end_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timezone_id": {
+              "type": "string"
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EventParticipant"
+              }
+            }
+          },
+          "required": [
+            "event_id",
+            "title",
+            "description",
+            "start_at",
+            "end_at",
+            "start_date",
+            "end_date",
+            "timezone_id",
+            "participants"
+          ],
+          "additionalProperties": false
+        },
+        "warning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduleConflict"
+          }
+        }
+      },
+      "required": [
+        "event",
+        "warning",
+        "conflicts"
+      ],
+      "additionalProperties": false
+    },
+    "EventGetResult": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/CalendarEvent"
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "participant_id": {
+                "type": "string"
+              },
+              "display_label": {
+                "type": "string"
+              },
+              "routing_key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "position": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "participant_id",
+              "display_label",
+              "routing_key",
+              "position"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "event",
+        "participants"
+      ],
+      "additionalProperties": false
+    },
+    "EventListResult": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "EventCancelResult": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "object",
+          "properties": {
+            "event_id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event_id",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "additionalProperties": false
+    },
+    "SeriesCreateAllDay": {
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "type": "string"
+        },
+        "all_day": {
+          "const": true
+        },
+        "materialized_count": {
+          "type": "integer"
+        },
+        "occurrences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AllDayOccurrence"
+          }
+        },
+        "holiday_dataset_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "series_id",
+        "all_day",
+        "materialized_count",
+        "occurrences",
+        "holiday_dataset_version"
+      ],
+      "additionalProperties": false
+    },
+    "SeriesCreateTimed": {
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "type": "string"
+        },
+        "materialized_count": {
+          "type": "integer"
+        },
+        "occurrences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TimedOccurrence"
+          }
+        },
+        "holiday_dataset_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "series_id",
+        "materialized_count",
+        "occurrences",
+        "holiday_dataset_version"
+      ],
+      "additionalProperties": false
+    },
+    "SeriesExpandAllDay": {
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "type": "string"
+        },
+        "all_day": {
+          "const": true
+        },
+        "materialized_count": {
+          "type": "integer"
+        },
+        "preserved_count": {
+          "type": "integer"
+        },
+        "occurrences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AllDayOccurrence"
+          }
+        },
+        "holiday_dataset_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "series_id",
+        "all_day",
+        "materialized_count",
+        "preserved_count",
+        "occurrences",
+        "holiday_dataset_version"
+      ],
+      "additionalProperties": false
+    },
+    "SeriesExpandTimed": {
+      "type": "object",
+      "properties": {
+        "series_id": {
+          "type": "string"
+        },
+        "materialized_count": {
+          "type": "integer"
+        },
+        "preserved_count": {
+          "type": "integer"
+        },
+        "occurrences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TimedExpandedOccurrence"
+          }
+        },
+        "holiday_dataset_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "series_id",
+        "materialized_count",
+        "preserved_count",
+        "occurrences",
+        "holiday_dataset_version"
+      ],
+      "additionalProperties": false
+    },
+    "SeriesGet": {
+      "type": "object",
+      "properties": {
+        "series": {
+          "$ref": "#/$defs/RecurrenceSeries"
+        },
+        "occurrences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Occurrence"
+          }
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecurrenceSegment"
+          }
+        }
+      },
+      "required": [
+        "series",
+        "occurrences",
+        "segments"
+      ],
+      "additionalProperties": false
+    },
+    "OccurrenceExclude": {
+      "type": "object",
+      "properties": {
+        "occurrence_id": {
+          "type": "string"
+        },
+        "series_id": {
+          "type": "string"
+        },
+        "recurrence_id": {
+          "type": "string"
+        },
+        "status": {
+          "const": "cancelled"
+        },
+        "excluded": {
+          "const": true
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "series_id",
+        "recurrence_id",
+        "status",
+        "excluded"
+      ],
+      "additionalProperties": false
+    },
+    "OccurrenceStatus": {
+      "type": "object",
+      "properties": {
+        "occurrence_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "in_progress",
+            "completed",
+            "skipped",
+            "cancelled"
+          ]
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "TaskTemporalResult": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "integer"
+        },
+        "temporal": {
+          "$ref": "#/$defs/TaskTemporal"
+        },
+        "warning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduleConflict"
+          }
+        }
+      },
+      "required": [
+        "task_id",
+        "temporal",
+        "warning",
+        "conflicts"
+      ],
+      "additionalProperties": false
+    },
+    "TaskCreateResult": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task"
+        },
+        "version_no": {
+          "type": "integer"
+        },
+        "event_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "task",
+        "version_no",
+        "event_id"
+      ],
+      "additionalProperties": false
+    },
+    "TaskResult": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "TaskNoopResult": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task"
+        },
+        "no_op": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task",
+        "no_op"
+      ],
+      "additionalProperties": false
+    },
+    "TaskListResult": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Task"
+          }
+        }
+      },
+      "required": [
+        "tasks"
+      ],
+      "additionalProperties": false
+    },
+    "TaskGetResult": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task"
+        },
+        "temporal": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "version_no": {
+          "type": "integer"
+        },
+        "baseline_version_no": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "task",
+        "temporal",
+        "version_no",
+        "baseline_version_no"
+      ],
+      "additionalProperties": false
+    },
+    "DependencyListResult": {
+      "type": "object",
+      "properties": {
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DependencyState"
+          }
+        }
+      },
+      "required": [
+        "dependencies",
+        "states"
+      ],
+      "additionalProperties": false
+    },
+    "TaskHistoryListResult": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HistoryEntry"
+          }
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "TaskVersionListResult": {
+      "type": "object",
+      "properties": {
+        "versions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskVersion"
+          }
+        }
+      },
+      "required": [
+        "versions"
+      ],
+      "additionalProperties": false
+    },
+    "TaskVersionGetResult": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/TaskVersion"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "TaskVersionApproveResult": {
+      "type": "object",
+      "properties": {
+        "baseline": {
+          "$ref": "#/$defs/TaskBaseline"
+        }
+      },
+      "required": [
+        "baseline"
+      ],
+      "additionalProperties": false
+    },
+    "TaskLabelResult": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task"
+        },
+        "no_op": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task",
+        "no_op"
+      ],
+      "additionalProperties": false
+    },
+    "TaskCommitAddResult": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task"
+        },
+        "commit_sha": {
+          "type": "string"
+        },
+        "no_op": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task",
+        "commit_sha",
+        "no_op"
+      ],
+      "additionalProperties": false
+    },
+    "ExternalReferenceAddResult": {
+      "type": "object",
+      "properties": {
+        "reference_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "integer"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "relation": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "no_op": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reference_id",
+        "task_id",
+        "namespace",
+        "value",
+        "relation",
+        "scope",
+        "no_op"
+      ],
+      "additionalProperties": false
+    },
+    "ExternalReferenceListResult": {
+      "type": "object",
+      "properties": {
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExternalReference"
+          }
+        }
+      },
+      "required": [
+        "references"
+      ],
+      "additionalProperties": false
+    },
+    "ExternalReferenceRemoveResult": {
+      "type": "object",
+      "properties": {
+        "reference_id": {
+          "type": "string"
+        },
+        "no_op": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reference_id",
+        "no_op"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewRecord": {
+      "type": "object",
+      "properties": {
+        "record_id": {
+          "type": "integer"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "version_no": {
+          "type": "integer"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "array",
+          "items": {}
+        },
+        "actor_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "record_id",
+        "review_id",
+        "version_no",
+        "reviewer",
+        "outcome",
+        "comments",
+        "actor_id",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewAddResult": {
+      "type": "object",
+      "properties": {
+        "review_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "integer"
+        },
+        "reviewed_version_no": {
+          "type": "integer"
+        },
+        "task_version_no": {
+          "type": "integer"
+        },
+        "revision_count": {
+          "type": "integer"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "array",
+          "items": {}
+        },
+        "actor_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "no_op": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "review_id",
+        "task_id",
+        "reviewed_version_no",
+        "task_version_no",
+        "revision_count",
+        "reviewer",
+        "outcome",
+        "comments",
+        "actor_id",
+        "created_at",
+        "no_op"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewListResult": {
+      "type": "object",
+      "properties": {
+        "reviews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewRecord"
+          }
+        }
+      },
+      "required": [
+        "reviews"
+      ],
+      "additionalProperties": false
+    },
+    "TaskCommitFinalizeResult": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "integer"
+        },
+        "final_commit_sha": {
+          "type": "string"
+        },
+        "task_version_no": {
+          "type": "integer"
+        },
+        "no_op": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task_id",
+        "final_commit_sha",
+        "task_version_no",
+        "no_op"
+      ],
+      "additionalProperties": false
+    },
+    "LockHeartbeatResult": {
+      "type": "object",
+      "properties": {
+        "heartbeat_at": {
+          "type": "integer"
+        },
+        "expires_at": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "heartbeat_at",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "LockReleaseResult": {
+      "type": "object",
+      "properties": {
+        "released": {
+          "const": true
+        },
+        "fencing_generation": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "released",
+        "fencing_generation"
+      ],
+      "additionalProperties": false
+    },
+    "DeliveryHistoryResult": {
+      "type": "object",
+      "properties": {
+        "delivery_id": {
+          "type": "string"
+        },
+        "delivery": {
+          "$ref": "#/$defs/DeliveryDetails"
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeliveryAttempt"
+          }
+        }
+      },
+      "required": [
+        "delivery_id",
+        "delivery",
+        "attempts"
+      ],
+      "additionalProperties": false
+    },
+    "DeliveryRetryResult": {
+      "type": "object",
+      "properties": {
+        "delivery_id": {
+          "type": "string"
+        },
+        "status": {
+          "const": "pending"
+        },
+        "cycle_id": {
+          "type": "string"
+        },
+        "previous_cycle_id": {
+          "type": "string"
+        },
+        "next_attempt_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "delivery_id",
+        "status",
+        "cycle_id",
+        "previous_cycle_id",
+        "next_attempt_at"
+      ],
+      "additionalProperties": false
+    },
+    "SnapshotResult": {
+      "type": "object",
+      "properties": {
+        "snapshot_path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "snapshot_path",
+        "size_bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "SnapshotVerificationResult": {
+      "type": "object",
+      "properties": {
+        "snapshot_path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "integrity": {
+          "$ref": "#/$defs/IntegrityReport"
+        }
+      },
+      "required": [
+        "snapshot_path",
+        "size_bytes",
+        "sha256",
+        "integrity"
+      ],
+      "additionalProperties": false
+    },
+    "SnapshotRestoreResult": {
+      "type": "object",
+      "properties": {
+        "restored": {
+          "$ref": "#/$defs/IntegrityReport"
+        },
+        "safety_snapshot": {
+          "$ref": "#/$defs/SnapshotReport"
+        }
+      },
+      "required": [
+        "restored",
+        "safety_snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "api_capabilities": {
+      "$ref": "#/$defs/Capabilities"
+    },
+    "store_init": {
+      "$ref": "#/$defs/InitializationReport"
+    },
+    "store_migrate": {
+      "$ref": "#/$defs/MigrationReport"
+    },
+    "store_info": {
+      "$ref": "#/$defs/StoreInfo"
+    },
+    "store_verify": {
+      "type": "object",
+      "properties": {
+        "integrity_check": {
+          "type": "string"
+        },
+        "foreign_key_violations": {
+          "type": "integer"
+        },
+        "schema_version": {
+          "type": "integer"
+        },
+        "deep": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "integrity_check",
+        "foreign_key_violations",
+        "schema_version",
+        "deep"
+      ],
+      "additionalProperties": false
+    },
+    "store_snapshot": {
+      "$ref": "#/$defs/SnapshotResult"
+    },
+    "store_snapshot_verify": {
+      "$ref": "#/$defs/SnapshotVerificationResult"
+    },
+    "store_snapshot_restore": {
+      "$ref": "#/$defs/SnapshotRestoreResult"
+    },
+    "task_temporal_set": {
+      "$ref": "#/$defs/TaskTemporalResult"
+    },
+    "alarm_create": {
+      "$ref": "#/$defs/AlarmWriteResult"
+    },
+    "alarm_update": {
+      "$ref": "#/$defs/AlarmWriteResult"
+    },
+    "alarm_get": {
+      "$ref": "#/$defs/Alarm"
+    },
+    "alarm_list": {
+      "type": "object",
+      "properties": {
+        "alarms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Alarm"
+          }
+        }
+      },
+      "required": [
+        "alarms"
+      ],
+      "additionalProperties": false
+    },
+    "delivery_history_list": {
+      "$ref": "#/$defs/DeliveryHistoryResult"
+    },
+    "delivery_retry": {
+      "$ref": "#/$defs/DeliveryRetryResult"
+    },
+    "calendar_event_create": {
+      "$ref": "#/$defs/EventWriteResult"
+    },
+    "calendar_event_update": {
+      "$ref": "#/$defs/EventWriteResult"
+    },
+    "calendar_event_get": {
+      "$ref": "#/$defs/EventGetResult"
+    },
+    "calendar_event_list": {
+      "$ref": "#/$defs/EventListResult"
+    },
+    "calendar_event_cancel": {
+      "$ref": "#/$defs/EventCancelResult"
+    },
+    "schedule_agenda": {
+      "$ref": "#/$defs/ScheduleItems"
+    },
+    "schedule_busy": {
+      "$ref": "#/$defs/ScheduleItems"
+    },
+    "schedule_overlaps": {
+      "$ref": "#/$defs/ScheduleConflicts"
+    },
+    "recurrence_series_create": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SeriesCreateAllDay"
+        },
+        {
+          "$ref": "#/$defs/SeriesCreateTimed"
+        },
+        {
+          "$ref": "#/$defs/NeedsInputData"
+        }
+      ]
+    },
+    "recurrence_series_get": {
+      "$ref": "#/$defs/SeriesGet"
+    },
+    "recurrence_series_expand": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SeriesExpandAllDay"
+        },
+        {
+          "$ref": "#/$defs/SeriesExpandTimed"
+        },
+        {
+          "$ref": "#/$defs/NeedsInputData"
+        }
+      ]
+    },
+    "recurrence_series_edit_preview": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RecurrenceEditPreview"
+        },
+        {
+          "$ref": "#/$defs/NeedsInputData"
+        }
+      ]
+    },
+    "recurrence_series_edit_commit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SeriesEditCommit"
+        },
+        {
+          "$ref": "#/$defs/FollowingEditCommit"
+        },
+        {
+          "$ref": "#/$defs/NeedsInputData"
+        }
+      ]
+    },
+    "recurrence_occurrence_exclude": {
+      "$ref": "#/$defs/OccurrenceExclude"
+    },
+    "recurrence_occurrence_override": {
+      "$ref": "#/$defs/OccurrenceWithOverride"
+    },
+    "recurrence_occurrence_status_set": {
+      "$ref": "#/$defs/OccurrenceStatus"
+    },
+    "task_create": {
+      "$ref": "#/$defs/TaskCreateResult"
+    },
+    "task_list": {
+      "$ref": "#/$defs/TaskListResult"
+    },
+    "task_get": {
+      "$ref": "#/$defs/TaskGetResult"
+    },
+    "task_archive": {
+      "$ref": "#/$defs/TaskNoopResult"
+    },
+    "task_restore": {
+      "$ref": "#/$defs/TaskNoopResult"
+    },
+    "task_update": {
+      "$ref": "#/$defs/TaskResult"
+    },
+    "task_status_set": {
+      "$ref": "#/$defs/TaskResult"
+    },
+    "task_complete": {
+      "$ref": "#/$defs/TaskResult"
+    },
+    "task_cancel": {
+      "$ref": "#/$defs/TaskResult"
+    },
+    "task_reopen": {
+      "$ref": "#/$defs/TaskResult"
+    },
+    "task_label_add": {
+      "$ref": "#/$defs/TaskLabelResult"
+    },
+    "task_label_remove": {
+      "$ref": "#/$defs/TaskLabelResult"
+    },
+    "task_commit_add": {
+      "$ref": "#/$defs/TaskCommitAddResult"
+    },
+    "task_dependency_add": {
+      "$ref": "#/$defs/TaskResult"
+    },
+    "task_dependency_remove": {
+      "$ref": "#/$defs/TaskResult"
+    },
+    "task_dependency_list": {
+      "$ref": "#/$defs/DependencyListResult"
+    },
+    "task_history_list": {
+      "$ref": "#/$defs/TaskHistoryListResult"
+    },
+    "task_version_list": {
+      "$ref": "#/$defs/TaskVersionListResult"
+    },
+    "task_version_get": {
+      "$ref": "#/$defs/TaskVersionGetResult"
+    },
+    "task_version_compare": {
+      "$ref": "#/$defs/TaskVersionDiff"
+    },
+    "task_version_approve": {
+      "$ref": "#/$defs/TaskVersionApproveResult"
+    },
+    "task_lock_acquire": {
+      "$ref": "#/$defs/LockGrant"
+    },
+    "task_lock_heartbeat": {
+      "$ref": "#/$defs/LockHeartbeatResult"
+    },
+    "task_lock_release": {
+      "$ref": "#/$defs/LockReleaseResult"
+    },
+    "task_lock_recover": {
+      "$ref": "#/$defs/LockGrant"
+    },
+    "task_external-ref_add": {
+      "$ref": "#/$defs/ExternalReferenceAddResult"
+    },
+    "task_external-ref_list": {
+      "$ref": "#/$defs/ExternalReferenceListResult"
+    },
+    "task_external-ref_remove": {
+      "$ref": "#/$defs/ExternalReferenceRemoveResult"
+    },
+    "task_review_add": {
+      "$ref": "#/$defs/ReviewAddResult"
+    },
+    "task_review_list": {
+      "$ref": "#/$defs/ReviewListResult"
+    },
+    "task_commit_finalize": {
+      "$ref": "#/$defs/TaskCommitFinalizeResult"
+    }
+  },
+  "type": "object",
+  "properties": {
+    "api.capabilities": {
+      "$ref": "#/$defs/api_capabilities"
+    },
+    "store.init": {
+      "$ref": "#/$defs/store_init"
+    },
+    "store.migrate": {
+      "$ref": "#/$defs/store_migrate"
+    },
+    "store.info": {
+      "$ref": "#/$defs/store_info"
+    },
+    "store.verify": {
+      "$ref": "#/$defs/store_verify"
+    },
+    "store.snapshot": {
+      "$ref": "#/$defs/store_snapshot"
+    },
+    "store.snapshot.verify": {
+      "$ref": "#/$defs/store_snapshot_verify"
+    },
+    "store.snapshot.restore": {
+      "$ref": "#/$defs/store_snapshot_restore"
+    },
+    "task.temporal.set": {
+      "$ref": "#/$defs/task_temporal_set"
+    },
+    "alarm.create": {
+      "$ref": "#/$defs/alarm_create"
+    },
+    "alarm.update": {
+      "$ref": "#/$defs/alarm_update"
+    },
+    "alarm.get": {
+      "$ref": "#/$defs/alarm_get"
+    },
+    "alarm.list": {
+      "$ref": "#/$defs/alarm_list"
+    },
+    "delivery.history.list": {
+      "$ref": "#/$defs/delivery_history_list"
+    },
+    "delivery.retry": {
+      "$ref": "#/$defs/delivery_retry"
+    },
+    "calendar.event.create": {
+      "$ref": "#/$defs/calendar_event_create"
+    },
+    "calendar.event.update": {
+      "$ref": "#/$defs/calendar_event_update"
+    },
+    "calendar.event.get": {
+      "$ref": "#/$defs/calendar_event_get"
+    },
+    "calendar.event.list": {
+      "$ref": "#/$defs/calendar_event_list"
+    },
+    "calendar.event.cancel": {
+      "$ref": "#/$defs/calendar_event_cancel"
+    },
+    "schedule.agenda": {
+      "$ref": "#/$defs/schedule_agenda"
+    },
+    "schedule.busy": {
+      "$ref": "#/$defs/schedule_busy"
+    },
+    "schedule.overlaps": {
+      "$ref": "#/$defs/schedule_overlaps"
+    },
+    "recurrence.series.create": {
+      "$ref": "#/$defs/recurrence_series_create"
+    },
+    "recurrence.series.get": {
+      "$ref": "#/$defs/recurrence_series_get"
+    },
+    "recurrence.series.expand": {
+      "$ref": "#/$defs/recurrence_series_expand"
+    },
+    "recurrence.series.edit.preview": {
+      "$ref": "#/$defs/recurrence_series_edit_preview"
+    },
+    "recurrence.series.edit.commit": {
+      "$ref": "#/$defs/recurrence_series_edit_commit"
+    },
+    "recurrence.occurrence.exclude": {
+      "$ref": "#/$defs/recurrence_occurrence_exclude"
+    },
+    "recurrence.occurrence.override": {
+      "$ref": "#/$defs/recurrence_occurrence_override"
+    },
+    "recurrence.occurrence.status.set": {
+      "$ref": "#/$defs/recurrence_occurrence_status_set"
+    },
+    "task.create": {
+      "$ref": "#/$defs/task_create"
+    },
+    "task.list": {
+      "$ref": "#/$defs/task_list"
+    },
+    "task.get": {
+      "$ref": "#/$defs/task_get"
+    },
+    "task.archive": {
+      "$ref": "#/$defs/task_archive"
+    },
+    "task.restore": {
+      "$ref": "#/$defs/task_restore"
+    },
+    "task.update": {
+      "$ref": "#/$defs/task_update"
+    },
+    "task.status.set": {
+      "$ref": "#/$defs/task_status_set"
+    },
+    "task.complete": {
+      "$ref": "#/$defs/task_complete"
+    },
+    "task.cancel": {
+      "$ref": "#/$defs/task_cancel"
+    },
+    "task.reopen": {
+      "$ref": "#/$defs/task_reopen"
+    },
+    "task.label.add": {
+      "$ref": "#/$defs/task_label_add"
+    },
+    "task.label.remove": {
+      "$ref": "#/$defs/task_label_remove"
+    },
+    "task.commit.add": {
+      "$ref": "#/$defs/task_commit_add"
+    },
+    "task.dependency.add": {
+      "$ref": "#/$defs/task_dependency_add"
+    },
+    "task.dependency.remove": {
+      "$ref": "#/$defs/task_dependency_remove"
+    },
+    "task.dependency.list": {
+      "$ref": "#/$defs/task_dependency_list"
+    },
+    "task.history.list": {
+      "$ref": "#/$defs/task_history_list"
+    },
+    "task.version.list": {
+      "$ref": "#/$defs/task_version_list"
+    },
+    "task.version.get": {
+      "$ref": "#/$defs/task_version_get"
+    },
+    "task.version.compare": {
+      "$ref": "#/$defs/task_version_compare"
+    },
+    "task.version.approve": {
+      "$ref": "#/$defs/task_version_approve"
+    },
+    "task.lock.acquire": {
+      "$ref": "#/$defs/task_lock_acquire"
+    },
+    "task.lock.heartbeat": {
+      "$ref": "#/$defs/task_lock_heartbeat"
+    },
+    "task.lock.release": {
+      "$ref": "#/$defs/task_lock_release"
+    },
+    "task.lock.recover": {
+      "$ref": "#/$defs/task_lock_recover"
+    },
+    "task.external-ref.add": {
+      "$ref": "#/$defs/task_external-ref_add"
+    },
+    "task.external-ref.list": {
+      "$ref": "#/$defs/task_external-ref_list"
+    },
+    "task.external-ref.remove": {
+      "$ref": "#/$defs/task_external-ref_remove"
+    },
+    "task.review.add": {
+      "$ref": "#/$defs/task_review_add"
+    },
+    "task.review.list": {
+      "$ref": "#/$defs/task_review_list"
+    },
+    "task.commit.finalize": {
+      "$ref": "#/$defs/task_commit_finalize"
+    }
+  },
+  "additionalProperties": false
+}

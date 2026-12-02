@@ -632,7 +632,7 @@ fn init_creates_a_new_store_and_refuses_reinitialization() {
             .unwrap()
             .starts_with("p-")
     );
-    assert_eq!(response["data"]["schema_version"], 16);
+    assert_eq!(response["data"]["schema_version"], 18);
     assert!(dir.path().join(".todoing/todoing.db").is_file());
     assert!(dir.path().join(".todoing/config.toml").is_file());
 
@@ -689,7 +689,7 @@ fn json_api_store_init_creates_a_project_store() {
     let response: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(response["request_id"], "bootstrap-1");
     assert_eq!(response["data"]["project_id"], "api-project");
-    assert_eq!(response["data"]["schema_version"], 16);
+    assert_eq!(response["data"]["schema_version"], 18);
 
     let info = serde_json::json!({
         "api_version": 1,
@@ -1647,7 +1647,10 @@ fn sqlite_cli_archive_restore_is_explicit_non_destructive_and_versioned() {
     let archived: Value = serde_json::from_slice(&archived.stdout).unwrap();
     assert_eq!(archived["data"]["no_op"], false);
     assert!(archived["data"]["task"]["archived_at"].is_string());
-    assert_eq!(archived["data"]["task"]["archived_by"], "cli-user");
+    assert_eq!(
+        archived["data"]["task"]["archived_by"],
+        todoing::identity::actor_key("cli").unwrap()
+    );
 
     let active_list = run(dir.path(), &["ls", "--json"]);
     assert!(active_list.status.success());
@@ -1726,4 +1729,155 @@ fn sqlite_cli_archive_restore_is_explicit_non_destructive_and_versioned() {
     assert!(dependencies.status.success());
     let dependencies: Value = serde_json::from_slice(&dependencies.stdout).unwrap();
     assert_eq!(dependencies["data"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn concurrent_cli_ticks_plan_one_delivery_across_processes() {
+    use chrono::{Duration as ChronoDuration, SecondsFormat, Utc};
+    use std::process::Stdio;
+
+    let dir = tempdir().unwrap();
+    let project_id = "process-tick-test";
+
+    let initialize = serde_json::json!({
+        "api_version": 1,
+        "request_id": "bootstrap-process-tick",
+        "project_id": project_id,
+        "actor_id": "integration-test",
+        "operation": "store.init",
+        "args": {}
+    });
+    let initialized = run_with_input(dir.path(), &["api"], &initialize.to_string());
+    assert!(
+        initialized.status.success(),
+        "store.init failed: {}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+
+    // Establish a scheduler watermark before creating the due alarm.
+    let baseline = run(dir.path(), &["tick", "--plan-only", "--json"]);
+    assert!(
+        baseline.status.success(),
+        "baseline tick failed: {}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+
+    let now = Utc::now();
+    let start_at = (now - ChronoDuration::minutes(30)).to_rfc3339_opts(SecondsFormat::Micros, true);
+    let end_at = (now + ChronoDuration::minutes(30)).to_rfc3339_opts(SecondsFormat::Micros, true);
+    let trigger_at =
+        (now - ChronoDuration::seconds(60)).to_rfc3339_opts(SecondsFormat::Micros, true);
+
+    let event = serde_json::json!({
+        "api_version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000311",
+        "project_id": project_id,
+        "actor_id": "integration-test",
+        "operation": "calendar.event.create",
+        "args": {
+            "event_id": "process-tick-event",
+            "title": "Concurrent tick event",
+            "timezone_id": "UTC",
+            "start_at": start_at,
+            "end_at": end_at,
+            "participants": []
+        }
+    });
+    let event_created = run_with_input(dir.path(), &["api"], &event.to_string());
+    assert!(
+        event_created.status.success(),
+        "event creation failed: {}",
+        String::from_utf8_lossy(&event_created.stderr)
+    );
+
+    let alarm = serde_json::json!({
+        "api_version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000312",
+        "project_id": project_id,
+        "actor_id": "integration-test",
+        "operation": "alarm.create",
+        "args": {
+            "alarm_id": "process-tick-alarm",
+            "event_id": "process-tick-event",
+            "trigger_type": "absolute",
+            "trigger_at": trigger_at,
+            "enabled": true,
+            "busy_policy": "deliver_anyway",
+            "recipients": [{
+                "recipient_key": "process-tick-recipient",
+                "recipient_snapshot": {"sink_id": "local"}
+            }]
+        }
+    });
+    let alarm_created = run_with_input(dir.path(), &["api"], &alarm.to_string());
+    assert!(
+        alarm_created.status.success(),
+        "alarm creation failed: {}",
+        String::from_utf8_lossy(&alarm_created.stderr)
+    );
+
+    // Spawn both CLI processes before waiting for either one.
+    let binary = env!("CARGO_BIN_EXE_todoing");
+    let mut children = Vec::new();
+    for _ in 0..2 {
+        children.push(
+            Command::new(binary)
+                .current_dir(dir.path())
+                .args(["tick", "--plan-only", "--json"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+    }
+
+    let mut planned_total = 0_u64;
+    for child in children {
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "concurrent tick failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["ok"], true);
+        planned_total += response["data"]["planned_created"].as_u64().unwrap();
+    }
+
+    assert_eq!(
+        planned_total, 1,
+        "concurrent tick processes must create one logical delivery"
+    );
+
+    let connection = rusqlite::Connection::open(dir.path().join(".todoing/todoing.db")).unwrap();
+    let delivery_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM deliveries WHERE alarm_id=?1",
+            ["process-tick-alarm"],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(delivery_count, 1);
+
+    let delivery_status: String = connection
+        .query_row(
+            "SELECT status FROM deliveries WHERE alarm_id=?1",
+            ["process-tick-alarm"],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(delivery_status, "pending");
+
+    let attempt_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM delivery_attempts
+             WHERE delivery_id=(SELECT delivery_id FROM deliveries WHERE alarm_id=?1)",
+            ["process-tick-alarm"],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        attempt_count, 0,
+        "plan-only ticks must not dispatch deliveries"
+    );
 }

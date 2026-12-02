@@ -9,7 +9,7 @@
 - Every request includes api_version, project_id, actor_id, operation, and args.
 - request_id is optional and is echoed unchanged when supplied.
 - project_id must match the current store metadata.
-- actor_id is required for reads and writes. It is attribution, not authentication.
+- actor_id is required for v1 envelope compatibility but does not select the audit/idempotency principal. Todoing derives the local process principal from the OS (effective UID on Unix-like systems; SID on Windows) and namespaces it by client type. The supplied actor_id is not remote-user authentication or application authorization.
 - Unknown operation names, unknown envelope properties, invalid types, and unsupported API versions are rejected.
 - Successful responses use the v1 success envelope. Failed operations use the v1 error envelope.
 - JSON responses, including errors, are written to stdout. Diagnostics are written to stderr.
@@ -19,6 +19,11 @@
 - Every successful task-state save creates a new immutable task version and a successful operation-history event in the same transaction.
 - A rejected task operation that reaches the application operation layer is recorded in operation history after the attempted mutation is rolled back. If the store cannot accept the rejection event, the response reports history_record_failed.
 - Lock acquisition/heartbeat/release/recovery and baseline approval append history events but do not create task versions unless task state also changes.
+
+
+### Operation-specific response data
+
+The transport envelope remains operation-neutral: the successful response contains `data`, while the operation name belongs to the originating request. The `properties` object in `operation-responses.schema.json` maps every operation name to a `$ref` for its matching definition in that registry. Clients MUST validate `data` against that linked schema using the original request operation. The response registry describes all 62 operations, including the variant `needs_input` data shapes for recurrence operations. The transport envelope in `response.schema.json` remains compatible and does not add an operation field.
 
 ## 2. Store operations
 

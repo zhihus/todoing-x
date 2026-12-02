@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:todoing:api:v1:request",
   "title": "Todoing API v1 request",
   "type": "object",
   "required": [
@@ -15,8 +14,10 @@
       "const": 1
     },
     "request_id": {
-      "type": "string",
-      "minLength": 1,
+      "type": [
+        "string",
+        "null"
+      ],
       "maxLength": 128
     },
     "project_id": {
@@ -27,7 +28,8 @@
     "actor_id": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "description": "Untrusted client-supplied audit label. It is not used as the idempotency actor; the API derives that identity from the operating-system process token or effective UID."
     },
     "operation": {
       "type": "string",
@@ -97,9 +99,9 @@
         "string",
         "null"
       ],
-      "minLength": 1,
-      "maxLength": 256
+      "maxLength": 128
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "description": "Each operation is additionally validated against its dedicated schema in operations.schema.json. Operation-specific request schemas are published in operations.schema.json and advertised by api.capabilities."
 }

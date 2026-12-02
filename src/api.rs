@@ -6,10 +6,10 @@ use crate::{
         TimedExpansionOptions, UntilBoundary,
     },
     schedule_queries::{self, Exclusion},
-    storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
+    storage::{ApiIdempotencyContext, LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
 };
 use chrono::{DateTime, Datelike, NaiveDateTime, SecondsFormat, Utc};
-use rusqlite::{OptionalExtension, TransactionBehavior};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -29,7 +29,7 @@ struct Request {
     request_id: Option<String>,
     project_id: String,
     // Retained in the v1 request envelope for backward compatibility. It is an
-    // untrusted client label and is deliberately never used for identity or ACL.
+    // untrusted client label and is never trusted as an identity credential.
     #[allow(dead_code)]
     actor_id: String,
     operation: String,
@@ -560,6 +560,8 @@ fn initialization_error(error: StoreError) -> ApiError {
 
 fn store_error(error: StoreError) -> ApiError {
     let (code, retryable) = match &error {
+        StoreError::ApiIdempotencyReplay => ("idempotency_replay", true),
+        StoreError::ApiIdempotencyKeyReused => ("idempotency_key_reused", false),
         StoreError::TaskNotFound(_) => ("task_not_found", false),
         StoreError::TaskTerminal => ("task_terminal", false),
         StoreError::TaskArchived => ("task_archived", false),
@@ -622,6 +624,24 @@ const API_OPERATIONS: &[&str] = &[
     "store.snapshot.verify",
     "store.snapshot.restore",
     "task.temporal.set",
+    "task.create",
+    "task.archive",
+    "task.restore",
+    "task.status.set",
+    "task.complete",
+    "task.cancel",
+    "task.reopen",
+    "task.dependency.add",
+    "task.dependency.remove",
+    "task.version.approve",
+    "task.external-ref.add",
+    "task.external-ref.remove",
+    "task.review.add",
+    "task.commit.finalize",
+    "task.update",
+    "task.label.add",
+    "task.label.remove",
+    "task.commit.add",
     "alarm.create",
     "alarm.update",
     "alarm.get",
@@ -644,42 +664,20 @@ const API_OPERATIONS: &[&str] = &[
     "recurrence.occurrence.exclude",
     "recurrence.occurrence.override",
     "recurrence.occurrence.status.set",
-    "task.create",
     "task.list",
     "task.get",
-    "task.archive",
-    "task.restore",
-    "task.update",
-    "task.status.set",
-    "task.complete",
-    "task.cancel",
-    "task.reopen",
-    "task.label.add",
-    "task.label.remove",
-    "task.commit.add",
-    "task.dependency.add",
-    "task.dependency.remove",
     "task.dependency.list",
     "task.history.list",
     "task.version.list",
     "task.version.get",
     "task.version.compare",
-    "task.version.approve",
     "task.lock.acquire",
     "task.lock.heartbeat",
     "task.lock.release",
     "task.lock.recover",
-    "task.external-ref.add",
     "task.external-ref.list",
-    "task.external-ref.remove",
-    "task.review.add",
     "task.review.list",
-    "task.commit.finalize",
 ];
-
-pub(crate) fn is_registered_operation(operation: &str) -> bool {
-    API_OPERATIONS.contains(&operation)
-}
 
 const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "store.snapshot",
@@ -721,6 +719,48 @@ const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "task.commit.finalize",
 ];
 
+// SQL handlers commit the claim, domain mutation, audit and response in one transaction.
+// Snapshot/restore use a durable file journal recovered by Store::open before API dispatch.
+const API_ATOMIC_WRITE_OPERATIONS: &[&str] = &[
+    "task.create",
+    "task.archive",
+    "task.restore",
+    "task.status.set",
+    "task.complete",
+    "task.cancel",
+    "task.reopen",
+    "task.dependency.add",
+    "task.dependency.remove",
+    "task.version.approve",
+    "task.external-ref.add",
+    "task.external-ref.remove",
+    "task.review.add",
+    "task.commit.finalize",
+    "task.lock.acquire",
+    "task.lock.heartbeat",
+    "task.lock.release",
+    "task.lock.recover",
+    "store.snapshot",
+    "store.snapshot.restore",
+    "task.update",
+    "task.label.add",
+    "task.label.remove",
+    "task.commit.add",
+    "task.temporal.set",
+    "alarm.create",
+    "alarm.update",
+    "delivery.retry",
+    "calendar.event.create",
+    "calendar.event.update",
+    "calendar.event.cancel",
+    "recurrence.series.create",
+    "recurrence.series.expand",
+    "recurrence.series.edit.commit",
+    "recurrence.occurrence.exclude",
+    "recurrence.occurrence.override",
+    "recurrence.occurrence.status.set",
+];
+
 fn valid_mutation_request_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 36
@@ -741,39 +781,89 @@ fn valid_mutation_request_id(value: &str) -> bool {
         && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
 }
 
-fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
-    if request.operation != "store.init" {
-        let secured = if request.operation == "store.migrate" {
-            crate::security::prepare_project_store(root)
-        } else {
-            crate::security::secure_project_store(root)
-        };
-        if let Err(message) = secured {
-            crate::security::record_denial(root, "api", &request.operation, &message);
-            return Err(ApiError {
-                code: "auth.store_acl_invalid",
-                message,
-                retryable: false,
-                details: json!({}),
-            });
-        }
-        if let Err(message) = crate::security::authorize_operation(root, &request.operation) {
-            crate::security::record_denial(root, "api", &request.operation, &message);
-            let code = if message.starts_with("auth.permission_denied") {
-                "auth.permission_denied"
-            } else if message.starts_with("auth.operation_not_authorized") {
-                "auth.operation_not_authorized"
-            } else {
-                "auth.store_acl_invalid"
-            };
-            return Err(ApiError {
-                code,
-                message,
-                retryable: false,
-                details: json!({}),
-            });
-        }
+fn persist_api_response_in_transaction(
+    transaction: &Transaction<'_>,
+    context: Option<&ApiIdempotencyContext>,
+    response: &Value,
+) -> Result<(), ApiError> {
+    let context = context.ok_or_else(|| ApiError {
+        code: "idempotency_context_missing",
+        message: "A mutating API handler cannot commit without an idempotency context".into(),
+        retryable: false,
+        details: json!({}),
+    })?;
+    context
+        .persist_in_transaction(transaction, response)
+        .map_err(store_error)
+}
+
+fn normalize_needs_input_response(mut data: Value, request_id: Option<String>) -> Value {
+    if data.get("status").and_then(Value::as_str) != Some("needs_input") {
+        return data;
     }
+    if let Some(object) = data.as_object_mut() {
+        object.insert("api_version".into(), json!(1));
+        object.insert(
+            "request_id".into(),
+            request_id.map_or(Value::Null, |value| json!(value)),
+        );
+    }
+    data
+}
+
+fn replay_completed_api_response(
+    store: &Store,
+    project_id: &str,
+    actor_id: &str,
+    operation: &str,
+    request_id: &str,
+    request_hash: &str,
+) -> Result<Option<Value>, ApiError> {
+    let connection = store.connection().map_err(store_error)?;
+    let existing: Option<(String, String, Option<String>)> = connection
+        .query_row(
+            "SELECT request_hash,state,response_json FROM api_requests
+             WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+            rusqlite::params![project_id, actor_id, operation, request_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|error| store_error(error.into()))?;
+    let Some((stored_hash, state, response_json)) = existing else {
+        return Ok(None);
+    };
+    if stored_hash != request_hash {
+        return Err(ApiError {
+            code: "idempotency_key_reused",
+            message: "request_id was already used with a different request payload".into(),
+            retryable: false,
+            details: json!({}),
+        });
+    }
+    if state != "completed" {
+        return Ok(None);
+    }
+    let response = response_json.ok_or_else(|| ApiError {
+        code: "store_corrupt",
+        message: "Completed API request has no stored response".into(),
+        retryable: false,
+        details: json!({}),
+    })?;
+    serde_json::from_str(&response)
+        .map(Some)
+        .map_err(|error| ApiError {
+            code: "store_corrupt",
+            message: format!("Stored API response is invalid JSON: {error}"),
+            retryable: false,
+            details: json!({}),
+        })
+}
+
+fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
+    execute_internal(request, root)
+}
+
+fn execute_internal(request: Request, root: &Path) -> Result<Value, ApiError> {
     if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         && !request
             .request_id
@@ -797,7 +887,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
             .is_some_and(|value| value.is_empty() || value.chars().count() > 128)
         || ProjectId::new(request.project_id.clone()).is_err()
     {
-        return execute_once(request, root);
+        let request_id = request.request_id.clone();
+        return execute_once(request, root)
+            .map(|data| normalize_needs_input_response(data, request_id));
     }
 
     let project_id = ProjectId::new(request.project_id.clone()).map_err(|error| ApiError {
@@ -808,12 +900,14 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let request_id = request.request_id.clone().unwrap_or_default();
-    let actor_id = crate::security::actor_key("api").map_err(|message| ApiError {
-        code: "auth.store_acl_invalid",
+    let atomic_request = API_ATOMIC_WRITE_OPERATIONS.contains(&request.operation.as_str());
+    let actor_id = crate::identity::actor_key("api").map_err(|message| ApiError {
+        code: "actor_identity_unavailable",
         message,
         retryable: false,
         details: json!({}),
     })?;
+    let operation = request.operation.clone();
     let canonical_request = serde_json::to_vec(&json!({
         "api_version": request.api_version,
         "project_id": request.project_id,
@@ -830,17 +924,34 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     let request_hash = hex::encode(Sha256::digest(&canonical_request));
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-
     {
         let mut connection = store.connection().map_err(store_error)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| store_error(error.into()))?;
+        let legacy_started_at: Option<String> = transaction
+            .query_row(
+                "SELECT started_at FROM api_requests_legacy_v16
+                 WHERE project_id=?1 AND request_id=?2 LIMIT 1",
+                rusqlite::params![request.project_id, request_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| store_error(error.into()))?;
+        if let Some(started_at) = legacy_started_at {
+            return Err(ApiError {
+                code: "idempotency_key_legacy_scope",
+                message: "request_id was used before operation-scoped idempotency; use a new UUID"
+                    .into(),
+                retryable: false,
+                details: json!({"started_at": started_at, "migration": "v16_to_v17"}),
+            });
+        }
         let existing: Option<(String, String, Option<String>, String)> = transaction
             .query_row(
                 "SELECT request_hash,state,response_json,started_at
-                 FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3",
-                rusqlite::params![request.project_id, actor_id, request_id],
+                 FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4",
+                rusqlite::params![request.project_id, actor_id, operation, request_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
@@ -868,6 +979,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                     details: json!({}),
                 });
             }
+            // New atomic handlers never commit a provisional claim: a surviving
+            // processing row was created by an older implementation and must fail closed.
             return Err(ApiError {
                 code: "request_in_progress",
                 message: "The request was accepted earlier and has no recorded final response"
@@ -876,19 +989,25 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 details: json!({"started_at":started_at}),
             });
         }
-        transaction
-            .execute(
-                "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-                 VALUES (?1,?2,?3,?4,'processing',?5)",
-                rusqlite::params![
-                    request.project_id,
-                    actor_id,
-                    request_id,
-                    request_hash,
-                    now
-                ],
-            )
-            .map_err(|error| store_error(error.into()))?;
+        // SQL-domain writes store their completed claim inside the domain transaction.
+        // File maintenance operations still need a separate processing reservation
+        // until their recoverable file journal is implemented.
+        if !atomic_request {
+            transaction
+                .execute(
+                    "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode)
+                     VALUES (?1,?2,?3,?4,?5,'processing',?6,'legacy')",
+                    rusqlite::params![
+                        request.project_id,
+                        actor_id,
+                        operation,
+                        request_id,
+                        request_hash,
+                        now
+                    ],
+                )
+                .map_err(|error| store_error(error.into()))?;
+        }
         transaction
             .commit()
             .map_err(|error| store_error(error.into()))?;
@@ -897,12 +1016,36 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     match execute_once(request, root) {
         Ok(response) => {
             if response.get("status").and_then(Value::as_str) == Some("needs_input") {
-                let connection = store.connection().map_err(store_error)?;
-                connection.execute(
-                    "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND request_id=?3 AND state='processing'",
-                    rusqlite::params![project_id.as_str(), actor_id, request_id],
-                ).map_err(|error| store_error(error.into()))?;
-                return Ok(response);
+                if !atomic_request {
+                    let mut connection = store.connection().map_err(store_error)?;
+                    let transaction = connection
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .map_err(|error| store_error(error.into()))?;
+                    transaction.execute(
+                        "DELETE FROM api_requests WHERE project_id=?1 AND actor_id=?2 AND operation=?3 AND request_id=?4 AND state='processing'",
+                        rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
+                    ).map_err(|error| store_error(error.into()))?;
+                    transaction
+                        .commit()
+                        .map_err(|error| store_error(error.into()))?;
+                }
+                return Ok(normalize_needs_input_response(response, Some(request_id)));
+            }
+            if atomic_request {
+                return replay_completed_api_response(
+                    &store,
+                    project_id.as_str(),
+                    &actor_id,
+                    &operation,
+                    &request_id,
+                    &request_hash,
+                )?
+                .ok_or_else(|| ApiError {
+                    code: "idempotency_transaction_missing",
+                    message: "Atomic handler returned success without committing its idempotency response with the domain mutation".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
             }
             let response_json = serde_json::to_string(&response).map_err(|error| ApiError {
                 code: "internal_error",
@@ -911,24 +1054,62 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 details: json!({}),
             })?;
             let connection = store.connection().map_err(store_error)?;
-            connection
+            let changed = connection
                 .execute(
                     "UPDATE api_requests SET state='completed',response_json=?1,completed_at=?2
-                     WHERE project_id=?3 AND actor_id=?4 AND request_id=?5 AND state='processing'",
+                     WHERE project_id=?3 AND actor_id=?4 AND operation=?5 AND request_id=?6 AND state='processing'",
                     rusqlite::params![
                         response_json,
                         now,
                         project_id.as_str(),
                         actor_id,
+                        operation,
                         request_id
                     ],
                 )
                 .map_err(|error| store_error(error.into()))?;
+            if changed != 1 {
+                return Err(ApiError {
+                    code: "idempotency_claim_lost",
+                    message: "File maintenance operation lost its processing claim".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
+            }
             Ok(response)
         }
         Err(error) => {
-            // Keep the durable processing claim: the handler may have performed a
-            // side effect before returning an error. Replaying could duplicate it.
+            if atomic_request
+                && let Some(response) = replay_completed_api_response(
+                    &store,
+                    project_id.as_str(),
+                    &actor_id,
+                    &operation,
+                    &request_id,
+                    &request_hash,
+                )?
+            {
+                return Ok(response);
+            }
+            if !atomic_request && error.code == "invalid_request" {
+                // File maintenance validation failed before the file operation;
+                // release its legacy processing reservation.
+                let mut connection = store.connection().map_err(store_error)?;
+                let transaction = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|error| store_error(error.into()))?;
+                transaction
+                    .execute(
+                        "DELETE FROM api_requests
+                         WHERE project_id=?1 AND actor_id=?2 AND operation=?3
+                           AND request_id=?4 AND state='processing'",
+                        rusqlite::params![project_id.as_str(), actor_id, operation, request_id],
+                    )
+                    .map_err(|error| store_error(error.into()))?;
+                transaction
+                    .commit()
+                    .map_err(|error| store_error(error.into()))?;
+            }
             Err(error)
         }
     }
@@ -962,7 +1143,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             request.operation
         )));
     }
-    let project_id = ProjectId::new(request.project_id).map_err(|e| ApiError {
+    let project_id = ProjectId::new(request.project_id.clone()).map_err(|e| ApiError {
         code: "invalid_request",
         message: e.to_string(),
         retryable: false,
@@ -970,17 +1151,49 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     // The request actor_id is an untrusted client label. Audit attribution and
     // authorization use the OS principal established by the local execution boundary.
-    let actor_id = ActorId::new(crate::security::actor_key("api").map_err(|message| ApiError {
-        code: "auth.store_acl_invalid",
+    let actor_id = ActorId::new(crate::identity::actor_key("api").map_err(|message| ApiError {
+        code: "actor_identity_unavailable",
         message,
         retryable: false,
         details: json!({}),
     })?).map_err(|error| ApiError {
-        code: "auth.store_acl_invalid",
+        code: "actor_identity_unavailable",
         message: error.to_string(),
         retryable: false,
         details: json!({}),
     })?;
+    let canonical_request = serde_json::to_vec(&json!({
+        "api_version": request.api_version,
+        "project_id": request.project_id,
+        "client_type": "api",
+        "operation": request.operation,
+        "args": request.args,
+        "lock_token": request.lock_token
+    }))
+    .map_err(|error| ApiError {
+        code: "internal_error",
+        message: format!("Cannot canonicalize API request: {error}"),
+        retryable: false,
+        details: json!({}),
+    })?;
+    let request_hash = hex::encode(Sha256::digest(&canonical_request));
+    let request_started_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+    let idempotency_context = if API_IDEMPOTENT_WRITE_OPERATIONS
+        .contains(&request.operation.as_str())
+    {
+        Some(ApiIdempotencyContext {
+            project_id: request.project_id.clone(),
+            actor_id: actor_id.as_str().to_owned(),
+            operation: request.operation.clone(),
+            request_id: request.request_id.clone().ok_or_else(|| invalid(
+                "Mutating API operations require a UUIDv4 or UUIDv7 request_id".into()
+            ))?,
+            request_hash: request_hash.clone(),
+            started_at: request_started_at.clone(),
+        })
+    } else {
+        None
+    };
     let actor = ActorContext::new(actor_id);
     if request.operation == "store.init" {
         if request.lock_token.is_some() {
@@ -1054,6 +1267,9 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
         eprintln!("warning: {warning}");
     }
     let mut repository = TaskRepository::new(store.clone(), config.clone()).map_err(store_error)?;
+    if let Some(context) = idempotency_context.clone() {
+        repository = repository.with_api_idempotency(context);
+    }
     let lock_service = repository.lock_service().map_err(store_error)?;
     if let Some(token) = request.lock_token.as_deref() {
         let raw_task_id = request
@@ -1074,13 +1290,40 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
         "api.capabilities" => {
             parse_args::<EmptyArgs>(request.args).map_err(invalid)?;
             let schema_version = store.verify().map_err(store_error)?.schema_version;
+            let holiday_coverage = crate::holiday::list_project_calendars(root).map_err(|error| ApiError {
+                code: error.code(),
+                message: error.to_string(),
+                retryable: false,
+                details: json!({}),
+            })?;
             Ok(json!({
                 "api_version": 1,
                 "schema_version": schema_version,
+                "schema_versions": {"request": 1, "response": 1, "operations": 1},
+                "operation_schemas": {
+                    "version": 1,
+                    "index": "docs/api/v1/operations.schema.json"
+                },
+                "response_schemas": {
+                    "version": 1,
+                    "index": "docs/api/v1/operation-responses.schema.json"
+                },
                 "operations": API_OPERATIONS,
+                "limits": {
+                    "request_id_max_length": 128,
+                    "actor_id_max_length": 128
+                },
+                "recurrence_grammar_version": "1",
+                "project_timezone": timezone_status,
+                "holiday_coverage": holiday_coverage,
+                "sink_contract": {"version": 1, "status": "implemented"},
+                "platform_security": {
+                    "idempotency_actor_identity": "os_process_identity",
+                    "audit_actor_identity": "os_process_identity"
+                },
                 "features": {
                     "request_idempotency": true,
-                    "idempotency_scope": "mutating_operations",
+                    "idempotency_scope": "project_client_type_os_actor_operation_request_id",
                     "delivery_history": true,
                     "manual_delivery_retry": true,
                     "structured_needs_input": true,
@@ -1169,8 +1412,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             tx.execute("INSERT INTO operation_history(task_id,actor_id,occurred_at,operation,requested_json,outcome) VALUES (?1,?2,?3,'task.temporal.set',?4,'succeeded')",
                 rusqlite::params![task_id.get(),actor.actor_id().as_str(),chrono::Utc::now().to_rfc3339(),temporal.to_string()])
                 .map_err(|e| store_error(e.into()))?;
+            let response = json!({"task_id":task_id,"temporal":temporal,"warning":if conflicts.is_empty(){Value::Null}else{json!("schedule_overlap")},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()});
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
             tx.commit().map_err(|e| store_error(e.into()))?;
-            Ok(json!({"task_id":task_id,"temporal":temporal,"warning":if conflicts.is_empty(){Value::Null}else{json!("schedule_overlap")},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
+            Ok(response)
         }
         "alarm.create" | "alarm.update" => {
             let args: AlarmWriteArgs = parse_args(request.args).map_err(invalid)?;
@@ -1271,8 +1516,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             let recipients: Vec<Value> = args.recipients.iter()
                 .map(|recipient| json!({"recipient_key":recipient.recipient_key,"recipient_snapshot":recipient.recipient_snapshot}))
                 .collect();
-            tx.commit().map_err(|error| store_error(error.into()))?;
-            Ok(json!({
+            let response = json!({
                 "alarm_id":args.alarm_id,
                 "task_id":args.task_id,
                 "event_id":args.event_id,
@@ -1283,7 +1527,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "enabled":args.enabled,
                 "busy_policy":args.busy_policy,
                 "recipients":recipients
-            }))
+            });
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
+            tx.commit().map_err(|error| store_error(error.into()))?;
+            Ok(response)
         }
         "alarm.get" | "alarm.list" => {
             let args: AlarmQueryArgs = parse_args(request.args).map_err(invalid)?;
@@ -1433,8 +1680,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                  WHERE parent_delivery_id=?2 AND delivery_kind='fallback_notice' AND status='pending'",
                 rusqlite::params![now,args.delivery_id]
             ).map_err(|error| store_error(error.into()))?;
+            let response = json!({"delivery_id":args.delivery_id,"status":"pending","cycle_id":new_cycle,"previous_cycle_id":old_cycle,"next_attempt_at":now});
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
             tx.commit().map_err(|error| store_error(error.into()))?;
-            Ok(json!({"delivery_id":args.delivery_id,"status":"pending","cycle_id":new_cycle,"previous_cycle_id":old_cycle,"next_attempt_at":now}))
+            Ok(response)
         }
         "calendar.event.create" | "calendar.event.update" => {
             let args: EventWriteArgs = parse_args(request.args).map_err(invalid)?;
@@ -1475,8 +1724,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             tx.execute("INSERT INTO calendar_event_history(event_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,?3,?4,?5,?6)",
                 rusqlite::params![args.event_id,actor.actor_id().as_str(),operation,chrono::Utc::now().to_rfc3339(),before,after.to_string()])
                 .map_err(|e|store_error(e.into()))?;
+            let response = json!({"event":after,"warning":if conflicts.is_empty(){Value::Null}else{json!("schedule_overlap")},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()});
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
             tx.commit().map_err(|e|store_error(e.into()))?;
-            Ok(json!({"event":after,"warning":if conflicts.is_empty(){Value::Null}else{json!("schedule_overlap")},"conflicts":conflicts.iter().map(|item|item.to_value()).collect::<Vec<_>>()}))
+            Ok(response)
         }
         "calendar.event.get" | "calendar.event.cancel" => {
             let args: EventIdArgs=parse_args(request.args).map_err(invalid)?;
@@ -1488,8 +1739,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 tx.execute("UPDATE calendar_events SET status='cancelled',updated_at=?1 WHERE event_id=?2",rusqlite::params![chrono::Utc::now().to_rfc3339(),args.event_id]).map_err(|e|store_error(e.into()))?;
                 let after: String=tx.query_row("SELECT json_object('event_id',event_id,'status',status) FROM calendar_events WHERE event_id=?1",[&args.event_id],|row|row.get(0)).map_err(|e|store_error(e.into()))?;
                 tx.execute("INSERT INTO calendar_event_history(event_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'cancelled',?3,?4,?5)",rusqlite::params![args.event_id,actor.actor_id().as_str(),chrono::Utc::now().to_rfc3339(),event,after]).map_err(|e|store_error(e.into()))?;
+                let response = json!({"event":serde_json::from_str::<Value>(&after).unwrap_or(Value::Null)});
+                persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
                 tx.commit().map_err(|e|store_error(e.into()))?;
-                Ok(json!({"event":serde_json::from_str::<Value>(&after).unwrap_or(Value::Null)}))
+                Ok(response)
             } else {
                 let participants: Vec<Value> = {
                     let mut stmt=tx.prepare("SELECT participant_id,display_label,routing_key,position FROM calendar_event_participants WHERE event_id=?1 ORDER BY position").map_err(|e|store_error(e.into()))?;
@@ -1636,10 +1889,12 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id,
                         "start_date": start_date, "end_date": end_date}));
                 }
-                transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-                return Ok(json!({"series_id": args.series_id, "all_day": true,
+                let response = json!({"series_id": args.series_id, "all_day": true,
                     "materialized_count": inserted.len(), "occurrences": inserted,
-                    "holiday_dataset_version": holiday_dataset_version}));
+                    "holiday_dataset_version": holiday_dataset_version});
+                persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
+                transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
+                return Ok(response);
             }
             let duration_seconds = args.duration_seconds.expect("validated timed duration");
             let dtstart = NaiveDateTime::parse_from_str(&args.dtstart, "%Y-%m-%dT%H:%M:%S%.f")
@@ -1699,8 +1954,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 ).map_err(|e| store_error(StoreError::from(e)))?;
                 inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id, "start_at": start_text, "end_at": end_text, "resolution": occurrence.resolution}));
             }
+            let response = json!({"series_id": args.series_id, "materialized_count": inserted.len(), "occurrences": inserted, "holiday_dataset_version": expanded.holiday_dataset_version});
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-            Ok(json!({"series_id": args.series_id, "materialized_count": inserted.len(), "occurrences": inserted, "holiday_dataset_version": expanded.holiday_dataset_version}))
+            Ok(response)
         }
         "recurrence.series.edit.preview" => {
             let args: RecurrenceSeriesEditArgs = parse_args(request.args).map_err(invalid)?;
@@ -1736,8 +1993,17 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                             details: json!({"mutation_applied": false}),
                         });
                     }
-                    return serde_json::from_str(&response)
-                        .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")));
+                    let replay: Value = serde_json::from_str(&response)
+                        .map_err(|error| invalid(format!("stored recurrence edit response is invalid: {error}")))?;
+                    persist_api_response_in_transaction(
+                        &transaction,
+                        idempotency_context.as_ref(),
+                        &replay,
+                    )?;
+                    transaction
+                        .commit()
+                        .map_err(|error| store_error(StoreError::from(error)))?;
+                    return Ok(replay);
                 }
             }
             let preview = recurrence_series_edit_preview(&transaction, root, &args)?;
@@ -1759,6 +2025,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             let response = apply_recurrence_series_edit(
                 &transaction, &args, &preview, actor.actor_id().as_str()
             )?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
             transaction.commit().map_err(|error| store_error(StoreError::from(error)))?;
             Ok(response)
         }
@@ -1832,7 +2099,13 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     if series.7 == 0 {
                         return Ok(series_edit_needs_input(
                             "recurrence.segment_inactive",
-                            "This recurrence segment was superseded by a whole-series edit; expand the root series instead."
+                            "This recurrence segment was superseded by a whole-series edit; expand the root series instead.",
+                            json!({
+                "series_id": args.series_id,
+                "range_start": args.range_start,
+                "range_end": args.range_end,
+                "max_results": args.max_results
+                            }),
                         ));
                     }
                     let root_series_id: String = transaction.query_row(
@@ -1919,10 +2192,12 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                         inserted.push(json!({"occurrence_id": occurrence_id, "recurrence_id": occurrence.recurrence_id,
                             "start_date": start_date, "end_date": end_date}));
                     }
-                    transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-                    return Ok(json!({"series_id": args.series_id, "all_day": true,
+                    let response = json!({"series_id": args.series_id, "all_day": true,
                         "materialized_count": inserted.len(), "preserved_count": preserved,
-                        "occurrences": inserted, "holiday_dataset_version": holiday_dataset_version}));
+                        "occurrences": inserted, "holiday_dataset_version": holiday_dataset_version});
+                    persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
+                    transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
+                    return Ok(response);
                 }
             }
             let range_start = DateTime::parse_from_rfc3339(&args.range_start)
@@ -1944,8 +2219,14 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             if series.8 == 0 {
                 return Ok(series_edit_needs_input(
                     "recurrence.segment_inactive",
-                    "This recurrence segment was superseded by a whole-series edit; expand the root series instead."
-                ));
+                    "This recurrence segment was superseded by a whole-series edit; expand the root series instead.",
+                            json!({
+                "series_id": args.series_id,
+                "range_start": args.range_start,
+                "range_end": args.range_end,
+                "max_results": args.max_results
+                            }),
+                        ));
             }
             let root_series_id: String = transaction.query_row(
                 "SELECT COALESCE(parent_series_id, series_id) FROM recurrence_series WHERE series_id=?1",
@@ -2017,8 +2298,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 ).map_err(|e| store_error(StoreError::from(e)))?;
                 inserted.push(json!({"occurrence_id":occurrence_id,"recurrence_id":occurrence.recurrence_id,"start_at":start_text,"end_at":end_text}));
             }
+            let response = json!({"series_id":args.series_id,"materialized_count":inserted.len(),"preserved_count":preserved,"occurrences":inserted,"holiday_dataset_version":expanded.holiday_dataset_version});
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-            Ok(json!({"series_id":args.series_id,"materialized_count":inserted.len(),"preserved_count":preserved,"occurrences":inserted,"holiday_dataset_version":expanded.holiday_dataset_version}))
+            Ok(response)
         }
         "recurrence.occurrence.exclude" => {
             #[derive(Deserialize)]
@@ -2058,6 +2341,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "INSERT INTO occurrence_history(occurrence_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'excluded',?3,?4,?5)",
                 rusqlite::params![args.occurrence_id,actor.actor_id().as_str(),now,before,after.to_string()],
             ).map_err(|e| store_error(StoreError::from(e)))?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &after)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
             Ok(after)
         }
@@ -2128,8 +2412,10 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "INSERT INTO occurrence_history(occurrence_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'overridden',?3,?4,?5)",
                 rusqlite::params![args.occurrence_id,actor.actor_id().as_str(),now,before,after],
             ).map_err(|e| store_error(StoreError::from(e)))?;
+            let response: Value = serde_json::from_str(&after).map_err(|e| invalid(format!("stored override JSON is invalid: {e}")))?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &response)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
-            serde_json::from_str(&after).map_err(|e| invalid(format!("stored override JSON is invalid: {e}")))
+            Ok(response)
         }
         "recurrence.occurrence.status.set" => {
             #[derive(Deserialize)]
@@ -2177,6 +2463,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "INSERT INTO occurrence_history(occurrence_id,actor_id,operation,occurred_at,before_json,after_json) VALUES (?1,?2,'status_changed',?3,?4,?5)",
                 rusqlite::params![args.occurrence_id,actor.actor_id().as_str(),now,before,after.to_string()],
             ).map_err(|e| store_error(StoreError::from(e)))?;
+            persist_api_response_in_transaction(&transaction, idempotency_context.as_ref(), &after)?;
             transaction.commit().map_err(|e| store_error(StoreError::from(e)))?;
             Ok(after)
         }
@@ -2368,7 +2655,17 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             if let Some(body) = args.patch.body {
                 task.body = body;
             }
-            let updated = repository.update(&task, &actor).map_err(store_error)?;
+            let updated = repository.update_with_api_response(
+                &task,
+                &actor,
+                idempotency_context.as_ref(),
+                |transaction, updated| {
+                    repository
+                        .task_value_in_transaction(transaction, updated)
+                        .map(|task| json!({"task": task}))
+                        .map_err(|error| error.to_string())
+                },
+            ).map_err(store_error)?;
             Ok(json!({"task": task_value(&repository, &updated)?}))
         }
         "task.status.set" => {
@@ -2547,7 +2844,17 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     .retain(|label| !label.eq_ignore_ascii_case(&args.label));
             }
             let changed = before != task.labels;
-            let updated = repository.update(&task, &actor).map_err(store_error)?;
+            let updated = repository.update_with_api_response(
+                &task,
+                &actor,
+                idempotency_context.as_ref(),
+                |transaction, updated| {
+                    repository
+                        .task_value_in_transaction(transaction, updated)
+                        .map(|task| json!({"task": task, "no_op": !changed}))
+                        .map_err(|error| error.to_string())
+                },
+            ).map_err(store_error)?;
             Ok(json!({"task": task_value(&repository, &updated)?, "no_op": !changed}))
         }
         "task.commit.add" => {
@@ -2590,7 +2897,17 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 task.commit_refs.push(sha.clone());
             }
             let changed = before != task.commit_refs;
-            let updated = repository.update(&task, &actor).map_err(store_error)?;
+            let updated = repository.update_with_api_response(
+                &task,
+                &actor,
+                idempotency_context.as_ref(),
+                |transaction, updated| {
+                    repository
+                        .task_value_in_transaction(transaction, updated)
+                        .map(|task| json!({"task": task, "commit_sha": sha, "no_op": !changed}))
+                        .map_err(|error| error.to_string())
+                },
+            ).map_err(store_error)?;
             Ok(
                 json!({"task": task_value(&repository, &updated)?, "commit_sha": sha, "no_op": !changed}),
             )
@@ -2737,9 +3054,15 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             if args.output_path.trim().is_empty() {
                 return Err(invalid("output_path must not be empty".into()));
             }
-            let report = store
-                .snapshot(args.output_path, args.overwrite)
-                .map_err(store_error)?;
+            let report = match idempotency_context.as_ref() {
+                Some(context) => store.snapshot_with_api_idempotency(
+                    args.output_path,
+                    args.overwrite,
+                    context,
+                ),
+                None => store.snapshot(args.output_path, args.overwrite),
+            }
+            .map_err(store_error)?;
             Ok(
                 json!({"snapshot_path": report.path, "size_bytes": report.size_bytes, "sha256": report.sha256}),
             )
@@ -2773,9 +3096,15 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
             if args.snapshot_path.trim().is_empty() {
                 return Err(invalid("snapshot_path must not be empty".into()));
             }
-            let report = store
-                .restore_snapshot(args.snapshot_path, args.expected_sha256.as_deref())
-                .map_err(store_error)?;
+            let report = match idempotency_context.as_ref() {
+                Some(context) => store.restore_snapshot_with_api_idempotency(
+                    args.snapshot_path,
+                    args.expected_sha256.as_deref(),
+                    context,
+                ),
+                None => store.restore_snapshot(args.snapshot_path, args.expected_sha256.as_deref()),
+            }
+            .map_err(store_error)?;
             Ok(json!({
                 "restored": report.restored,
                 "safety_snapshot": {
@@ -2912,11 +3241,77 @@ fn unpack_holiday_expansion(expansion: HolidayExpansion) -> Result<Option<Holida
     }
 }
 
-fn series_edit_needs_input(code: &str, message: impl Into<String>) -> Value {
+fn recurrence_needs_input_options(code: &str) -> Vec<Value> {
+    let (choice_id, choice_label) = match code {
+        "recurrence.segment_inactive" => (
+            "expand_root_series",
+            "Expand the active root series instead",
+        ),
+        "recurrence.boundary_mismatch" => (
+            "select_matching_boundary",
+            "Select a boundary with the original local time",
+        ),
+        "recurrence.boundary_invalid" | "recurrence.boundary_not_candidate" => (
+            "select_valid_boundary",
+            "Select a valid occurrence as the series boundary",
+        ),
+        "recurrence.dtstart_derived" => {
+            ("derive_dtstart", "Remove DTSTART and let Todoing derive it")
+        }
+        "recurrence.segment_scope" => (
+            "target_root_series",
+            "Target the root series for a whole-series edit",
+        ),
+        "recurrence.segment_has_children" | "recurrence.segment_not_latest" => (
+            "target_latest_segment",
+            "Target the latest active recurrence segment",
+        ),
+        "recurrence.result_limit_exceeded" => (
+            "narrow_evaluation_window",
+            "Narrow the evaluation window or adjust max_results",
+        ),
+        "recurrence.identity_collision" => (
+            "revise_recurrence_rule",
+            "Revise the recurrence rule to avoid identity collisions",
+        ),
+        "recurrence.no_future_candidate" => (
+            "revise_rule_or_window",
+            "Revise the rule or widen the evaluation window",
+        ),
+        "timezone.local_time_unresolvable" => (
+            "choose_resolvable_local_time",
+            "Choose a local time that exists in the project timezone",
+        ),
+        _ => (
+            "revise_recurrence_parameters",
+            "Revise recurrence parameters and submit a new request",
+        ),
+    };
+    vec![
+        json!({"id": choice_id, "label": choice_label}),
+        json!({"id": "cancel_edit", "label": "Cancel this edit"}),
+    ]
+}
+
+fn recurrence_edit_context(args: &RecurrenceSeriesEditArgs) -> Value {
+    json!({
+        "series_id": args.series_id,
+        "scope": args.scope,
+        "boundary_recurrence_id": args.boundary_recurrence_id,
+        "recurrence_rule": args.recurrence_rule,
+        "range_start": args.range_start,
+        "range_end": args.range_end,
+        "max_results": args.max_results
+    })
+}
+
+fn series_edit_needs_input(code: &str, message: impl Into<String>, context: Value) -> Value {
     json!({
         "status": "needs_input",
         "code": code,
         "message": message.into(),
+        "context": context,
+        "options": recurrence_needs_input_options(code),
         "mutation_applied": false
     })
 }
@@ -2982,6 +3377,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.segment_inactive",
             "The selected recurrence segment has been superseded by a whole-series edit.",
+            recurrence_edit_context(args),
         ));
     }
     let root_series_id = series.10.clone().unwrap_or_else(|| args.series_id.clone());
@@ -3104,6 +3500,7 @@ fn recurrence_series_edit_preview(
                 return Ok(series_edit_needs_input(
                     "recurrence.boundary_mismatch",
                     "The boundary must retain the original series wall-clock time.",
+                    recurrence_edit_context(args),
                 ));
             }
             local.date()
@@ -3112,6 +3509,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.boundary_invalid",
                 "The selected boundary precedes the original series DTSTART.",
+                recurrence_edit_context(args),
             ));
         }
         let boundary_end = parsed_boundary_date
@@ -3143,12 +3541,19 @@ fn recurrence_series_edit_preview(
         );
         let old_candidates = match old_candidates {
             Ok(value) => value.dates,
-            Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string())),
+            Err(error) => {
+                return Ok(series_edit_needs_input(
+                    error.code(),
+                    error.to_string(),
+                    recurrence_edit_context(args),
+                ));
+            }
         };
         if old_candidates.last().copied() != Some(parsed_boundary_date) {
             return Ok(series_edit_needs_input(
                 "recurrence.boundary_not_candidate",
                 "The selected boundary is not a candidate under the original recurrence rule.",
+                recurrence_edit_context(args),
             ));
         }
         old_count_through_boundary = old_rule.count.map(|_| old_candidates.len() as u32);
@@ -3160,6 +3565,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
             "All-day DTSTART is derived from the series boundary and cannot be supplied separately.",
+            recurrence_edit_context(args),
         ));
     }
     let proposed_local_start = if !all_day {
@@ -3184,6 +3590,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.dtstart_derived",
             "Whole-series edits retain the original DTSTART.",
+            recurrence_edit_context(args),
         ));
     }
     let time_of_day = proposed_local_start
@@ -3227,12 +3634,19 @@ fn recurrence_series_edit_preview(
     );
     let expanded = match expanded {
         Ok(value) => value.dates,
-        Err(error) => return Ok(series_edit_needs_input(error.code(), error.to_string())),
+        Err(error) => {
+            return Ok(series_edit_needs_input(
+                error.code(),
+                error.to_string(),
+                recurrence_edit_context(args),
+            ));
+        }
     };
     if args.scope == "this_and_following" && expanded.is_empty() {
         return Ok(series_edit_needs_input(
             "recurrence.no_future_candidate",
             "The proposed rule has no valid candidate after the selected boundary inside the evaluation window.",
+            recurrence_edit_context(args),
         ));
     }
     if args.scope == "this_and_following" {
@@ -3240,6 +3654,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.dtstart_derived",
                 "The proposed timed DTSTART must be the first valid candidate after the selected boundary.",
+                recurrence_edit_context(args),
             ));
         }
         effective_start_date = expanded[0];
@@ -3267,12 +3682,14 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.segment_scope",
             "Whole-series edits must target the root series ID.",
+            recurrence_edit_context(args),
         ));
     }
     if args.scope == "this_and_following" && child_count > 0 {
         return Ok(series_edit_needs_input(
             "recurrence.segment_has_children",
             "A segment with an active following segment cannot be split again.",
+            recurrence_edit_context(args),
         ));
     }
     if args.scope == "this_and_following" && series.10.is_some() {
@@ -3297,6 +3714,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.segment_not_latest",
                 "Only the latest active segment can be edited with this_and_following.",
+                recurrence_edit_context(args),
             ));
         }
     }
@@ -3343,6 +3761,7 @@ fn recurrence_series_edit_preview(
         return Ok(series_edit_needs_input(
             "recurrence.result_limit_exceeded",
             "The pinned occurrence set exceeds max_results; widen the bounded evaluation strategy.",
+            recurrence_edit_context(args),
         ));
     }
     let pinned_json: String = connection
@@ -3424,6 +3843,7 @@ fn recurrence_series_edit_preview(
             return Ok(series_edit_needs_input(
                 "recurrence.identity_collision",
                 "A new candidate falls on a date already represented by a pinned occurrence with a different recurrence identity.",
+                recurrence_edit_context(args),
             ));
         }
         if all_day {
@@ -3438,6 +3858,7 @@ fn recurrence_series_edit_preview(
                     return Ok(series_edit_needs_input(
                         "timezone.local_time_unresolvable",
                         error.to_string(),
+                        recurrence_edit_context(args),
                     ));
                 }
             };
@@ -3707,13 +4128,15 @@ fn api_exit_code(code: &str) -> i32 {
         | "external_ref_conflict"
         | "review_id_conflict"
         | "delivery_not_retryable"
-        | "idempotency_key_reused" => 4,
+        | "idempotency_key_reused"
+        | "idempotency_key_legacy_scope" => 4,
         "io_error"
         | "store_corrupt"
         | "store_busy"
         | "history_record_failed"
         | "snapshot_checksum_mismatch"
-        | "request_in_progress" => 5,
+        | "request_in_progress"
+        | "actor_identity_unavailable" => 5,
         "migration_conflict" | "store_already_initialized" => 6,
         _ => 70,
     }
@@ -3740,6 +4163,12 @@ pub fn run() {
         Err(error) => (None, Err(error)),
     };
     match response {
+        Ok(data) if data.get("status").and_then(Value::as_str) == Some("needs_input") => {
+            println!(
+                "{}",
+                serde_json::to_string(&data).expect("needs_input response serialization")
+            );
+        }
         Ok(data) => println!(
             "{}",
             serde_json::to_string(&Success {
@@ -3771,9 +4200,46 @@ pub fn run() {
 /// Execute a JSON API v1 request (the same format `todoing api` reads from
 /// stdin) and return the HTTP status code plus the response body.
 ///
-/// On success the body is the `data` field of the API response; on failure it
-/// is `{"error": message}`. This lets the embedded UI server reuse the exact
-/// same business logic as the CLI without spawning a subprocess.
+/// On success the body is the `data` field of the API response; a clarification
+/// response is returned at the top level. This lets the embedded UI server reuse
+/// the exact same business logic as the CLI without spawning a subprocess.
+/// Materialize one recurrence series from the trusted local scheduler.
+///
+/// This narrow entry point deliberately skips the external API authorization
+/// preflight: the scheduler already owns the opened project store. The normal
+/// API handler continues to enforce its full authorization path.
+#[doc(hidden)]
+pub fn expand_series_for_scheduler(
+    root: &Path,
+    project_id: &str,
+    request_id: &str,
+    series_id: &str,
+    range_start: &str,
+    range_end: &str,
+) -> Result<Value, String> {
+    let request = Request {
+        api_version: 1,
+        request_id: Some(request_id.to_owned()),
+        project_id: project_id.to_owned(),
+        actor_id: "scheduler".into(),
+        operation: "recurrence.series.expand".into(),
+        args: json!({
+            "series_id": series_id,
+            "range_start": range_start,
+            "range_end": range_end,
+            "max_results": 5000
+        }),
+        lock_token: None,
+    };
+    execute_internal(request, root).map_err(|error| format!("{}: {}", error.code, error.message))
+}
+
+/// Execute a JSON API v1 request (the same format `todoing api` reads from
+/// stdin) and return the HTTP status code plus the response body.
+///
+/// On success the body is the `data` field of the API response; a clarification
+/// response is returned at the top level. This lets the embedded UI server reuse
+/// the exact same business logic as the CLI without spawning a subprocess.
 pub fn handle(input: &str, root: &Path) -> (u16, Value) {
     let parsed: Result<Request, _> = serde_json::from_str(input);
     let (request_id, result) = match parsed {
@@ -3888,8 +4354,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(capabilities["api_version"], 1);
-        assert_eq!(capabilities["schema_version"], 16);
+        assert_eq!(capabilities["schema_version"], 18);
+        assert_eq!(capabilities["operation_schemas"]["version"], 1);
+        assert_eq!(capabilities["response_schemas"]["version"], 1);
+        assert_eq!(capabilities["recurrence_grammar_version"], "1");
+        assert_eq!(
+            capabilities["response_schemas"]["index"],
+            "docs/api/v1/operation-responses.schema.json"
+        );
         assert_eq!(capabilities["features"]["request_idempotency"], true);
+        assert_eq!(
+            capabilities["features"]["idempotency_scope"],
+            "project_client_type_os_actor_operation_request_id"
+        );
+        assert_eq!(capabilities["features"]["structured_needs_input"], true);
+        assert_eq!(
+            capabilities["platform_security"]["idempotency_actor_identity"],
+            "os_process_identity"
+        );
         assert_eq!(capabilities["features"]["delivery_history"], true);
         assert_eq!(capabilities["features"]["manual_delivery_retry"], true);
         assert!(
@@ -3899,6 +4381,68 @@ mod tests {
                 .iter()
                 .any(|value| value == "api.capabilities")
         );
+    }
+
+    #[test]
+    fn every_idempotent_mutation_uses_an_atomic_transaction_boundary() {
+        let mut idempotent = API_IDEMPOTENT_WRITE_OPERATIONS.to_vec();
+        let mut atomic = API_ATOMIC_WRITE_OPERATIONS.to_vec();
+        idempotent.sort_unstable();
+        atomic.sort_unstable();
+        assert_eq!(
+            idempotent, atomic,
+            "every mutating API operation must persist its claim and response atomically"
+        );
+        assert_eq!(
+            idempotent.len(),
+            idempotent.iter().copied().collect::<HashSet<_>>().len(),
+            "idempotent mutation registry contains duplicates"
+        );
+        assert_eq!(
+            atomic.len(),
+            atomic.iter().copied().collect::<HashSet<_>>().len(),
+            "atomic mutation registry contains duplicates"
+        );
+    }
+
+    #[test]
+    fn per_operation_request_schemas_cover_the_complete_api_registry() {
+        let schema: Value =
+            serde_json::from_str(include_str!("../docs/api/v1/operations.schema.json")).unwrap();
+        let response_schemas: Value = serde_json::from_str(include_str!(
+            "../docs/api/v1/operation-responses.schema.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            schema["oneOf"].as_array().unwrap().len(),
+            API_OPERATIONS.len()
+        );
+        for operation in API_OPERATIONS {
+            let key = operation.replace('.', "_");
+            let definition = schema["$defs"]
+                .get(&key)
+                .expect("operation schema is missing");
+            assert_eq!(
+                response_schemas["properties"][*operation]["$ref"],
+                format!("#/$defs/{key}")
+            );
+            assert!(
+                response_schemas["$defs"].get(&key).is_some(),
+                "operation response schema is missing for {operation}"
+            );
+            assert_eq!(definition["properties"]["operation"]["const"], *operation);
+            let required = definition["required"].as_array().unwrap();
+            assert!(required.iter().any(|field| field == "args"));
+            assert_eq!(
+                required.iter().any(|field| field == "request_id"),
+                API_IDEMPOTENT_WRITE_OPERATIONS.contains(operation)
+            );
+            assert_eq!(definition["properties"]["args"]["type"], "object");
+            assert_eq!(
+                definition["properties"]["args"]["additionalProperties"],
+                false
+            );
+        }
     }
 
     #[test]
@@ -4049,7 +4593,7 @@ mod tests {
 
         let created = execute(first.clone(), root.path()).unwrap();
         let task_id = created["task"]["id"].as_i64().unwrap();
-        let expected_actor = crate::security::actor_key("api").unwrap();
+        let expected_actor = crate::identity::actor_key("api").unwrap();
         let store = Store::open(root.path(), None).unwrap();
         let connection = store.connection().unwrap();
 
@@ -4114,6 +4658,89 @@ mod tests {
     }
 
     #[test]
+    fn mutation_request_ids_require_uuid_v4_or_v7_but_reads_do_not() {
+        let root = setup_project();
+        for request_id in [
+            None,
+            Some("not-a-uuid"),
+            Some("00000000-0000-1000-8000-000000000104"),
+        ] {
+            let mut mutation = request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"must not be created"}),
+            );
+            mutation.request_id = request_id.map(str::to_owned);
+            let error = execute(mutation, root.path()).unwrap_err();
+            assert_eq!(error.code, "invalid_request");
+
+            let store = Store::open(root.path(), None).unwrap();
+            let connection = store.connection().unwrap();
+            let claims: i64 = connection
+                .query_row("SELECT COUNT(*) FROM api_requests", [], |row| row.get(0))
+                .unwrap();
+            let tasks: i64 = connection
+                .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(claims, 0, "invalid request ID must not reserve a claim");
+            assert_eq!(tasks, 0, "invalid request ID must not mutate tasks");
+        }
+
+        let mut read = request("api-test-project", "api.capabilities", json!({}));
+        read.request_id = None;
+        let capabilities = execute(read, root.path()).unwrap();
+        assert_eq!(capabilities["api_version"], 1);
+
+        let store = Store::open(root.path(), None).unwrap();
+        let claims: i64 = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM api_requests", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            claims, 0,
+            "read-only requests must not reserve mutation claims"
+        );
+    }
+
+    #[test]
+    fn validation_failure_does_not_reserve_mutation_request_id() {
+        let root = setup_project();
+        let request_id = "00000000-0000-4000-8000-000000000105";
+        let mut invalid_request = request("api-test-project", "task.create", json!({}));
+        invalid_request.request_id = Some(request_id.into());
+        let error = execute(invalid_request, root.path()).unwrap_err();
+        assert_eq!(error.code, "invalid_request");
+
+        let store = Store::open(root.path(), None).unwrap();
+        let os_actor_id = crate::identity::actor_key("api").unwrap();
+        let remaining_claims: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests
+                 WHERE project_id='api-test-project' AND actor_id=?1
+                   AND operation='task.create' AND request_id=?2",
+                rusqlite::params![os_actor_id, request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_claims, 0);
+
+        let mut corrected_request = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"created after correcting validation"}),
+        );
+        corrected_request.request_id = Some(request_id.into());
+        let created = execute(corrected_request, root.path()).unwrap();
+        assert_eq!(
+            created["task"]["title"],
+            "created after correcting validation"
+        );
+    }
+
+    #[test]
     fn request_idempotency_fails_closed_for_an_interrupted_request() {
         let root = setup_project();
         let request = request(
@@ -4143,11 +4770,11 @@ mod tests {
         )
         .unwrap();
         store.connection().unwrap().execute(
-            "INSERT INTO api_requests(project_id,actor_id,request_id,request_hash,state,started_at)
-             VALUES (?1,?2,?3,?4,'processing','2026-01-01T00:00:00Z')",
+            "INSERT INTO api_requests(project_id,actor_id,operation,request_id,request_hash,state,started_at)
+             VALUES (?1,?2,'task.create',?3,?4,'processing','2026-01-01T00:00:00Z')",
             rusqlite::params![
                 "api-test-project",
-                crate::security::actor_key("api").unwrap(),
+                crate::identity::actor_key("api").unwrap(),
                 "00000000-0000-4000-8000-000000000101",
                 request_hash
             ],
@@ -4168,6 +4795,415 @@ mod tests {
     }
 
     #[test]
+    fn request_idempotency_rejects_legacy_unscoped_keys_after_upgrade() {
+        let root = setup_project();
+        let mut request = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"must not run twice"}),
+        );
+        request.request_id = Some("00000000-0000-4000-8000-000000000103".into());
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        store.connection().unwrap().execute(
+            "INSERT INTO api_requests_legacy_v16(
+                project_id,actor_id,request_id,request_hash,state,response_json,started_at,completed_at
+             ) VALUES ('api-test-project','legacy-actor','00000000-0000-4000-8000-000000000103',
+                       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                       'completed','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')",
+            [],
+        ).unwrap();
+
+        let error = execute(request, root.path()).unwrap_err();
+        assert_eq!(error.code, "idempotency_key_legacy_scope");
+        let count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='must not run twice'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn task_create_commits_claim_with_mutation_and_replays_without_duplicate() {
+        let root = setup_project();
+        let mut mutation = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"Atomic task create","body":"created exactly once"}),
+        );
+        let request_id = "00000000-0000-4000-8000-000000000842";
+        mutation.request_id = Some(request_id.into());
+
+        let canonical_request = serde_json::to_vec(&json!({
+            "api_version": mutation.api_version,
+            "project_id": mutation.project_id,
+            "client_type": "api",
+            "operation": mutation.operation,
+            "args": mutation.args,
+            "lock_token": mutation.lock_token
+        }))
+        .unwrap();
+        let request_hash = hex::encode(Sha256::digest(&canonical_request));
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        let actor_key = crate::identity::actor_key("api").unwrap();
+        let claims_before: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE project_id=?1 AND actor_id=?2
+                 AND operation='task.create' AND request_id=?3",
+                rusqlite::params!["api-test-project", actor_key, request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(claims_before, 0);
+
+        let response = execute(mutation.clone(), root.path()).unwrap();
+        let persisted: (String, String, String, String) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT state,response_json,transaction_mode,request_hash FROM api_requests
+                 WHERE project_id='api-test-project' AND actor_id=?1
+                   AND operation='task.create' AND request_id=?2",
+                rusqlite::params![actor_key, request_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(persisted.0, "completed");
+        assert_eq!(persisted.2, "atomic_v1");
+        assert_eq!(persisted.3, request_hash);
+        assert_eq!(
+            serde_json::from_str::<Value>(&persisted.1).unwrap(),
+            response
+        );
+
+        let task_count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='Atomic task create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let history_count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM operation_history
+                 WHERE operation='task.create' AND task_id IN (
+                     SELECT task_id FROM tasks WHERE title='Atomic task create'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(task_count, 1);
+        assert_eq!(history_count, 1);
+        assert_eq!(execute(mutation, root.path()).unwrap(), response);
+    }
+
+    #[test]
+    fn task_repository_rolls_back_create_when_atomic_response_claim_is_missing() {
+        let root = setup_project();
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        let actor_id = crate::identity::actor_key("api").unwrap();
+        let actor = ActorContext::new(ActorId::new(actor_id.clone()).unwrap());
+        let request_id = "00000000-0000-4000-8000-000000000843";
+        store.connection().unwrap().execute(
+            "INSERT INTO api_requests(
+                project_id,actor_id,operation,request_id,request_hash,state,started_at,transaction_mode
+             ) VALUES (?1,?2,'task.create',?3,?4,'processing','2026-12-01T00:00:00Z','atomic_v1')",
+            rusqlite::params![
+                "api-test-project", actor_id, request_id,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+        ).unwrap();
+        let repository = TaskRepository::new(store.clone(), ProjectConfig::default())
+            .unwrap()
+            .with_api_idempotency(ApiIdempotencyContext {
+                project_id: "api-test-project".into(),
+                actor_id,
+                operation: "task.create".into(),
+                request_id: request_id.into(),
+                request_hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    .into(),
+                started_at: "2026-12-01T00:00:00Z".into(),
+            });
+
+        let error = repository
+            .create(
+                NewTask {
+                    title: "Must roll back".into(),
+                    status_id: StatusId::new("todo").unwrap(),
+                    outcome: None,
+                    body: String::new(),
+                    labels: Vec::new(),
+                    commit_refs: Vec::new(),
+                },
+                &actor,
+            )
+            .unwrap_err();
+        assert!(matches!(error, StoreError::ApiIdempotencyKeyReused));
+
+        let connection = store.connection().unwrap();
+        let task_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='Must roll back'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let audit_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM operation_history WHERE operation='task.create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(task_count, 0);
+        assert_eq!(audit_count, 0);
+    }
+
+    #[test]
+    fn atomic_idempotency_sql_handler_rejects_missing_context() {
+        let root = setup_project();
+        let store = Store::open(root.path(), None).unwrap();
+        let mut connection = store.connection().unwrap();
+        let transaction = connection.transaction().unwrap();
+
+        let error =
+            persist_api_response_in_transaction(&transaction, None, &json!({})).unwrap_err();
+
+        assert_eq!(error.code, "idempotency_context_missing");
+    }
+
+    #[test]
+    fn atomic_idempotency_commit_failure_rolls_back_task_create() {
+        let root = setup_project();
+        let store = Store::open(root.path(), None).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_task_create_idempotency
+             BEFORE INSERT ON api_requests
+             WHEN NEW.operation = 'task.create'
+             BEGIN
+                 SELECT RAISE(ABORT, 'injected idempotency persistence failure');
+             END;",
+            )
+            .unwrap();
+
+        let mutation = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"Must roll back with response claim"}),
+        );
+        assert!(execute(mutation, root.path()).is_err());
+
+        let connection = store.connection().unwrap();
+        let task_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='Must roll back with response claim'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let audit_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM operation_history WHERE operation='task.create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let claim_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE operation='task.create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!((task_count, audit_count, claim_count), (0, 0, 0));
+    }
+
+    #[test]
+    fn atomic_idempotency_commit_failure_rolls_back_calendar_event_create() {
+        let root = setup_project();
+        let store = Store::open(root.path(), None).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_calendar_event_idempotency
+             BEFORE INSERT ON api_requests
+             WHEN NEW.operation = 'calendar.event.create'
+             BEGIN
+                 SELECT RAISE(ABORT, 'injected idempotency persistence failure');
+             END;",
+            )
+            .unwrap();
+
+        let mutation = request(
+            "api-test-project",
+            "calendar.event.create",
+            json!({
+                "event_id":"must-roll-back",
+                "title":"Must roll back with response claim",
+                "timezone_id":"UTC",
+                "start_at":"2026-12-01T10:00:00Z",
+                "end_at":"2026-12-01T11:00:00Z",
+                "participants":[]
+            }),
+        );
+        assert!(execute(mutation, root.path()).is_err());
+
+        let connection = store.connection().unwrap();
+        let event_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE event_id='must-roll-back'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let audit_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_event_history WHERE event_id='must-roll-back'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let claim_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE operation='calendar.event.create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!((event_count, audit_count, claim_count), (0, 0, 0));
+    }
+
+    #[test]
+    fn atomic_idempotency_commit_failure_rolls_back_lock_acquire() {
+        let root = setup_project();
+        let created = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"Lock target"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let task_id = created["task"]["id"].as_i64().unwrap();
+        let store = Store::open(root.path(), None).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_lock_acquire_idempotency
+             BEFORE INSERT ON api_requests
+             WHEN NEW.operation = 'task.lock.acquire'
+             BEGIN
+                 SELECT RAISE(ABORT, 'injected idempotency persistence failure');
+             END;",
+            )
+            .unwrap();
+
+        let mutation = request(
+            "api-test-project",
+            "task.lock.acquire",
+            json!({"task_id":task_id}),
+        );
+        assert!(execute(mutation, root.path()).is_err());
+
+        let connection = store.connection().unwrap();
+        let lock_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM task_locks WHERE task_id=?1",
+                [task_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let claim_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE operation='task.lock.acquire'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!((lock_count, claim_count), (0, 0));
+    }
+
+    #[test]
+    fn concurrent_same_request_id_creates_one_task_and_replays_one_response() {
+        let root = setup_project();
+        let root_path = root.path().to_path_buf();
+        let mutation = request(
+            "api-test-project",
+            "task.create",
+            json!({"title":"Concurrent idempotent create","body":"exactly once"}),
+        );
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let spawn = |request: Request| {
+            let path = root_path.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                execute(request, &path).unwrap()
+            })
+        };
+        let first = spawn(mutation.clone());
+        let second = spawn(mutation);
+        barrier.wait();
+        let first_response = first.join().unwrap();
+        let second_response = second.join().unwrap();
+        assert_eq!(first_response, second_response);
+
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        let connection = store.connection().unwrap();
+        let task_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE title='Concurrent idempotent create'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let request_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests
+                 WHERE operation='task.create' AND state='completed'
+                   AND response_json IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(task_count, 1);
+        assert_eq!(request_count, 1);
+    }
+
+    #[test]
     fn request_idempotency_replays_success_and_rejects_payload_reuse() {
         let root = setup_project();
         let mut first = request(
@@ -4179,8 +5215,20 @@ mod tests {
         );
         first.request_id = Some("00000000-0000-4000-8000-000000000102".into());
         let created = execute(first.clone(), root.path()).unwrap();
-        let replayed = execute(first.clone(), root.path()).unwrap();
+        let mut replay_claim = first.clone();
+        replay_claim.actor_id = "untrusted-other-actor".into();
+        let replayed = execute(replay_claim, root.path()).unwrap();
         assert_eq!(created, replayed);
+
+        let task_id = created["task"]["id"].as_i64().unwrap();
+        let mut second_operation = request(
+            "api-test-project",
+            "task.update",
+            json!({"task_id": task_id, "patch": {"title": "updated under same UUID"}}),
+        );
+        second_operation.request_id = first.request_id.clone();
+        let updated = execute(second_operation, root.path()).unwrap();
+        assert_eq!(updated["task"]["title"], "updated under same UUID");
 
         let store = Store::open(
             root.path(),
@@ -4191,7 +5239,7 @@ mod tests {
             .connection()
             .unwrap()
             .query_row(
-                "SELECT COUNT(*) FROM tasks WHERE title='idempotent task'",
+                "SELECT COUNT(*) FROM tasks WHERE title='updated under same UUID'",
                 [],
                 |row| row.get(0),
             )
@@ -4201,6 +5249,172 @@ mod tests {
         first.args = json!({"title":"different payload","body":"must not run"});
         let reused = execute(first, root.path()).unwrap_err();
         assert_eq!(reused.code, "idempotency_key_reused");
+    }
+
+    #[test]
+    fn snapshot_and_restore_journals_commit_replay_responses() {
+        let root = setup_project();
+        let before = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"Present in snapshot"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let before_id = before["task"]["id"].as_i64().unwrap();
+
+        let mut snapshot_request = request(
+            "api-test-project",
+            "store.snapshot",
+            json!({"output_path":"api-atomic-snapshot.db","overwrite":false}),
+        );
+        let snapshot_request_id = "00000000-0000-4000-8000-000000000844";
+        snapshot_request.request_id = Some(snapshot_request_id.into());
+        let snapshot_response = execute(snapshot_request.clone(), root.path()).unwrap();
+        assert!(Path::new(snapshot_response["snapshot_path"].as_str().unwrap()).is_file());
+        assert_eq!(
+            execute(snapshot_request, root.path()).unwrap(),
+            snapshot_response
+        );
+
+        let after = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"Must disappear after restore"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let after_id = after["task"]["id"].as_i64().unwrap();
+
+        let mut restore_request = request(
+            "api-test-project",
+            "store.snapshot.restore",
+            json!({
+                "snapshot_path":snapshot_response["snapshot_path"],
+                "expected_sha256":snapshot_response["sha256"]
+            }),
+        );
+        let restore_request_id = "00000000-0000-4000-8000-000000000845";
+        restore_request.request_id = Some(restore_request_id.into());
+        let restore_response = execute(restore_request.clone(), root.path()).unwrap();
+        assert_eq!(restore_response["restored"]["schema_version"], 18);
+        assert_eq!(
+            execute(restore_request, root.path()).unwrap(),
+            restore_response
+        );
+
+        let listing = execute(
+            request("api-test-project", "task.list", json!({})),
+            root.path(),
+        )
+        .unwrap();
+        let ids = listing["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|task| task["id"].as_i64())
+            .collect::<Vec<_>>();
+        assert!(ids.contains(&before_id));
+        assert!(!ids.contains(&after_id));
+
+        let store = Store::open(root.path(), None).unwrap();
+        let connection = store.connection().unwrap();
+        let restore_cache: Option<String> = connection
+            .query_row(
+                "SELECT response_json FROM api_requests
+                 WHERE operation='store.snapshot.restore' AND request_id=?1 AND state='completed'",
+                [restore_request_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(restore_cache.as_deref().unwrap()).unwrap(),
+            restore_response
+        );
+    }
+
+    #[test]
+    fn api_temporal_write_commits_claim_with_mutation_and_replays_response() {
+        let root = setup_project();
+        let store = Store::open(root.path(), None).unwrap();
+        let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
+        let task = repository
+            .create(
+                NewTask {
+                    title: "Atomic API transaction".into(),
+                    status_id: StatusId::new("todo").unwrap(),
+                    outcome: None,
+                    body: String::new(),
+                    labels: Vec::new(),
+                    commit_refs: Vec::new(),
+                },
+                &ActorContext::new(ActorId::new("test-actor").unwrap()),
+            )
+            .unwrap();
+
+        let mut mutation = request(
+            "api-test-project",
+            "task.temporal.set",
+            json!({
+                "task_id": task.id.get(),
+                "start_at": "2026-12-01T10:00:00Z",
+                "due_at": "2026-12-01T11:00:00Z",
+                "timezone_id": "UTC",
+                "all_day": false,
+                "duration_seconds": 3600
+            }),
+        );
+        let request_id = "00000000-0000-4000-8000-000000000841";
+        mutation.request_id = Some(request_id.into());
+
+        let actor_key = crate::identity::actor_key("api").unwrap();
+        let claims_before: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests WHERE project_id='api-test-project'
+                 AND actor_id=?1 AND operation='task.temporal.set' AND request_id=?2",
+                rusqlite::params![actor_key, request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(claims_before, 0);
+
+        let response = execute(mutation.clone(), root.path()).unwrap();
+        let persisted: (String, String) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT state,response_json FROM api_requests
+                 WHERE project_id='api-test-project' AND actor_id=?1
+                   AND operation='task.temporal.set' AND request_id=?2",
+                rusqlite::params![actor_key, request_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(persisted.0, "completed");
+        assert_eq!(
+            serde_json::from_str::<Value>(&persisted.1).unwrap(),
+            response
+        );
+
+        let history_count: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM operation_history
+                 WHERE task_id=?1 AND operation='task.temporal.set'",
+                [task.id.get()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(history_count, 1);
+        assert_eq!(execute(mutation, root.path()).unwrap(), response);
     }
 
     #[test]
@@ -5002,7 +6216,7 @@ mod tests {
         assert!(archived["task"]["archived_at"].is_string());
         assert_eq!(
             archived["task"]["archived_by"],
-            crate::security::actor_key("api").unwrap()
+            crate::identity::actor_key("api").unwrap()
         );
 
         let active = execute(
@@ -6352,6 +7566,44 @@ mod tests {
     }
 
     #[test]
+    fn recurrence_needs_input_options_cover_every_stable_decision_code() {
+        let cases = [
+            ("recurrence.segment_inactive", "expand_root_series"),
+            ("recurrence.boundary_mismatch", "select_matching_boundary"),
+            ("recurrence.boundary_invalid", "select_valid_boundary"),
+            ("recurrence.boundary_not_candidate", "select_valid_boundary"),
+            ("recurrence.dtstart_derived", "derive_dtstart"),
+            ("recurrence.segment_scope", "target_root_series"),
+            ("recurrence.segment_has_children", "target_latest_segment"),
+            ("recurrence.segment_not_latest", "target_latest_segment"),
+            (
+                "recurrence.result_limit_exceeded",
+                "narrow_evaluation_window",
+            ),
+            ("recurrence.identity_collision", "revise_recurrence_rule"),
+            ("recurrence.no_future_candidate", "revise_rule_or_window"),
+            (
+                "timezone.local_time_unresolvable",
+                "choose_resolvable_local_time",
+            ),
+            ("recurrence.unknown", "revise_recurrence_parameters"),
+        ];
+        for (code, expected_option) in cases {
+            let response = series_edit_needs_input(
+                code,
+                "A decision is required",
+                json!({"series_id":"probe"}),
+            );
+            assert_eq!(response["status"], "needs_input");
+            assert_eq!(response["code"], code);
+            assert_eq!(response["context"]["series_id"], "probe");
+            assert_eq!(response["options"][0]["id"], expected_option);
+            assert_eq!(response["options"][1]["id"], "cancel_edit");
+            assert_eq!(response["mutation_applied"], false);
+        }
+    }
+
+    #[test]
     fn recurrence_series_edit_preview_is_read_only_and_commit_rejects_stale_state() {
         let root = setup_project();
         let task = execute(
@@ -6442,6 +7694,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bounded["status"], "needs_input");
+        assert_eq!(bounded["code"], "recurrence.result_limit_exceeded");
+        assert_eq!(bounded["api_version"], 1);
+        assert!(bounded["request_id"].as_str().is_some());
+        assert_eq!(bounded["context"]["series_id"], "series-edit-whole");
+        assert_eq!(bounded["options"][0]["id"], "narrow_evaluation_window");
         assert_eq!(bounded["mutation_applied"], false);
         let preview = execute(
             request(
@@ -6743,6 +8000,69 @@ mod tests {
         );
         assert_eq!(root_after_first_split["segments"][0]["segment_active"], 1);
 
+        let root_split_again = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":"series-edit-following",
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-03-28",
+                    "recurrence_rule":"DAILY;COUNT=10",
+                    "range_start":"2027-03-27",
+                    "range_end":"2027-04-25",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(root_split_again["status"], "needs_input");
+        assert_eq!(root_split_again["code"], "recurrence.segment_has_children");
+        assert_eq!(root_split_again["mutation_applied"], false);
+
+        let child_whole_edit = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":new_series_id,
+                    "scope":"series",
+                    "recurrence_rule":"WEEKLY;BYDAY=MO",
+                    "range_start":"2027-03-29",
+                    "range_end":"2027-04-25",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(child_whole_edit["status"], "needs_input");
+        assert_eq!(child_whole_edit["code"], "recurrence.segment_scope");
+
+        let derived_all_day_dtstart = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":new_series_id,
+                    "scope":"series",
+                    "recurrence_rule":"WEEKLY;BYDAY=MO",
+                    "dtstart":"2027-03-29",
+                    "range_start":"2027-03-29",
+                    "range_end":"2027-04-25",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(derived_all_day_dtstart["status"], "needs_input");
+        assert_eq!(
+            derived_all_day_dtstart["code"],
+            "recurrence.dtstart_derived"
+        );
+
         let second_preview_args = json!({
             "series_id":new_series_id,
             "scope":"this_and_following",
@@ -6752,6 +8072,21 @@ mod tests {
             "range_end":"2027-04-25",
             "max_results":100
         });
+        let mut boundary_before_start_args = second_preview_args.clone();
+        boundary_before_start_args["boundary_recurrence_id"] = json!("2027-03-28");
+        let boundary_before_start = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                boundary_before_start_args,
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(boundary_before_start["status"], "needs_input");
+        assert_eq!(boundary_before_start["code"], "recurrence.boundary_invalid");
+        assert_eq!(boundary_before_start["mutation_applied"], false);
+
         let mut invalid_boundary_args = second_preview_args.clone();
         invalid_boundary_args["boundary_recurrence_id"] = json!("2027-04-11");
         let invalid_boundary = execute(
@@ -6764,6 +8099,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(invalid_boundary["status"], "needs_input");
+        assert_eq!(
+            invalid_boundary["code"],
+            "recurrence.boundary_not_candidate"
+        );
+        assert_eq!(
+            invalid_boundary["options"][0]["id"],
+            "select_valid_boundary"
+        );
         assert_eq!(invalid_boundary["mutation_applied"], false);
         let second_preview = execute(
             request(
@@ -6776,7 +8119,7 @@ mod tests {
         .unwrap();
         assert_eq!(second_preview["status"], "preview");
         assert_eq!(second_preview["effective_dtstart"], "2027-04-13");
-        let mut second_commit_args = second_preview_args;
+        let mut second_commit_args = second_preview_args.clone();
         second_commit_args["preview_id"] = second_preview["preview_id"].clone();
         let second_committed = execute(
             request(
@@ -6789,6 +8132,41 @@ mod tests {
         .unwrap();
         let second_series_id = second_committed["new_series_id"].as_str().unwrap();
         assert_eq!(second_committed["effective_dtstart"], "2027-04-13");
+
+        let stale_segment_edit = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                second_preview_args.clone(),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(stale_segment_edit["status"], "needs_input");
+        assert_eq!(stale_segment_edit["code"], "recurrence.segment_not_latest");
+
+        let no_future_candidate = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":second_series_id,
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-04-15",
+                    "recurrence_rule":"MONTHLY;BYMONTHDAY=31",
+                    "range_start":"2027-04-13",
+                    "range_end":"2027-04-25",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(no_future_candidate["status"], "needs_input");
+        assert_eq!(
+            no_future_candidate["code"],
+            "recurrence.no_future_candidate"
+        );
 
         let root_after_second_split = execute(
             request(
@@ -6872,21 +8250,38 @@ mod tests {
                 .all(|segment| segment["segment_active"] == 0)
         );
 
-        let inactive_expand = execute(
-            request(
-                "api-test-project",
-                "recurrence.series.expand",
-                json!({
-                    "series_id":new_series_id,
-                    "range_start":"2027-03-29",
-                    "range_end":"2027-04-25"
-                }),
-            ),
-            root.path(),
-        )
-        .unwrap();
+        let inactive_request = request(
+            "api-test-project",
+            "recurrence.series.expand",
+            json!({
+                "series_id":new_series_id,
+                "range_start":"2027-03-29",
+                "range_end":"2027-04-25"
+            }),
+        );
+        let inactive_request_id = inactive_request.request_id.clone().unwrap();
+        let inactive_expand = execute(inactive_request, root.path()).unwrap();
         assert_eq!(inactive_expand["status"], "needs_input");
+        assert_eq!(inactive_expand["code"], "recurrence.segment_inactive");
+        assert_eq!(inactive_expand["api_version"], 1);
+        assert_eq!(inactive_expand["request_id"], inactive_request_id);
+        assert_eq!(inactive_expand["context"]["series_id"], new_series_id);
+        assert_eq!(inactive_expand["options"][0]["id"], "expand_root_series");
         assert_eq!(inactive_expand["mutation_applied"], false);
+
+        let store = Store::open(root.path(), None).unwrap();
+        let os_actor_id = crate::identity::actor_key("api").unwrap();
+        let remaining_claims: i64 = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM api_requests
+                 WHERE project_id=?1 AND actor_id=?2 AND operation='recurrence.series.expand' AND request_id=?3",
+                rusqlite::params!["api-test-project", os_actor_id, inactive_request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_claims, 0);
 
         let root_expand = execute(
             request(
@@ -6959,6 +8354,26 @@ mod tests {
         .unwrap();
         assert_eq!(created["materialized_count"], 1);
 
+        let boundary_mismatch = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":"series-edit-dst",
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-03-28T03:30:00",
+                    "recurrence_rule":"DAILY;COUNT=4",
+                    "range_start":"2027-03-27T00:00:00+01:00",
+                    "range_end":"2027-04-02T00:00:00+02:00",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(boundary_mismatch["status"], "needs_input");
+        assert_eq!(boundary_mismatch["code"], "recurrence.boundary_mismatch");
+
         let preview_args = json!({
             "series_id":"series-edit-dst",
             "scope":"series",
@@ -6979,6 +8394,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bounded["status"], "needs_input");
+        assert_eq!(bounded["code"], "recurrence.result_limit_exceeded");
         assert_eq!(bounded["mutation_applied"], false);
 
         let preview = execute(
@@ -7007,6 +8423,94 @@ mod tests {
             resolved_instant.format("%Y-%m-%dT%H:%M:%S").to_string(),
             "2027-03-28T01:30:00"
         );
+        let expanded_for_collision = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.expand",
+                json!({
+                    "series_id":"series-edit-dst",
+                    "range_start":"2027-03-27T00:00:00+01:00",
+                    "range_end":"2027-03-30T00:00:00+02:00",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(expanded_for_collision["materialized_count"], 2);
+
+        let identity_collision = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":"series-edit-dst",
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-03-28T02:30:00",
+                    "recurrence_rule":"DAILY;COUNT=3",
+                    "dtstart":"2027-03-29T03:30:00",
+                    "range_start":"2027-03-27T00:00:00+01:00",
+                    "range_end":"2027-04-01T00:00:00+02:00",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(identity_collision["status"], "needs_input");
+        assert_eq!(identity_collision["code"], "recurrence.identity_collision");
+
+        let fold_task = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title":"DST fold series"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let fold_task_id = fold_task["task"]["id"].as_i64().unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "recurrence.series.create",
+                json!({
+                    "series_id":"series-edit-fold",
+                    "task_id":fold_task_id,
+                    "recurrence_rule":"DAILY;COUNT=4",
+                    "timezone_id":"Europe/Brussels",
+                    "dtstart":"2027-10-29T01:30:00",
+                    "duration_seconds":3600,
+                    "range_start":"2027-10-29T00:00:00+02:00",
+                    "range_end":"2027-10-30T00:00:00+02:00"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let fold_resolution = execute(
+            request(
+                "api-test-project",
+                "recurrence.series.edit.preview",
+                json!({
+                    "series_id":"series-edit-fold",
+                    "scope":"this_and_following",
+                    "boundary_recurrence_id":"2027-10-30T01:30:00",
+                    "recurrence_rule":"DAILY;COUNT=3",
+                    "dtstart":"2027-10-31T02:30:00",
+                    "range_start":"2027-10-29T00:00:00+02:00",
+                    "range_end":"2027-11-03T00:00:00+01:00",
+                    "max_results":100
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        // Ambiguous local times resolve to the first occurrence by policy, so
+        // this request must remain a preview rather than asking for input.
+        assert_eq!(fold_resolution["status"], "preview");
+        assert_eq!(fold_resolution["mutation_applied"], false);
+
         let after_preview = execute(
             request(
                 "api-test-project",
@@ -7016,7 +8520,7 @@ mod tests {
             root.path(),
         )
         .unwrap();
-        assert_eq!(after_preview["occurrences"].as_array().unwrap().len(), 1);
+        assert_eq!(after_preview["occurrences"].as_array().unwrap().len(), 3);
     }
 
     #[test]

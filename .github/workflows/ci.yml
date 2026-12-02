@@ -6,11 +6,69 @@ concurrency:
 
 on:
   push:
-    branches: [main, develop, 'feature/**']
+    branches: [main, develop]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 jobs:
+  # Draft PRs get compile/lint feedback without waiting for the full test matrix.
+  fast-check:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+      - name: Build embedded UI assets
+        working-directory: ui
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - run: cargo fmt --check
+      - run: cargo check --all-targets
+
+  # Draft PRs run the focused region/holiday suites on both supported OSes.
+  region-reference-tests:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build embedded UI assets
+        working-directory: ui
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Verify pinned regional provider registry
+        run: python scripts/update-region-reference-data.py --check
+      - name: Verify Russian regional holiday rules
+        run: python scripts/update-russian-region-reference.py --check
+      - name: Verify Russian annual working-day transfers
+        run: python scripts/update-russian-working-days.py --check
+      - run: cargo test --lib region::tests
+      - run: cargo test --lib region::persistence_tests
+      - run: cargo test --lib holiday::tests
+      - run: cargo test --lib atomic_idempotency
+      - run: cargo test --lib every_idempotent_mutation_uses_an_atomic_transaction_boundary
+
   test:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,7 +91,6 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: cargo build --release
       - name: Install binary into isolated directory
         run: cargo install --path . --root target/install-check
       - name: Smoke-test installed binary
@@ -48,6 +105,7 @@ jobs:
           fi
 
   release-packaging:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     strategy:
       fail-fast: false
       matrix:
@@ -142,7 +200,7 @@ jobs:
               if manifest["source_commit"] not in version_txt or manifest["version"] not in version_txt:
                   raise SystemExit("Portable VERSION.txt provenance is incomplete")
 
-          print(f"PASS: {manifest['version']} {platform}-{arch} release package verified")
+          print("PASS: release package verified")
           PY
 
       - name: Upload verified CI artifacts
@@ -154,6 +212,7 @@ jobs:
           retention-days: 7
 
   sqlite-lock-spike:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     strategy:
       fail-fast: false
       matrix:
@@ -167,12 +226,20 @@ jobs:
         run: cargo test --manifest-path spikes/sqlite-locking/Cargo.toml
 
   openspec-validation:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify pinned regional provider registry
+        run: python scripts/update-region-reference-data.py --check
+      - name: Verify Russian annual working-day transfers
+        run: python scripts/update-russian-working-days.py --check
       - name: Install OpenSpec CLI
         run: npm install --global @fission-ai/openspec@1.16.0
       - name: Validate OpenSpec changes and specs
@@ -183,6 +250,33 @@ jobs:
         run: |
           ajv compile --spec=draft2020 -s docs/api/v1/request.schema.json
           ajv compile --spec=draft2020 -s docs/api/v1/response.schema.json
+          ajv compile --spec=draft2020 -s docs/api/v1/operations.schema.json
+          ajv compile --spec=draft2020 -s docs/api/v1/operation-responses.schema.json
+          node <<'NODE'
+          const fs = require('node:fs');
+          const operations = JSON.parse(fs.readFileSync('docs/api/v1/operations.schema.json', 'utf8'));
+          const responses = JSON.parse(fs.readFileSync('docs/api/v1/operation-responses.schema.json', 'utf8'));
+          const names = operations.oneOf.map((entry) => entry.$ref.split('/').pop());
+          const wireNames = names.map((name) => operations.$defs[name]?.properties?.operation?.const);
+          const responseNames = Object.keys(responses.properties ?? {});
+          if (new Set(names).size !== names.length) throw new Error('Duplicate API operation schema reference');
+          if (new Set(wireNames).size !== wireNames.length || wireNames.some((name) => typeof name !== 'string')) {
+            throw new Error('Request operation names are missing or duplicated');
+          }
+          if (responseNames.length !== wireNames.length) throw new Error('Response schema registry has a different operation count');
+          for (let index = 0; index < names.length; index += 1) {
+            const name = names[index];
+            const wire = wireNames[index];
+            const expected = `#/$defs/${name}`;
+            if (responses.properties[wire]?.$ref !== expected || !responses.$defs[name]) {
+              throw new Error(`Missing operation-specific response schema for ${wire}`);
+            }
+          }
+          if (responseNames.some((name) => !wireNames.includes(name))) {
+            throw new Error('Response schema registry contains an unregistered wire operation');
+          }
+          console.log(`Validated ${names.length} operation-specific response schemas`);
+          NODE
 
   archive-completed-change:
     needs: [test, sqlite-lock-spike, openspec-validation]

@@ -1,7 +1,7 @@
 # Технические контракты расписания и напоминаний
 
 **Дата:** 2026-11-30  
-**Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy, редактирование recurrence series и базовая persistence-модель recovery реализованы. Schema v10 добавляет lineage сегментов; schema v11 — activation state; schema v14 — missed-delivery audit, recipient-specific recovery outbox и журнал попыток. Recovery использует configurable misfire threshold, атомарно фиксирует missed rows, per-recipient summaries и watermark. Отправка и retry recovery summaries остаются открытыми. CI Run #1435 прошёл OpenSpec validation, formatting, Clippy, полный Rust test suite, SQLite locking и Linux/Windows release packaging/smoke tests.  
+**Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy, редактирование recurrence series, scheduler tick, recovery summaries и retry реализованы. Schema v10 добавляет lineage сегментов; schema v11 — activation state; schema v14 — missed-delivery audit, recipient-specific recovery outbox и журнал попыток. Recovery использует configurable misfire threshold, атомарно фиксирует missed rows, per-recipient summaries и watermark. Текущие незакрытые пункты перечислены в OpenSpec checklist: пользовательские действия с напоминаниями и проверка календарных источников РФ.  
 **Изменение OpenSpec:** `add-time-events-recurrence-reminders`
 
 **API-контракт:** `docs/api/v1/recurrence-series-edit.md`
@@ -45,6 +45,8 @@
 - Dataset version — SHA-256 исходного ответа. Cache-файл проверяет SHA-256 payload; pointer проверяет SHA-256 cache-файла. Новая версия сохраняется до атомарной замены pointer; прежние версии не удаляются. Ошибка загрузки/валидации не меняет current pointer.
 - HTTP: только фиксированный HTTPS host без redirects, timeout 20 секунд, response cap 1 MiB. Любые country/year/date/subdivision mismatches и некорректная применимость — invalid dataset. Успешный пустой Public-набор допустим как полное покрытие года; cache miss или неподтверждённое покрытие — `holiday.coverage_missing`.
 - `store.info` возвращает `holiday_datasets` с country/subdivision/year, dataset version, fetched_at, coverage и количеством дат. Runtime получает локальный `HolidayCalendar`; сеть не используется. Для окна, пересекающего несколько календарных лет, runtime объединяет локальные datasets каждого года; отсутствие хотя бы одного года возвращает `holiday.coverage_missing`, composite version — SHA-256 упорядоченного списка годовых версий.
+
+**Russia-specific scope:** the Nager.Date Russia provider is national-only. The local Russian calendar combines its federal dates with the Article 112 fixed holiday on 8 January, a pinned transfer registry for 2024–2027 (Government resolutions 1314, 1335, 1466 and 1187, plus statutory weekend substitutions outside the special January 1–8 process), and eight Jollyday-derived regional rule sets when a subdivision is selected. Kalmykia is currently incomplete because its annually announced non-working holidays are not represented in the embedded rule snapshot; do not treat that subdivision as fully covered. Other years fail closed with `holiday.coverage_missing`; the registry assumes Monday–Friday and does not model six-day schedules, working Saturdays or shortened workday hours. The eight regional legal references still require independent checks against official regional publication portals. Russian cache provenance fingerprints the calendar-engine version and both embedded JSON snapshots. Legacy national and regional Russian caches are rebuilt offline from their retained Nager payload, while their previous immutable versions are retained.
 
 ### 1.2.2 All-day recurrence
 
@@ -220,35 +222,11 @@ Webhook: только HTTPS, host allowlist; запрещены loopback, privat
 
 Точные физические типы/DDL должны следовать этим ограничениям и существующим миграционным стилю; нельзя вводить destructive table rebuild без отдельного проверенного плана.
 
-## 6. Локальная безопасность, права и аудит
+## 6. Локальная идентификация и аудит
 
-### 6.1 OS trust boundary и ACL
+CLI/API audit and request-idempotency identity is derived from the current OS account (UID on Unix, SID on Windows), namespaced by local client type. A request-supplied `actor_id` is an untrusted label and cannot change this identity. Todoing does not implement project roles, permission matrices, filesystem ACL validation, permission tightening or symlink/reparse-point checks in this change. Access to the local process and project files is managed by the host operating system and the user's execution environment.
 
-В этом релизе нет сетевого сервера и нет защиты от другого процесса, запущенного тем же OS-пользователем. `actor_id` в JSON — метка для аудита, не credential. Авторитетная actor identity берётся из OS execution context (UID на Linux, SID на Windows) на границе запуска CLI/API; запрос не может подменить её. Клиентский тип/идентификатор устанавливается launcher boundary, а не доверяется произвольному request field.
-
-Linux: каталог .todoing и его закрытые подкаталоги — 0700; DB, WAL/SHM, lock, backup, manifest и секретные файлы — 0600; создавать с umask 077; проверять владельца и запрещать symlink traversal. Windows: защищённый DACL только для SID текущего пользователя и SYSTEM; не наследовать доступ для Users/Authenticated Users/Everyone; применять к каталогу и наследуемым DB/WAL/SHM/backup файлам. Проверять reparse points и фактический DACL до открытия/создания хранилища. При невозможности установить или проверить ACL — fail closed, не открывать store.
-
-### 6.2 Матрица прав
-
-Роли определяются локальной конфигурацией, защищённой OS ACL; default для неизвестного клиента — deny.
-
-| Операция | Reader | Agent | Operator | Owner |
-|---|---:|---:|---:|---:|
-| Читать задачи/события/расписание/историю | Да | Да | Да | Да |
-| Создавать/изменять задачи и события | Нет | Да | Да | Да |
-| Архивировать/восстанавливать | Нет | Да | Да | Да |
-| Создавать/изменять серии и alarms | Нет | Да | Да | Да |
-| Выполнять tick и смотреть delivery history | Нет | Да | Да | Да |
-| Ручной retry failed delivery | Нет | Да | Да | Да |
-| Обновлять holiday dataset | Нет | Нет | Да | Да |
-| Настраивать sink/fallback/secret references | Нет | Нет | Нет | Да |
-| Добавлять executable/host allowlist и менять ACL/roles | Нет | Нет | Нет | Да |
-
-Agent может работать только в активном project scope. Привилегированные настройки отделены от обычного CRUD. Секретные значения никогда не возвращаются через обычный API; доступны только имена/статус secret references.
-
-### 6.3 Аудит
-
-Каждая мутация фиксирует OS actor key, client type, request ID, operation, target, timestamp, outcome, entity version и структурированный before/after diff. Событие аудита записывается в той же транзакции, что и изменение. Отказанные привилегированные операции также журналируются без секретов.
+All successful mutations retain the OS-derived actor key, client type, request ID, operation, target, timestamp and structured change details in the existing transactional operation history. Secret values are never returned by ordinary API responses.
 
 ## 7. Идемпотентность JSON API
 
@@ -271,7 +249,7 @@ Todoing создаёт календарь, расписания и напоми�
 
 Остаются verification prerequisites:
 - подтвердить покрытие Nager.Date для целевых country/subdivision/year и валидировать subdivision по официальному ISO 3166-2 registry;
-- завершить и проверить OS ACL, actor authorization, API request idempotency и secret redaction;
+- проверить OS-derived actor identity, API request idempotency и secret redaction;
 - завершить delivery/tick, recovery, retry, fallback и sink integration tests на Windows и Linux;
 - добавить migration failure/restart и checksum-mismatch recovery tests; backup-gate уже реализован;
 - проверить, что приватные данные расписаний и доставок не отслеживаются Git;
@@ -307,7 +285,7 @@ The client returns the selected option in a new mutation request with a new requ
 Stable error codes for this change:
 - `validation.invalid_field`, `validation.invalid_interval`;
 - `recurrence.unsupported_component`, `recurrence.invalid_rule`, `recurrence.invalid_boundary`;
-- `project.scope_violation`, `auth.permission_denied`, `auth.store_acl_invalid`;
+- `project.scope_violation`;
 - `idempotency.key_reused`;
 - `storage.backup_failed`, `storage.integrity_check_failed`, `storage.migration_failed`, `storage.schema_checksum_mismatch`;
 - `sink.invalid_config`, `sink.contract_violation`, `sink.delivery_failed`;
@@ -344,11 +322,11 @@ This section supersedes earlier implementation-status notes in this document. Ar
 - Multi-year windows require every year. The dataset version used by expansion is retained with the materialized occurrence.
 - For `COUNT`, holiday coverage starts at DTSTART because matching candidates before the requested query window consume the count.
 - A `needs_input` response releases the pending API idempotency reservation; the same request ID can be retried after the user installs the required local dataset.
-- **Not implemented:** automatic series expansion/materialization from `todoing tick`. Tick dispatches already-materialized occurrences only.
+- **Implemented:** `todoing tick` expands active recurrence series through a rolling 365-day window before alarm planning. `WEEKDAYS` expansion uses the local multi-year holiday loader and fails closed if any required year is missing.
 
 ### Busy delivery policies
 - `deliver_anyway` is the default.
-- `skip` records a terminal skipped outcome with `skipped_at` and reason `busy_policy`; the public delivery-history response reports `status: skipped`.
+- Busy-policy `skip` currently persists `deliveries.status='cancelled'` with `skipped_at` and reason `busy_policy`; delivery history projects this row as public `status: skipped`. This storage/API status mismatch is known and must be normalized without losing existing history.
 - `defer_until_free` moves the scheduled delivery to the end of the continuous merged busy interval. Overlapping and touching intervals are merged; the next tick recalculates the interval and can extend the defer time.
 - The alarm's own source item is excluded from busy checks.
 - **Known contract limitation:** the current skip record stores the policy reason, not a durable list of every overlapping conflict reference. Do not describe that richer conflict audit as implemented.
@@ -356,17 +334,13 @@ This section supersedes earlier implementation-status notes in this document. Ar
 ### Sink v1
 The authoritative request/response and transport limits are in [docs/sinks.md](../sinks.md). Both command and webhook paths validate the same response DTO. Empty command stdout or a webhook 2xx without a valid v1 JSON body is not success. Request/response limits are 256 KiB/64 KiB; default timeouts are 30 seconds for commands and 15 seconds for webhooks.
 
-### Local identity, roles and private storage
-- The caller-supplied API `actor_id` remains in the v1 envelope for compatibility but is untrusted attribution and is not used as an identity credential.
-- The audit/idempotency principal is derived from the executing OS account: UID on Unix, SID on Windows, namespaced by local client type.
-- Local project roles are Reader, Agent, Operator and Owner. Unknown operations fail closed; an unregistered operation does not receive a default Agent role.
-- Unix private storage uses owner-only directory/file modes (0700/0600). Windows private storage uses a protected DACL intended to grant Full Control only to the current SID and SYSTEM. Reparse points/symlinks are rejected.
-- Denials are appended to `.todoing/security-audit.jsonl`; successful domain mutations continue to use their existing append-only operation histories.
-- **Trust boundary:** processes running as the same OS user share that OS principal. This does not distinguish two agents running under one account and is not a network authentication service.
+### Local identity
+
+The API `actor_id` remains accepted for v1 compatibility but is not an identity credential. Audit and idempotency use the OS-derived principal, namespaced by local client type. Todoing does not assign application roles or inspect/tighten filesystem permissions.
 
 ### Remaining implementation boundaries
-- Explicit one-hop fallback outbox acceptance tests are not complete; a schema shape or serialized fallback request alone is not proof of end-to-end enqueue/dispatch.
+- **Covered:** configured fallback tests prove terminal-only enqueue, independent fallback delivery identity/history and recursion prevention. They do not by themselves prove successful end-to-end execution of the fallback sink and recording of its final external result; that integration path still requires a focused test.
 - Acknowledgement, completion, snooze and user skip actions are not complete.
-- Tick does not yet materialize future recurrence windows.
-- API idempotency still needs the full single-transaction mutation/response contract and complete per-operation schemas/structured `needs_input`.
-- Migration failure/restart/checksum-mismatch recovery and the official subdivision/holiday-coverage verification remain open.
+- Tick materializes active recurrence series through a rolling 365-day window before alarm planning; expansion is bounded and does not generate an infinite series.
+- All 35 SQL-backed mutating API operations use transaction-local response persistence: the request ledger, domain mutation and operation audit commit together; missing context fails closed. The two file-backed operations, snapshot and restore, use a durable maintenance journal and staged database with startup recovery. Failure-injection rollback tests cover TaskRepository, a direct SQL-handler and lock-service path. CI Run #1792 passed all four idempotency tests and the registry test on Linux and Windows.
+- Migration failure/restart and checksum-drift detection/repair have dedicated tests in the repository. The full Rust test job and OpenSpec validation are skipped for this Draft PR, so those suites have not been re-run against the current head. Official Russian production-calendar fixture verification and independent regional-law verification remain open.

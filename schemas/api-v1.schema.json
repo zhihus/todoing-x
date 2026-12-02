@@ -15,8 +15,10 @@
       "const": 1
     },
     "request_id": {
-      "type": "string",
-      "minLength": 1,
+      "type": [
+        "string",
+        "null"
+      ],
       "maxLength": 128
     },
     "project_id": {
@@ -27,7 +29,8 @@
     "actor_id": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "description": "Untrusted client-supplied audit label. It is not used as the idempotency actor; the API derives that identity from the operating-system process token or effective UID."
     },
     "operation": {
       "type": "string",
@@ -100,70 +103,12 @@
       "type": "object"
     },
     "lock_token": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 256
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
     }
   },
-  "description": "API v1 request envelope. Operation-specific args are validated by the strict Rust API handler. For initialized stores, request_id enables durable replay protection for mutating operations; read-only operations use it only for correlation. store.init and store.migrate are bootstrap operations and are not stored in the request ledger.",
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "operation": {
-            "enum": [
-              "store.snapshot",
-              "store.snapshot.restore",
-              "task.temporal.set",
-              "alarm.create",
-              "alarm.update",
-              "delivery.retry",
-              "calendar.event.create",
-              "calendar.event.update",
-              "calendar.event.cancel",
-              "recurrence.series.create",
-              "recurrence.series.expand",
-              "recurrence.series.edit.commit",
-              "recurrence.occurrence.exclude",
-              "recurrence.occurrence.override",
-              "recurrence.occurrence.status.set",
-              "task.create",
-              "task.archive",
-              "task.restore",
-              "task.update",
-              "task.status.set",
-              "task.complete",
-              "task.cancel",
-              "task.reopen",
-              "task.label.add",
-              "task.label.remove",
-              "task.commit.add",
-              "task.dependency.add",
-              "task.dependency.remove",
-              "task.version.approve",
-              "task.lock.acquire",
-              "task.lock.heartbeat",
-              "task.lock.release",
-              "task.lock.recover",
-              "task.external-ref.add",
-              "task.external-ref.remove",
-              "task.review.add",
-              "task.commit.finalize"
-            ]
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "request_id"
-        ],
-        "properties": {
-          "request_id": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[47][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
-          }
-        }
-      }
-    }
-  ]
+  "description": "API v1 request envelope. Operation-specific args are validated by the strict Rust API handler. For initialized stores, request_id enables durable replay protection for mutating operations; read-only operations use it only for correlation. store.init and store.migrate are bootstrap operations and are not stored in the request ledger."
 }
