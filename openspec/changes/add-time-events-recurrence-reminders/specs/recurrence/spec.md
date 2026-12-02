@@ -59,6 +59,23 @@ The system MUST support DAILY; WEEKLY with BYDAY; MONTHLY by month-day or ordina
 - **THEN** the system returns a stable recurrence validation error
 - **AND** does not silently ignore the component
 
+### Requirement: Ask the user how long a recurrence should continue
+
+When a user requests a recurring task or event but does not specify its duration, the client MUST ask whether it should continue indefinitely, for a specified number of occurrences, or until a specified date. The client MUST NOT invent a finite end condition.
+
+#### Scenario: Create an indefinite daily recurrence
+
+- **WHEN** the user says a reminder should repeat every day indefinitely
+- **THEN** the recurrence rule is stored without COUNT or UNTIL
+- **AND** scheduler ticks continue materializing future occurrences in a rolling bounded window
+- **AND** the series continues until the user explicitly cancels or edits it
+
+#### Scenario: Ask for an unspecified recurrence duration
+
+- **WHEN** the user requests a recurring reminder but gives no end condition
+- **THEN** the client asks whether it is indefinite, limited by an occurrence count, or limited by an end date
+- **AND** no recurrence is created until the user's choice is known
+
 ### Requirement: Expand all-day recurrence as local calendar dates
 
 All-day recurrence MUST preserve local calendar-date semantics. DTSTART and recurrence IDs MUST be ISO local dates; occurrence end dates MUST be exclusive. Expansion windows MUST be bounded and half-open. All-day recurrence MUST NOT convert dates to UTC-midnight timestamps.
