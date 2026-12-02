@@ -74,7 +74,7 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - [x] Implement API capability discovery, delivery history/manual retry and structured top-level `needs_input` responses with stable codes, context, options and `mutation_applied=false`.
 - [x] Implement OS-scoped request idempotency claims, UUIDv4/v7 validation, validation-claim release, replay and legacy-v16 key fencing.
 - [ ] Refactor API request idempotency into a transaction/unit-of-work boundary: claim, business mutation, operation audit and replayable response must commit atomically. Current implementation uses separate connections/transactions; a crash can leave a mutation without a final response.
-- [ ] Version and publish the recurrence grammar used by API clients.
+- [x] Version and publish the recurrence grammar used by API clients. Capability discovery advertises grammar version `1`; `docs/api/v1/recurrence-grammar.md` defines accepted syntax, boundaries, unsupported components and expansion policies.
 - `store.init` and `store.migrate` remain documented bootstrap exceptions. The authoritative requirements are in `specs/machine-client-access/spec.md`.
 - [x] Update API and architecture documentation for series preview/commit, schema v10/v11 segment behavior, local holiday coverage, sink v1 and OS security boundaries.
 - [ ] Finish user-facing documentation and migration/recovery guidance, including failure/restart recovery procedures and the operator-facing migration checklist.
