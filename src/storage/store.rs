@@ -221,7 +221,6 @@ pub struct Store {
 impl Store {
     pub fn initialize(root: impl AsRef<Path>, project_id: ProjectId) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
-        crate::security::prepare_project_store(&root).map_err(StoreError::InvalidConfig)?;
         let todoing_dir = root.join(".todoing");
 
         let database_path = todoing_dir.join("todoing.db");
@@ -437,7 +436,6 @@ impl Store {
         expected_project_id: Option<&ProjectId>,
     ) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
-        crate::security::secure_project_store(&root).map_err(StoreError::InvalidConfig)?;
         let todoing_dir = root.join(".todoing");
         let database_path = todoing_dir.join("todoing.db");
         recover_maintenance_journals(&todoing_dir, &database_path, expected_project_id)?;
