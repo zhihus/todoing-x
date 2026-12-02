@@ -1145,12 +1145,12 @@ mod tests {
 
     #[test]
     fn russian_regional_rules_are_combined_with_national_holidays() {
-        let payload = br#"[
+        let payload = r#"[
           {"date":"2026-01-01","name":"Новый год","countryCode":"RU","nationalHoliday":true,"subdivisionCodes":null,"holidayTypes":["Public"]}
         ]"#;
 
         let chuvashia =
-            parse_api_payload(payload, "RU", Some("RU-CU"), 2026).unwrap();
+            parse_api_payload(payload.as_bytes(), "RU", Some("RU-CU"), 2026).unwrap();
         assert_eq!(chuvashia.source, RUSSIA_SOURCE_ID);
         assert!(chuvashia.holidays.iter().any(|holiday| {
             holiday.date == "2026-01-01" && holiday.name == "Новый год"
