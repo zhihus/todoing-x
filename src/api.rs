@@ -867,9 +867,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
 fn execute_internal(
     request: Request,
     root: &Path,
-    skip_authorization: bool,
 ) -> Result<Value, ApiError> {
-    let _ = skip_authorization; // Scheduler compatibility; no in-app ACL or role checks.
     if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         && !request
             .request_id
