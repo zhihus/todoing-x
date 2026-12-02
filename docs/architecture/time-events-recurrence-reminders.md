@@ -1,6 +1,6 @@
 # Architecture: Time, Events, Recurrence and Reminders
 
-**Status:** Product and architecture decisions are approved. Implemented baseline: task/event temporal fields, timezone/DST, recurrence and series editing, agenda/busy queries, local holiday cache, schema v11 and verified pre-upgrade backup gate. Alarm delivery, scheduler/tick, sink adapters, trusted authorization/ACL and their verification remain unimplemented; see the OpenSpec task checklist.  
+**Status:** Product and architecture decisions are approved. Implemented baseline: task/event temporal fields, timezone/DST, recurrence and series editing, agenda/busy queries, local holiday cache, alarm delivery, scheduler/tick, sink adapters and schema migrations. Scheduler ticks now expand active recurrence segments through a rolling one-year window before planning alarm deliveries; missing holiday coverage remains fail-closed. See the OpenSpec task checklist for remaining verification and work.  
 **Date:** 2026-11-29  
 **Scope:** Extension of Todoing Core (Rust, SQLite, CLI and JSON API).  
 **Related documents:** `target-architecture.md`, `implementation-contract.md`, `decisions.md`.  
