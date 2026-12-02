@@ -128,10 +128,11 @@ fn nager_subdivision_codes() -> &'static HashSet<String> {
             .providers
             .into_iter()
             .flat_map(|provider| {
+                let prefix = format!("{}-", provider.country_code);
                 provider
                     .subdivisions
                     .into_iter()
-                    .filter(move |code| code.starts_with(&format!("{}-", provider.country_code)))
+                    .filter(move |code| code.starts_with(&prefix))
             })
             .collect()
     })
@@ -272,6 +273,7 @@ mod tests {
     #[test]
     fn pinned_subdivision_registries_require_exact_iso_and_nager_membership() {
         assert!(is_iso_subdivision_code("IT", "IT-21"));
+        assert!(is_iso_subdivision_code("ES", "ES-CE"));
         assert!(!is_iso_subdivision_code("IT", "IT-999"));
         assert!(!is_iso_subdivision_code("MZ", "MZ-CD"));
         assert!(!is_iso_subdivision_code("KR", "KR-51"));
