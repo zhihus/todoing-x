@@ -869,39 +869,7 @@ fn execute_with_authorization(
     root: &Path,
     skip_authorization: bool,
 ) -> Result<Value, ApiError> {
-    if !skip_authorization && request.operation != "store.init" {
-        let secured = if request.operation == "store.migrate" {
-            crate::security::prepare_project_store(root)
-        } else {
-            crate::security::secure_project_store(root)
-        };
-        if let Err(message) = secured {
-            crate::security::record_denial(root, "api", &request.operation, &message);
-            return Err(ApiError {
-                code: "auth.store_acl_invalid",
-                message,
-                retryable: false,
-                details: json!({}),
-            });
-        }
-        if let Err(message) = crate::security::authorize_operation(root, &request.operation) {
-            crate::security::record_denial(root, "api", &request.operation, &message);
-            let code = if message.starts_with("auth.permission_denied") {
-                "auth.permission_denied"
-            } else if message.starts_with("auth.operation_not_authorized") {
-                "auth.operation_not_authorized"
-            } else {
-                "auth.store_acl_invalid"
-            };
-            return Err(ApiError {
-                code,
-                message,
-                retryable: false,
-                details: json!({}),
-            });
-        }
-    }
-    if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
+    let _ = skip_authorization; // Scheduler compatibility; no in-app ACL or role checks.\n    if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         && !request
             .request_id
             .as_deref()
@@ -938,8 +906,8 @@ fn execute_with_authorization(
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let request_id = request.request_id.clone().unwrap_or_default();
     let atomic_request = API_ATOMIC_WRITE_OPERATIONS.contains(&request.operation.as_str());
-    let actor_id = crate::security::actor_key("api").map_err(|message| ApiError {
-        code: "auth.store_acl_invalid",
+    let actor_id = crate::identity::actor_key("api").map_err(|message| ApiError {
+        code: "actor_identity_unavailable",
         message,
         retryable: false,
         details: json!({}),
@@ -1188,13 +1156,13 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
     })?;
     // The request actor_id is an untrusted client label. Audit attribution and
     // authorization use the OS principal established by the local execution boundary.
-    let actor_id = ActorId::new(crate::security::actor_key("api").map_err(|message| ApiError {
-        code: "auth.store_acl_invalid",
+    let actor_id = ActorId::new(crate::identity::actor_key("api").map_err(|message| ApiError {
+        code: "actor_identity_unavailable",
         message,
         retryable: false,
         details: json!({}),
     })?).map_err(|error| ApiError {
-        code: "auth.store_acl_invalid",
+        code: "actor_identity_unavailable",
         message: error.to_string(),
         retryable: false,
         details: json!({}),
@@ -1356,8 +1324,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                 "sink_contract": {"version": 1, "status": "implemented"},
                 "platform_security": {
                     "idempotency_actor_identity": "os_process_identity",
-                    "audit_actor_identity": "os_process_identity",
-                    "os_acl": "enforced"
+                    "audit_actor_identity": "os_process_identity"
                 },
                 "features": {
                     "request_idempotency": true,
@@ -4632,7 +4599,7 @@ mod tests {
 
         let created = execute(first.clone(), root.path()).unwrap();
         let task_id = created["task"]["id"].as_i64().unwrap();
-        let expected_actor = crate::security::actor_key("api").unwrap();
+        let expected_actor = crate::identity::actor_key("api").unwrap();
         let store = Store::open(root.path(), None).unwrap();
         let connection = store.connection().unwrap();
 
@@ -4689,7 +4656,7 @@ mod tests {
 
         let audit_path = root.path().join(".todoing").join("security-audit.jsonl");
         let audit = fs::read_to_string(audit_path).unwrap();
-        assert!(audit.contains(&crate::security::actor_key("api").unwrap()));
+        assert!(audit.contains(&crate::identity::actor_key("api").unwrap()));
         assert!(audit.contains("auth.permission_denied"));
         assert!(!audit.contains("CANARY_REQUEST_SECRET"));
         assert!(!audit.contains("CANARY_ACTOR_SECRET"));
@@ -4791,7 +4758,7 @@ mod tests {
         assert_eq!(error.code, "invalid_request");
 
         let store = Store::open(root.path(), None).unwrap();
-        let os_actor_id = crate::security::actor_key("api").unwrap();
+        let os_actor_id = crate::identity::actor_key("api").unwrap();
         let remaining_claims: i64 = store
             .connection()
             .unwrap()
@@ -4852,7 +4819,7 @@ mod tests {
              VALUES (?1,?2,'task.create',?3,?4,'processing','2026-01-01T00:00:00Z')",
             rusqlite::params![
                 "api-test-project",
-                crate::security::actor_key("api").unwrap(),
+                crate::identity::actor_key("api").unwrap(),
                 "00000000-0000-4000-8000-000000000101",
                 request_hash
             ],
@@ -4935,7 +4902,7 @@ mod tests {
             Some(&ProjectId::new("api-test-project").unwrap()),
         )
         .unwrap();
-        let actor_key = crate::security::actor_key("api").unwrap();
+        let actor_key = crate::identity::actor_key("api").unwrap();
         let claims_before: i64 = store
             .connection()
             .unwrap()
@@ -5002,7 +4969,7 @@ mod tests {
             Some(&ProjectId::new("api-test-project").unwrap()),
         )
         .unwrap();
-        let actor_id = crate::security::actor_key("api").unwrap();
+        let actor_id = crate::identity::actor_key("api").unwrap();
         let actor = ActorContext::new(ActorId::new(actor_id.clone()).unwrap());
         let request_id = "00000000-0000-4000-8000-000000000843";
         store.connection().unwrap().execute(
@@ -5280,7 +5247,7 @@ mod tests {
         let request_id = "00000000-0000-4000-8000-000000000841";
         mutation.request_id = Some(request_id.into());
 
-        let actor_key = crate::security::actor_key("api").unwrap();
+        let actor_key = crate::identity::actor_key("api").unwrap();
         let claims_before: i64 = store
             .connection()
             .unwrap()
@@ -6124,7 +6091,7 @@ mod tests {
         assert!(archived["task"]["archived_at"].is_string());
         assert_eq!(
             archived["task"]["archived_by"],
-            crate::security::actor_key("api").unwrap()
+            crate::identity::actor_key("api").unwrap()
         );
 
         let active = execute(
@@ -8178,7 +8145,7 @@ mod tests {
         assert_eq!(inactive_expand["mutation_applied"], false);
 
         let store = Store::open(root.path(), None).unwrap();
-        let os_actor_id = crate::security::actor_key("api").unwrap();
+        let os_actor_id = crate::identity::actor_key("api").unwrap();
         let remaining_claims: i64 = store
             .connection()
             .unwrap()
