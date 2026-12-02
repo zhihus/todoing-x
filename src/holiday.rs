@@ -702,8 +702,8 @@ fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError>
                 // Older cached datasets predate explicit rule-snapshot hashing.
                 1 => provenance.regional_rules_sha256.is_none(),
                 2 => {
-                    provenance.regional_rules_sha256.as_deref()
-                        == Some(russian_regional_rules_sha256().as_str())
+                    let expected_hash = russian_regional_rules_sha256();
+                    provenance.regional_rules_sha256.as_deref() == Some(expected_hash.as_str())
                 }
                 _ => false,
             };
@@ -1203,6 +1203,19 @@ mod tests {
             dataset.dataset_version,
             hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()))
         );
+    }
+
+    #[test]
+    fn russian_dataset_validation_rejects_a_stale_rules_snapshot_hash() {
+        let mut dataset = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
+        let mut provenance: RussiaHolidayProvenance =
+            serde_json::from_str(&dataset.source_payload_json).unwrap();
+        provenance.regional_rules_sha256 = Some("00".repeat(32));
+        dataset.source_payload_json = serde_json::to_string(&provenance).unwrap();
+        dataset.dataset_version =
+            hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()));
+
+        assert_eq!(validate_dataset(&dataset).unwrap_err().code(), "holiday.dataset_invalid");
     }
 
     #[test]
