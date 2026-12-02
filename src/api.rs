@@ -679,7 +679,6 @@ const API_OPERATIONS: &[&str] = &[
     "task.review.list",
 ];
 
-
 const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "store.snapshot",
     "store.snapshot.restore",
