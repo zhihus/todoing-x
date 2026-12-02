@@ -37,18 +37,22 @@ pub struct TickReport {
     pub recurrence_expansion_needs_input: Vec<Value>,
 }
 
-
 const RECURRENCE_LOOKAHEAD_DAYS: i64 = 365;
 
 fn scheduler_request_id() -> Result<String, String> {
     let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|error| format!("cannot create scheduler request ID: {error}"))?;
+    getrandom::fill(&mut bytes)
+        .map_err(|error| format!("cannot create scheduler request ID: {error}"))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let value = hex::encode(bytes);
     Ok(format!(
         "{}-{}-{}-{}-{}",
-        &value[0..8], &value[8..12], &value[12..16], &value[16..20], &value[20..32]
+        &value[0..8],
+        &value[8..12],
+        &value[12..16],
+        &value[16..20],
+        &value[20..32]
     ))
 }
 
@@ -157,8 +161,11 @@ pub fn run_tick(
     let window = store
         .prepare_scheduler_tick(now)
         .map_err(|error| error.to_string())?;
-    let (recurrence_series_processed, recurrence_occurrences_materialized, recurrence_expansion_needs_input) =
-        materialize_recurrences(store, project_root, window.window_start, now)?;
+    let (
+        recurrence_series_processed,
+        recurrence_occurrences_materialized,
+        recurrence_expansion_needs_input,
+    ) = materialize_recurrences(store, project_root, window.window_start, now)?;
     let planned = store
         .plan_alarm_deliveries(now, &timezone_id)
         .map_err(|error| error.to_string())?;
@@ -615,18 +622,20 @@ mod tests {
              VALUES ('event-recurring','Daily event','UTC','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z','active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
             [],
         ).unwrap();
-        connection.execute(
-            "INSERT INTO recurrence_series(
-                series_id,event_id,recurrence_rule,timezone_id,dtstart,occurrence_count,until_at,
-                created_at,updated_at,all_day,duration_seconds,duration_days,
-                monthly_missing_day_policy,leap_day_policy,segment_active
-             ) VALUES (
-                'series-daily','event-recurring','DAILY','UTC','2026-01-02T10:00:00',
-                NULL,NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',
-                0,3600,NULL,'skip','february_28',1
-             )",
-            [],
-        ).unwrap();
+        connection
+            .execute(
+                "INSERT INTO recurrence_series(
+                    series_id,event_id,recurrence_rule,timezone_id,dtstart,occurrence_count,until_at,
+                    created_at,updated_at,all_day,duration_seconds,duration_days,
+                    monthly_missing_day_policy,leap_day_policy,segment_active
+                 ) VALUES (
+                    'series-daily','event-recurring','DAILY','UTC','2026-01-02T10:00:00',
+                    NULL,NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',
+                    0,3600,NULL,'skip','february_28',1
+                 )",
+                [],
+            )
+            .unwrap();
         drop(connection);
 
         let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
@@ -640,18 +649,21 @@ mod tests {
             Duration::from_secs(120),
             Duration::from_secs(600),
             true,
-        ).unwrap();
+        )
+        .unwrap();
 
         assert_eq!(report.recurrence_series_processed, 1);
         assert!(report.recurrence_occurrences_materialized >= 360);
-        let count: i64 = store.connection().unwrap()
+        let count: i64 = store
+            .connection()
+            .unwrap()
             .query_row(
                 "SELECT COUNT(*) FROM occurrences WHERE series_id='series-daily'",
                 [],
                 |row| row.get(0),
-            ).unwrap();
+            )
+            .unwrap();
         assert_eq!(count as usize, report.recurrence_occurrences_materialized);
         assert!(report.recurrence_expansion_needs_input.is_empty());
     }
-
 }
