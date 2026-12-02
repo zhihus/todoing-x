@@ -1,0 +1,154 @@
+{
+  "format_version": 1,
+  "workweek": "monday_friday",
+  "statutory_basis": {
+    "title": "Трудовой кодекс Российской Федерации, статья 112",
+    "url": "https://www.consultant.ru/document/Cons_doc_LAW_34683/98ef2900507766e70ff29c0b9d8e2353ea80a1cf/"
+  },
+  "years": [
+    {
+      "year": 2024,
+      "decree": {
+        "number": 1314,
+        "date": "2023-08-10",
+        "official_publication": "2023-08-18",
+        "url": "https://publication.pravo.gov.ru/Document/View/0001202308180053"
+      },
+      "transfers": [
+        {
+          "from": "2024-01-06",
+          "to": "2024-05-10",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2024-01-07",
+          "to": "2024-12-31",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2024-04-27",
+          "to": "2024-04-29",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2024-11-02",
+          "to": "2024-04-30",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2024-12-28",
+          "to": "2024-12-30",
+          "basis": "government_decree"
+        }
+      ]
+    },
+    {
+      "year": 2025,
+      "decree": {
+        "number": 1335,
+        "date": "2024-10-04",
+        "official_publication": "2024-10-04",
+        "url": "https://publication.pravo.gov.ru/Document/View/0001202410040023"
+      },
+      "transfers": [
+        {
+          "from": "2025-01-04",
+          "to": "2025-05-02",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2025-01-05",
+          "to": "2025-12-31",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2025-02-23",
+          "to": "2025-05-08",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2025-03-08",
+          "to": "2025-06-13",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2025-11-01",
+          "to": "2025-11-03",
+          "basis": "government_decree"
+        }
+      ]
+    },
+    {
+      "year": 2026,
+      "decree": {
+        "number": 1466,
+        "date": "2025-09-24",
+        "official_publication": "2025-09-24",
+        "url": "https://publication.pravo.gov.ru/Document/View/0001202509240023"
+      },
+      "transfers": [
+        {
+          "from": "2026-01-03",
+          "to": "2026-01-09",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2026-01-04",
+          "to": "2026-12-31",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2026-03-08",
+          "to": "2026-03-09",
+          "basis": "labor_code_article_112"
+        },
+        {
+          "from": "2026-05-09",
+          "to": "2026-05-11",
+          "basis": "labor_code_article_112"
+        }
+      ]
+    },
+    {
+      "year": 2027,
+      "decree": {
+        "number": 1187,
+        "date": "2026-09-17",
+        "official_publication": "2026-09-18",
+        "url": "https://publication.pravo.gov.ru/Document/View/0001202609180037"
+      },
+      "transfers": [
+        {
+          "from": "2027-01-02",
+          "to": "2027-11-05",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2027-01-03",
+          "to": "2027-12-31",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2027-02-20",
+          "to": "2027-02-22",
+          "basis": "government_decree"
+        },
+        {
+          "from": "2027-05-01",
+          "to": "2027-05-03",
+          "basis": "labor_code_article_112"
+        },
+        {
+          "from": "2027-05-09",
+          "to": "2027-05-10",
+          "basis": "labor_code_article_112"
+        },
+        {
+          "from": "2027-06-12",
+          "to": "2027-06-14",
+          "basis": "labor_code_article_112"
+        }
+      ]
+    }
+  ]
+}
