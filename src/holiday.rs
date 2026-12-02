@@ -701,15 +701,17 @@ fn load_current_dataset(
             subdivision_code,
             year,
         )
-        .map_err(|error| {
-            HolidayError::CacheCorrupt(format!(
-                "legacy Russian holiday cache cannot be upgraded: {error}"
-            ))
+        .map_err(|error| match error {
+            HolidayError::CoverageMissing => HolidayError::CoverageMissing,
+            other => HolidayError::CacheCorrupt(format!(
+                "legacy Russian holiday cache cannot be upgraded: {other}"
+            )),
         })?;
-        install_dataset(root, upgraded.clone()).map_err(|error| {
-            HolidayError::CacheCorrupt(format!(
-                "legacy Russian holiday cache upgrade failed: {error}"
-            ))
+        install_dataset(root, upgraded.clone()).map_err(|error| match error {
+            HolidayError::CoverageMissing => HolidayError::CoverageMissing,
+            other => HolidayError::CacheCorrupt(format!(
+                "legacy Russian holiday cache upgrade failed: {other}"
+            )),
         })?;
         return Ok(upgraded);
     }
@@ -1639,6 +1641,38 @@ mod tests {
         assert_ne!(refreshed.dataset_version, stale_version);
         assert!(refreshed.holidays.iter().any(|holiday| holiday.date == "2026-01-08"));
         assert!(directory.join("versions").join(format!("{stale_version}.json")).is_file());
+    }
+
+    #[test]
+    fn legacy_russian_cache_without_transfer_schedule_returns_coverage_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let mut legacy = parse_api_payload(b"[]", "ES", None, 2026).unwrap();
+        legacy.country_code = "RU".into();
+        legacy.year = 2028;
+        legacy.source = SOURCE_ID.into();
+        legacy.source_payload_json = "[]".into();
+        legacy.dataset_version = hex::encode(Sha256::digest(legacy.source_payload_json.as_bytes()));
+        legacy.coverage_start = "2028-01-01".into();
+        legacy.coverage_end = "2028-12-31".into();
+
+        let directory = cache_directory(root.path(), "RU", None, 2028);
+        fs::create_dir_all(directory.join("versions")).unwrap();
+        let bytes = serde_json::to_vec(&legacy).unwrap();
+        let version = legacy.dataset_version.clone();
+        fs::write(directory.join("versions").join(format!("{version}.json")), &bytes).unwrap();
+        let pointer = CurrentPointer {
+            format_version: 1,
+            dataset_version: version,
+            content_sha256: hex::encode(Sha256::digest(&bytes)),
+        };
+        fs::write(directory.join("current.json"), serde_json::to_vec(&pointer).unwrap()).unwrap();
+
+        assert_eq!(
+            load_current_dataset(root.path(), "RU", None, 2028)
+                .unwrap_err()
+                .code(),
+            "holiday.coverage_missing"
+        );
     }
 
     #[test]
