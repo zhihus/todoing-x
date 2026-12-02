@@ -1156,7 +1156,13 @@ mod tests {
             holiday.date == "2026-06-24" && holiday.name == "День Республики"
         }));
 
-        let calendar = chuvashia.to_calendar().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        install_dataset(root.path(), chuvashia.clone()).unwrap();
+        let restored =
+            load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
+        assert_eq!(restored, chuvashia);
+
+        let calendar = restored.to_calendar().unwrap();
         assert!(calendar.dates.contains(&NaiveDate::from_ymd_opt(2026, 6, 24).unwrap()));
     }
 
