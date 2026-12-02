@@ -16,6 +16,7 @@ const RUSSIA_SOURCE_ID: &str = "nager.date.community.api.v4+russia.working-days.
 const LEGACY_RUSSIA_SOURCE_ID: &str =
     "nager.date.community.api.v4+jollyday.ru.regional.v1";
 const RUSSIA_RULES_SOURCE: &str = "focus-shift/jollyday";
+const RUSSIA_CALENDAR_ENGINE_VERSION: &str = "russia-calendar-engine-v2";
 const MAX_RESPONSE_BYTES: u64 = 1_048_576;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -678,7 +679,11 @@ fn load_current_dataset(
             || dataset.source == LEGACY_RUSSIA_SOURCE_ID
             || (dataset.source == RUSSIA_SOURCE_ID
                 && serde_json::from_str::<RussiaHolidayProvenance>(&dataset.source_payload_json)
-                    .is_ok_and(|provenance| provenance.format_version < 3)));
+                    .is_ok_and(|provenance| {
+                        provenance.format_version < 4
+                            || provenance.calendar_snapshot_sha256.as_deref()
+                                != Some(russian_calendar_snapshot_sha256().as_str())
+                    })));
     if legacy_cache {
         let payload = validate_legacy_russian_dataset(&dataset)?;
         let upgraded = parse_api_payload(
@@ -784,7 +789,7 @@ fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError>
                 .as_ref()
                 .map(|registry| registry.source_commit.as_str());
 
-            if provenance.format_version != 3
+            if provenance.format_version != 4
                 || provenance.national_source != SOURCE_ID
                 || provenance.regional_source.as_deref() != expected_regional_source
                 || provenance.regional_source_commit.as_deref() != expected_regional_commit
@@ -843,9 +848,11 @@ fn validate_legacy_russian_dataset(dataset: &HolidayDataset) -> Result<String, H
                     "legacy Russian regional cache has no subdivision".into(),
                 ));
             };
-            if !matches!(provenance.format_version, 1 | 2)
+            if !matches!(provenance.format_version, 1 | 2 | 3)
                 || provenance.national_source != SOURCE_ID
                 || provenance.regional_source.as_deref() != Some(RUSSIA_RULES_SOURCE)
+                || provenance.regional_source_commit.as_deref()
+                    != Some(russian_regional_registry()?.source_commit.as_str())
                 || provenance.subdivision_code.as_deref() != Some(subdivision)
                 || serde_json::from_str::<Vec<ApiHoliday>>(
                     &provenance.national_payload_json,
@@ -917,6 +924,8 @@ fn russian_working_days_registry() -> Result<RussiaWorkingDaysRegistry, HolidayE
 
 fn russian_calendar_snapshot_sha256() -> String {
     let mut digest = Sha256::new();
+    digest.update(RUSSIA_CALENDAR_ENGINE_VERSION.as_bytes());
+    digest.update([0]);
     digest.update(include_bytes!("../data/region/russia-regional-rules.json"));
     digest.update([0]);
     digest.update(include_bytes!("../data/region/russia-working-days.json"));
@@ -993,6 +1002,12 @@ fn augment_russian_calendar(
 ) -> Result<(), HolidayError> {
     let transfer_days = russian_nonworking_weekdays(dataset.year)?;
     dataset.holidays.extend(transfer_days);
+    // Article 112 lists 8 January as a New Year public holiday. The pinned
+    // Nager.Date Russia provider omits it, so retain it in the local calendar.
+    dataset.holidays.push(HolidayDate {
+        date: format!("{:04}-01-08", dataset.year),
+        name: "Новогодние каникулы".into(),
+    });
 
     let regional_registry = if let Some(subdivision) = subdivision_code {
         if !crate::region::is_russian_regional_subdivision_supported("RU", subdivision) {
@@ -1030,7 +1045,7 @@ fn augment_russian_calendar(
     });
 
     let provenance = RussiaHolidayProvenance {
-        format_version: 3,
+        format_version: 4,
         national_source: SOURCE_ID.into(),
         national_payload_json: dataset.source_payload_json.clone(),
         regional_source: regional_registry.as_ref().map(|_| RUSSIA_RULES_SOURCE.into()),
@@ -1421,7 +1436,7 @@ mod tests {
             serde_json::from_str(&dataset.source_payload_json).unwrap();
         let expected_snapshot_hash = russian_calendar_snapshot_sha256();
 
-        assert_eq!(provenance.format_version, 3);
+        assert_eq!(provenance.format_version, 4);
         assert_eq!(
             provenance.calendar_snapshot_sha256.as_deref(),
             Some(expected_snapshot_hash.as_str())
@@ -1446,9 +1461,9 @@ mod tests {
     }
 
     #[test]
-    fn russian_national_calendar_includes_transfer_days_without_subdivision() {
+    fn russian_national_calendar_includes_fixed_and_transferred_nonworking_days() {
         let dataset = parse_api_payload(b"[]", "RU", None, 2026).unwrap();
-        for date in ["2026-01-09", "2026-03-09", "2026-05-11", "2026-12-31"] {
+        for date in ["2026-01-08", "2026-01-09", "2026-03-09", "2026-05-11", "2026-12-31"] {
             assert!(dataset.holidays.iter().any(|holiday| holiday.date == date));
         }
         assert_eq!(dataset.source, RUSSIA_SOURCE_ID);
