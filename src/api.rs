@@ -29,7 +29,7 @@ struct Request {
     request_id: Option<String>,
     project_id: String,
     // Retained in the v1 request envelope for backward compatibility. It is an
-    // untrusted client label and is deliberately never used for identity or ACL.
+    // untrusted client label and is never trusted as an identity credential.
     #[allow(dead_code)]
     actor_id: String,
     operation: String,
@@ -861,10 +861,10 @@ fn replay_completed_api_response(
 }
 
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
-    execute_with_authorization(request, root, false)
+    execute_internal(request, root)
 }
 
-fn execute_with_authorization(
+fn execute_internal(
     request: Request,
     root: &Path,
     skip_authorization: bool,
@@ -4237,7 +4237,7 @@ pub fn expand_series_for_scheduler(
         }),
         lock_token: None,
     };
-    execute_with_authorization(request, root, true)
+    execute_internal(request, root)
         .map_err(|error| format!("{}: {}", error.code, error.message))
 }
 
