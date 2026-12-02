@@ -671,21 +671,10 @@ fn load_current_dataset(
     // Upgrade old Russian caches offline from their retained source payload.
     // The target transfer schedule and (when selected) regional rules are
     // reapplied; the old immutable version is intentionally preserved.
-    let legacy_national_payload = if dataset.country_code == "RU"
-        && dataset.source == SOURCE_ID
-        && subdivision_code.is_none()
-    {
-        Some(dataset.source_payload_json.clone())
-    } else if dataset.country_code == "RU" && dataset.source == RUSSIA_SOURCE_ID {
-        let provenance: RussiaHolidayProvenance =
-            serde_json::from_str(&dataset.source_payload_json)
-                .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
-        (provenance.format_version < 3).then_some(provenance.national_payload_json)
-    } else {
-        None
-    };
-    if let Some(payload) = legacy_national_payload {
-        validate_legacy_russian_dataset(&dataset)?;
+    let legacy_cache = dataset.country_code == "RU"
+        && (dataset.source == SOURCE_ID || dataset.source == RUSSIA_SOURCE_ID);
+    if legacy_cache {
+        let payload = validate_legacy_russian_dataset(&dataset)?;
         let upgraded = parse_api_payload(
             payload.as_bytes(),
             country_code,
@@ -749,52 +738,66 @@ fn validate_dataset(dataset: &HolidayDataset) -> Result<(), HolidayError> {
 fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError> {
     match dataset.source.as_str() {
         SOURCE_ID => {
-            if dataset.country_code == "RU" && dataset.subdivision_code.is_some() {
+            if dataset.country_code == "RU" {
                 return Err(HolidayError::InvalidDataset(
-                    "Russian regional dataset is missing its regional holiday rules".into(),
+                    "Russian holiday dataset is missing its statutory transfer-day calendar".into(),
                 ));
             }
         }
         RUSSIA_SOURCE_ID => {
-            let Some(subdivision) = dataset.subdivision_code.as_deref() else {
+            if dataset.country_code != "RU" {
                 return Err(HolidayError::InvalidDataset(
-                    "Russian regional dataset has no subdivision code".into(),
+                    "Russian holiday provider was used for a non-Russian dataset".into(),
                 ));
-            };
-            if dataset.country_code != "RU"
-                || !crate::region::is_russian_regional_subdivision_supported("RU", subdivision)
+            }
+            if dataset
+                .subdivision_code
+                .as_deref()
+                .is_some_and(|code| {
+                    !crate::region::is_russian_regional_subdivision_supported("RU", code)
+                })
             {
                 return Err(HolidayError::InvalidDataset(
                     "Russian regional dataset has an unsupported region".into(),
                 ));
             }
+
             let provenance: RussiaHolidayProvenance =
                 serde_json::from_str(&dataset.source_payload_json)
                     .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
-            let registry = russian_regional_registry()?;
-            let rules_hash_valid = match provenance.format_version {
-                // Older cached datasets predate explicit rule-snapshot hashing.
-                1 => provenance.regional_rules_sha256.is_none(),
-                2 => {
-                    let expected_hash = russian_regional_rules_sha256();
-                    provenance.regional_rules_sha256.as_deref() == Some(expected_hash.as_str())
-                }
-                _ => false,
+            let expected_snapshot_hash = russian_calendar_snapshot_sha256();
+            let expected_regional_registry = if dataset.subdivision_code.is_some() {
+                Some(russian_regional_registry()?)
+            } else {
+                None
             };
-            if !rules_hash_valid
+            let expected_regional_source = expected_regional_registry
+                .as_ref()
+                .map(|_| RUSSIA_RULES_SOURCE);
+            let expected_regional_commit = expected_regional_registry
+                .as_ref()
+                .map(|registry| registry.source_commit.as_str());
+
+            if provenance.format_version != 3
                 || provenance.national_source != SOURCE_ID
-                || provenance.regional_source != RUSSIA_RULES_SOURCE
-                || provenance.regional_source_commit != registry.source_commit
-                || provenance.subdivision_code != subdivision
+                || provenance.regional_source.as_deref() != expected_regional_source
+                || provenance.regional_source_commit.as_deref() != expected_regional_commit
+                || provenance.calendar_snapshot_sha256.as_deref()
+                    != Some(expected_snapshot_hash.as_str())
+                || provenance.subdivision_code.as_deref()
+                    != dataset.subdivision_code.as_deref()
                 || serde_json::from_str::<Vec<ApiHoliday>>(
                     &provenance.national_payload_json,
                 )
                 .is_err()
             {
                 return Err(HolidayError::InvalidDataset(
-                    "Russian regional dataset provenance is invalid".into(),
+                    "Russian holiday dataset provenance is invalid".into(),
                 ));
             }
+            // A cache cannot claim annual coverage when the pinned five-day
+            // transfer schedule does not contain that year.
+            russian_nonworking_weekdays(dataset.year)?;
         }
         _ => {
             return Err(HolidayError::InvalidDataset(
@@ -803,6 +806,56 @@ fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError>
         }
     }
     Ok(())
+}
+
+fn validate_legacy_russian_dataset(dataset: &HolidayDataset) -> Result<String, HolidayError> {
+    if dataset.country_code != "RU"
+        || dataset.format_version != 1
+        || !is_sha256(&dataset.dataset_version)
+        || hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()))
+            != dataset.dataset_version
+        || dataset.fetched_at.parse::<chrono::DateTime<Utc>>().is_err()
+        || dataset.coverage_start != format!("{:04}-01-01", dataset.year)
+        || dataset.coverage_end != format!("{:04}-12-31", dataset.year)
+    {
+        return Err(HolidayError::CacheCorrupt(
+            "legacy Russian holiday dataset metadata is invalid".into(),
+        ));
+    }
+    match dataset.source.as_str() {
+        SOURCE_ID if dataset.subdivision_code.is_none() => {
+            serde_json::from_str::<Vec<ApiHoliday>>(&dataset.source_payload_json)
+                .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
+            Ok(dataset.source_payload_json.clone())
+        }
+        RUSSIA_SOURCE_ID => {
+            let provenance: RussiaHolidayProvenance =
+                serde_json::from_str(&dataset.source_payload_json)
+                    .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
+            let Some(subdivision) = dataset.subdivision_code.as_deref() else {
+                return Err(HolidayError::CacheCorrupt(
+                    "legacy Russian regional cache has no subdivision".into(),
+                ));
+            };
+            if !matches!(provenance.format_version, 1 | 2)
+                || provenance.national_source != SOURCE_ID
+                || provenance.regional_source.as_deref() != Some(RUSSIA_RULES_SOURCE)
+                || provenance.subdivision_code.as_deref() != Some(subdivision)
+                || serde_json::from_str::<Vec<ApiHoliday>>(
+                    &provenance.national_payload_json,
+                )
+                .is_err()
+            {
+                return Err(HolidayError::CacheCorrupt(
+                    "legacy Russian regional cache provenance is invalid".into(),
+                ));
+            }
+            Ok(provenance.national_payload_json)
+        }
+        _ => Err(HolidayError::CacheCorrupt(
+            "unsupported legacy Russian holiday cache source".into(),
+        )),
+    }
 }
 
 fn validate_region(country_code: &str, subdivision_code: Option<&str>) -> Result<(), HolidayError> {
@@ -840,52 +893,146 @@ fn russian_regional_registry() -> Result<RussiaRegionalRegistry, HolidayError> {
     Ok(registry)
 }
 
-fn russian_regional_rules_sha256() -> String {
-    hex::encode(Sha256::digest(include_bytes!(
-        "../data/region/russia-regional-rules.json"
-    )))
-}
-
-fn augment_russian_regional_holidays(
-    dataset: &mut HolidayDataset,
-    subdivision_code: &str,
-) -> Result<(), HolidayError> {
-    let registry = russian_regional_registry()?;
-    if !crate::region::is_russian_regional_subdivision_supported("RU", subdivision_code) {
+fn russian_working_days_registry() -> Result<RussiaWorkingDaysRegistry, HolidayError> {
+    let registry: RussiaWorkingDaysRegistry =
+        serde_json::from_str(include_str!("../data/region/russia-working-days.json"))
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+    if registry.format_version != 1
+        || registry.workweek != "monday_friday"
+        || registry.statutory_basis.title.trim().is_empty()
+        || !registry.statutory_basis.url.starts_with("https://")
+    {
         return Err(HolidayError::InvalidDataset(
-            "Russian regional holiday rules are not available for this subdivision".into(),
+            "unsupported Russian working-day transfer registry".into(),
         ));
     }
-    let subdivision = registry
-        .supported_subdivisions
-        .iter()
-        .find(|item| item.subdivision_code == subdivision_code)
-        .ok_or_else(|| {
-            HolidayError::InvalidDataset(
-                "Russian regional subdivision is absent from the embedded rules".into(),
-            )
-        })?;
+    Ok(registry)
+}
 
-    for rule in &subdivision.rules {
-        let (date, name) = russian_regional_rule_date(dataset.year, rule)?;
-        dataset.holidays.push(HolidayDate {
-            date: date.format("%Y-%m-%d").to_string(),
+fn russian_calendar_snapshot_sha256() -> String {
+    let mut digest = Sha256::new();
+    digest.update(include_bytes!("../data/region/russia-regional-rules.json"));
+    digest.update([0]);
+    digest.update(include_bytes!("../data/region/russia-working-days.json"));
+    hex::encode(digest.finalize())
+}
+
+fn russian_nonworking_weekdays(year: i32) -> Result<Vec<HolidayDate>, HolidayError> {
+    let registry = russian_working_days_registry()?;
+    let schedule = registry
+        .years
+        .iter()
+        .find(|schedule| schedule.year == year)
+        .ok_or(HolidayError::CoverageMissing)?;
+    let decree_date = NaiveDate::parse_from_str(&schedule.decree.date, "%Y-%m-%d")
+        .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+    let publication_date =
+        NaiveDate::parse_from_str(&schedule.decree.official_publication, "%Y-%m-%d")
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+    if decree_date.year() >= year
+        || publication_date.year() >= year
+        || !schedule
+            .decree
+            .url
+            .starts_with("https://publication.pravo.gov.ru/Document/View/")
+    {
+        return Err(HolidayError::InvalidDataset(
+            "Russian annual transfer decree metadata is invalid".into(),
+        ));
+    }
+
+    let mut result = Vec::with_capacity(schedule.transfers.len());
+    let mut seen_targets = HashSet::new();
+    for transfer in &schedule.transfers {
+        let source_date = NaiveDate::parse_from_str(&transfer.from, "%Y-%m-%d")
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+        let target_date = NaiveDate::parse_from_str(&transfer.to, "%Y-%m-%d")
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+        if source_date.year() != year
+            || target_date.year() != year
+            || source_date.weekday().num_days_from_monday() < 5
+            || target_date.weekday().num_days_from_monday() > 4
+            || !seen_targets.insert(transfer.to.as_str())
+        {
+            return Err(HolidayError::InvalidDataset(
+                "Russian annual transfer dates are invalid or duplicated".into(),
+            ));
+        }
+        let name = match transfer.basis.as_str() {
+            "government_decree" => format!(
+                "Перенос выходного дня по постановлению Правительства РФ №{}",
+                schedule.decree.number
+            ),
+            "labor_code_article_112" => {
+                "Перенос выходного дня по статье 112 ТК РФ".to_string()
+            }
+            _ => {
+                return Err(HolidayError::InvalidDataset(
+                    "unknown Russian annual transfer legal basis".into(),
+                ));
+            }
+        };
+        result.push(HolidayDate {
+            date: transfer.to.clone(),
             name,
         });
     }
+    result.sort_by(|left, right| (&left.date, &left.name).cmp(&(&right.date, &right.name)));
+    Ok(result)
+}
+
+fn augment_russian_calendar(
+    dataset: &mut HolidayDataset,
+    subdivision_code: Option<&str>,
+) -> Result<(), HolidayError> {
+    let transfer_days = russian_nonworking_weekdays(dataset.year)?;
+    dataset.holidays.extend(transfer_days);
+
+    let regional_registry = if let Some(subdivision) = subdivision_code {
+        if !crate::region::is_russian_regional_subdivision_supported("RU", subdivision) {
+            return Err(HolidayError::InvalidDataset(
+                "Russian regional holiday rules are not available for this subdivision".into(),
+            ));
+        }
+        let registry = russian_regional_registry()?;
+        let rules = registry
+            .supported_subdivisions
+            .iter()
+            .find(|item| item.subdivision_code == subdivision)
+            .ok_or_else(|| {
+                HolidayError::InvalidDataset(
+                    "Russian regional subdivision is absent from the embedded rules".into(),
+                )
+            })?;
+        for rule in &rules.rules {
+            let (date, name) = russian_regional_rule_date(dataset.year, rule)?;
+            dataset.holidays.push(HolidayDate {
+                date: date.format("%Y-%m-%d").to_string(),
+                name,
+            });
+        }
+        Some(registry)
+    } else {
+        None
+    };
+
     dataset.holidays.sort_by(|left, right| {
         (&left.date, &left.name).cmp(&(&right.date, &right.name))
     });
-    dataset.holidays.dedup_by(|left, right| left.date == right.date && left.name == right.name);
+    dataset.holidays.dedup_by(|left, right| {
+        left.date == right.date && left.name == right.name
+    });
 
     let provenance = RussiaHolidayProvenance {
-        format_version: 2,
+        format_version: 3,
         national_source: SOURCE_ID.into(),
         national_payload_json: dataset.source_payload_json.clone(),
-        regional_source: RUSSIA_RULES_SOURCE.into(),
-        regional_source_commit: registry.source_commit,
-        regional_rules_sha256: Some(russian_regional_rules_sha256()),
-        subdivision_code: subdivision_code.into(),
+        regional_source: regional_registry.as_ref().map(|_| RUSSIA_RULES_SOURCE.into()),
+        regional_source_commit: regional_registry
+            .as_ref()
+            .map(|registry| registry.source_commit.clone()),
+        calendar_snapshot_sha256: Some(russian_calendar_snapshot_sha256()),
+        subdivision_code: subdivision_code.map(str::to_owned),
     };
     dataset.source_payload_json = serde_json::to_string(&provenance)
         .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
