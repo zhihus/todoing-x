@@ -860,7 +860,11 @@ fn replay_completed_api_response(
         })
 }
 
-fn execute(request: Request, root: &Path, skip_authorization: bool) -> Result<Value, ApiError> {
+fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
+    execute_with_authorization(request, root, false)
+}
+
+fn execute_with_authorization(request: Request, root: &Path, skip_authorization: bool) -> Result<Value, ApiError> {
     if !skip_authorization && request.operation != "store.init" {
         let secured = if request.operation == "store.migrate" {
             crate::security::prepare_project_store(root)
@@ -4261,7 +4265,7 @@ pub fn expand_series_for_scheduler(
         }),
         lock_token: None,
     };
-    execute(request, root, true)
+    execute_with_authorization(request, root, true)
         .map_err(|error| format!("{}: {}", error.code, error.message))
 }
 
@@ -4274,7 +4278,7 @@ pub fn expand_series_for_scheduler(
 pub fn handle(input: &str, root: &Path) -> (u16, Value) {
     let parsed: Result<Request, _> = serde_json::from_str(input);
     let (request_id, result) = match parsed {
-        Ok(request) => (request.request_id.clone(), execute(request, root, false)),
+        Ok(request) => (request.request_id.clone(), execute(request, root)),
         Err(error) => (None, Err(invalid(format!("Invalid JSON request: {error}")))),
     };
     match result {
@@ -4828,7 +4832,7 @@ mod tests {
             ],
         ).unwrap();
 
-        let error = execute(request, root.path(), false).unwrap_err();
+        let error = execute(request, root.path()).unwrap_err();
         assert_eq!(error.code, "request_in_progress");
         let count: i64 = store
             .connection()
