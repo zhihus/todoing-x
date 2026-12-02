@@ -13,8 +13,7 @@ use tempfile::NamedTempFile;
 const API_BASE: &str = "https://nagerholidays.com/api/v4/Holidays";
 const SOURCE_ID: &str = "nager.date.community.api.v4";
 const RUSSIA_SOURCE_ID: &str = "nager.date.community.api.v4+russia.working-days.v1";
-const LEGACY_RUSSIA_SOURCE_ID: &str =
-    "nager.date.community.api.v4+jollyday.ru.regional.v1";
+const LEGACY_RUSSIA_SOURCE_ID: &str = "nager.date.community.api.v4+jollyday.ru.regional.v1";
 const RUSSIA_RULES_SOURCE: &str = "focus-shift/jollyday";
 const RUSSIA_CALENDAR_ENGINE_VERSION: &str = "russia-calendar-engine-v2";
 const MAX_RESPONSE_BYTES: u64 = 1_048_576;
@@ -695,13 +694,8 @@ fn load_current_dataset(
                     })));
     if legacy_cache {
         let payload = validate_legacy_russian_dataset(&dataset)?;
-        let upgraded = parse_api_payload(
-            payload.as_bytes(),
-            country_code,
-            subdivision_code,
-            year,
-        )
-        .map_err(|error| match error {
+        let upgraded = parse_api_payload(payload.as_bytes(), country_code, subdivision_code, year)
+            .map_err(|error| match error {
             HolidayError::CoverageMissing => HolidayError::CoverageMissing,
             other => HolidayError::CacheCorrupt(format!(
                 "legacy Russian holiday cache cannot be upgraded: {other}"
@@ -772,13 +766,9 @@ fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError>
                     "Russian holiday provider was used for a non-Russian dataset".into(),
                 ));
             }
-            if dataset
-                .subdivision_code
-                .as_deref()
-                .is_some_and(|code| {
-                    !crate::region::is_russian_regional_subdivision_supported("RU", code)
-                })
-            {
+            if dataset.subdivision_code.as_deref().is_some_and(|code| {
+                !crate::region::is_russian_regional_subdivision_supported("RU", code)
+            }) {
                 return Err(HolidayError::InvalidDataset(
                     "Russian regional dataset has an unsupported region".into(),
                 ));
@@ -806,12 +796,9 @@ fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError>
                 || provenance.regional_source_commit.as_deref() != expected_regional_commit
                 || provenance.calendar_snapshot_sha256.as_deref()
                     != Some(expected_snapshot_hash.as_str())
-                || provenance.subdivision_code.as_deref()
-                    != dataset.subdivision_code.as_deref()
-                || serde_json::from_str::<Vec<ApiHoliday>>(
-                    &provenance.national_payload_json,
-                )
-                .is_err()
+                || provenance.subdivision_code.as_deref() != dataset.subdivision_code.as_deref()
+                || serde_json::from_str::<Vec<ApiHoliday>>(&provenance.national_payload_json)
+                    .is_err()
             {
                 return Err(HolidayError::InvalidDataset(
                     "Russian holiday dataset provenance is invalid".into(),
@@ -871,10 +858,8 @@ fn validate_legacy_russian_dataset(dataset: &HolidayDataset) -> Result<String, H
             if !matches!(provenance.format_version, 1 | 2 | 3 | 4)
                 || provenance.national_source != SOURCE_ID
                 || !regional_metadata_matches
-                || serde_json::from_str::<Vec<ApiHoliday>>(
-                    &provenance.national_payload_json,
-                )
-                .is_err()
+                || serde_json::from_str::<Vec<ApiHoliday>>(&provenance.national_payload_json)
+                    .is_err()
             {
                 return Err(HolidayError::CacheCorrupt(
                     "legacy Russian holiday cache provenance is invalid".into(),
@@ -985,9 +970,8 @@ fn russian_nonworking_weekdays(year: i32) -> Result<Vec<HolidayDate>, HolidayErr
         ));
     }
 
-    let mut result = Vec::with_capacity(
-        schedule.transfers.len() + registry.fixed_public_holidays.len(),
-    );
+    let mut result =
+        Vec::with_capacity(schedule.transfers.len() + registry.fixed_public_holidays.len());
     for holiday in &registry.fixed_public_holidays {
         let date = NaiveDate::from_ymd_opt(year, holiday.month, holiday.day).ok_or_else(|| {
             HolidayError::InvalidDataset(
@@ -1020,9 +1004,7 @@ fn russian_nonworking_weekdays(year: i32) -> Result<Vec<HolidayDate>, HolidayErr
                 "Перенос выходного дня по постановлению Правительства РФ №{}",
                 schedule.decree.number
             ),
-            "labor_code_article_112" => {
-                "Перенос выходного дня по статье 112 ТК РФ".to_string()
-            }
+            "labor_code_article_112" => "Перенос выходного дня по статье 112 ТК РФ".to_string(),
             _ => {
                 return Err(HolidayError::InvalidDataset(
                     "unknown Russian annual transfer legal basis".into(),
@@ -1072,18 +1054,20 @@ fn augment_russian_calendar(
         None
     };
 
-    dataset.holidays.sort_by(|left, right| {
-        (&left.date, &left.name).cmp(&(&right.date, &right.name))
-    });
-    dataset.holidays.dedup_by(|left, right| {
-        left.date == right.date && left.name == right.name
-    });
+    dataset
+        .holidays
+        .sort_by(|left, right| (&left.date, &left.name).cmp(&(&right.date, &right.name)));
+    dataset
+        .holidays
+        .dedup_by(|left, right| left.date == right.date && left.name == right.name);
 
     let provenance = RussiaHolidayProvenance {
         format_version: 4,
         national_source: SOURCE_ID.into(),
         national_payload_json: dataset.source_payload_json.clone(),
-        regional_source: regional_registry.as_ref().map(|_| RUSSIA_RULES_SOURCE.into()),
+        regional_source: regional_registry
+            .as_ref()
+            .map(|_| RUSSIA_RULES_SOURCE.into()),
         regional_source_commit: regional_registry
             .as_ref()
             .map(|registry| registry.source_commit.clone()),
@@ -1152,7 +1136,6 @@ fn orthodox_easter_gregorian(year: i32) -> Result<NaiveDate, HolidayError> {
     let julian_to_gregorian_days = i64::from(year / 100 - year / 400 - 2);
     Ok(julian_easter + ChronoDuration::days(julian_to_gregorian_days))
 }
-
 
 #[cfg(test)]
 pub(crate) fn install_test_dataset(
@@ -1399,18 +1382,13 @@ mod tests {
         let empty = parse_api_payload(b"[]", "ES", Some("ES-MD"), 2026).unwrap();
         assert!(empty.holidays.is_empty());
 
-        let national = parse_api_payload(NATIONAL_PAYLOAD.as_bytes(), "ES", Some("ES-MD"), 2026)
-            .unwrap();
+        let national =
+            parse_api_payload(NATIONAL_PAYLOAD.as_bytes(), "ES", Some("ES-MD"), 2026).unwrap();
         assert_eq!(national.holidays.len(), 1);
 
         let other_subdivision = PAYLOAD.replace("ES-MD", "ES-CT");
-        let madrid = parse_api_payload(
-            other_subdivision.as_bytes(),
-            "ES",
-            Some("ES-MD"),
-            2026,
-        )
-        .unwrap();
+        let madrid =
+            parse_api_payload(other_subdivision.as_bytes(), "ES", Some("ES-MD"), 2026).unwrap();
         assert_eq!(madrid.holidays.len(), 1);
     }
 
@@ -1444,8 +1422,7 @@ mod tests {
           {"date":"2026-01-01","name":"Новый год","countryCode":"RU","nationalHoliday":true,"subdivisionCodes":null,"holidayTypes":["Public"]}
         ]"#;
 
-        let chuvashia =
-            parse_api_payload(payload.as_bytes(), "RU", Some("RU-CU"), 2026).unwrap();
+        let chuvashia = parse_api_payload(payload.as_bytes(), "RU", Some("RU-CU"), 2026).unwrap();
         assert_eq!(chuvashia.source, RUSSIA_SOURCE_ID);
         assert!(chuvashia.holidays.iter().any(|holiday| {
             holiday.date == "2026-01-01" && holiday.name == "Новый год"
@@ -1456,12 +1433,15 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         install_dataset(root.path(), chuvashia.clone()).unwrap();
-        let restored =
-            load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
+        let restored = load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
         assert_eq!(restored, chuvashia);
 
         let calendar = restored.to_calendar().unwrap();
-        assert!(calendar.dates.contains(&NaiveDate::from_ymd_opt(2026, 6, 24).unwrap()));
+        assert!(
+            calendar
+                .dates
+                .contains(&NaiveDate::from_ymd_opt(2026, 6, 24).unwrap())
+        );
     }
 
     #[test]
@@ -1492,13 +1472,22 @@ mod tests {
         dataset.dataset_version =
             hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()));
 
-        assert_eq!(validate_dataset(&dataset).unwrap_err().code(), "holiday.dataset_invalid");
+        assert_eq!(
+            validate_dataset(&dataset).unwrap_err().code(),
+            "holiday.dataset_invalid"
+        );
     }
 
     #[test]
     fn russian_national_calendar_includes_fixed_and_transferred_nonworking_days() {
         let dataset = parse_api_payload(b"[]", "RU", None, 2026).unwrap();
-        for date in ["2026-01-08", "2026-01-09", "2026-03-09", "2026-05-11", "2026-12-31"] {
+        for date in [
+            "2026-01-08",
+            "2026-01-09",
+            "2026-03-09",
+            "2026-05-11",
+            "2026-12-31",
+        ] {
             assert!(dataset.holidays.iter().any(|holiday| holiday.date == date));
         }
         assert_eq!(dataset.source, RUSSIA_SOURCE_ID);
@@ -1517,7 +1506,9 @@ mod tests {
             assert!(dataset.holidays.iter().any(|holiday| holiday.date == date));
         }
         assert_eq!(
-            parse_api_payload(b"[]", "RU", None, 2028).unwrap_err().code(),
+            parse_api_payload(b"[]", "RU", None, 2028)
+                .unwrap_err()
+                .code(),
             "holiday.coverage_missing"
         );
     }
@@ -1530,10 +1521,12 @@ mod tests {
         let mut legacy_json: serde_json::Value =
             serde_json::from_str(&legacy.source_payload_json).unwrap();
         legacy_json["format_version"] = serde_json::json!(1);
-        legacy_json.as_object_mut().unwrap().remove("calendar_snapshot_sha256");
+        legacy_json
+            .as_object_mut()
+            .unwrap()
+            .remove("calendar_snapshot_sha256");
         legacy.source_payload_json = legacy_json.to_string();
-        legacy.dataset_version =
-            hex::encode(Sha256::digest(legacy.source_payload_json.as_bytes()));
+        legacy.dataset_version = hex::encode(Sha256::digest(legacy.source_payload_json.as_bytes()));
         let legacy_version = legacy.dataset_version.clone();
 
         let directory = cache_directory(root.path(), "RU", Some("RU-CU"), 2026);
@@ -1554,8 +1547,7 @@ mod tests {
         )
         .unwrap();
 
-        let upgraded =
-            load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
+        let upgraded = load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
         let upgraded_provenance: RussiaHolidayProvenance =
             serde_json::from_str(&upgraded.source_payload_json).unwrap();
 
@@ -1568,10 +1560,8 @@ mod tests {
         assert_ne!(upgraded.dataset_version, legacy_version);
         assert!(legacy_path.is_file());
 
-        let pointer: CurrentPointer = serde_json::from_slice(
-            &fs::read(directory.join("current.json")).unwrap(),
-        )
-        .unwrap();
+        let pointer: CurrentPointer =
+            serde_json::from_slice(&fs::read(directory.join("current.json")).unwrap()).unwrap();
         assert_eq!(pointer.dataset_version, upgraded.dataset_version);
     }
 
@@ -1584,15 +1574,16 @@ mod tests {
         provenance.format_version = 4;
         provenance.calendar_snapshot_sha256 = Some("11".repeat(32));
         stale.source_payload_json = serde_json::to_string(&provenance).unwrap();
-        stale.dataset_version =
-            hex::encode(Sha256::digest(stale.source_payload_json.as_bytes()));
+        stale.dataset_version = hex::encode(Sha256::digest(stale.source_payload_json.as_bytes()));
         let stale_version = stale.dataset_version.clone();
 
         let directory = cache_directory(root.path(), "RU", Some("RU-CU"), 2026);
         fs::create_dir_all(directory.join("versions")).unwrap();
         let stale_bytes = serde_json::to_vec(&stale).unwrap();
         fs::write(
-            directory.join("versions").join(format!("{stale_version}.json")),
+            directory
+                .join("versions")
+                .join(format!("{stale_version}.json")),
             &stale_bytes,
         )
         .unwrap();
@@ -1601,12 +1592,26 @@ mod tests {
             dataset_version: stale_version.clone(),
             content_sha256: hex::encode(Sha256::digest(&stale_bytes)),
         };
-        fs::write(directory.join("current.json"), serde_json::to_vec(&pointer).unwrap()).unwrap();
+        fs::write(
+            directory.join("current.json"),
+            serde_json::to_vec(&pointer).unwrap(),
+        )
+        .unwrap();
 
         let refreshed = load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
         assert_ne!(refreshed.dataset_version, stale_version);
-        assert!(refreshed.holidays.iter().any(|holiday| holiday.date == "2026-01-08"));
-        assert!(directory.join("versions").join(format!("{stale_version}.json")).is_file());
+        assert!(
+            refreshed
+                .holidays
+                .iter()
+                .any(|holiday| holiday.date == "2026-01-08")
+        );
+        assert!(
+            directory
+                .join("versions")
+                .join(format!("{stale_version}.json"))
+                .is_file()
+        );
     }
 
     #[test]
@@ -1659,7 +1664,11 @@ mod tests {
         fs::create_dir_all(directory.join("versions")).unwrap();
         let bytes = serde_json::to_vec(&legacy).unwrap();
         let version = legacy.dataset_version.clone();
-        fs::write(directory.join("versions").join(format!("{version}.json")), &bytes).unwrap();
+        fs::write(
+            directory.join("versions").join(format!("{version}.json")),
+            &bytes,
+        )
+        .unwrap();
         let pointer = CurrentPointer {
             format_version: 1,
             dataset_version: version,
@@ -1679,14 +1688,27 @@ mod tests {
     fn russian_regional_weekend_substitution_matches_pinned_rules() {
         let payload = br#"[]"#;
 
-        let kalmykia =
-            parse_api_payload(payload, "RU", Some("RU-KL"), 2026).unwrap();
-        assert!(kalmykia.holidays.iter().any(|holiday| holiday.date == "2026-07-06"));
-        assert!(kalmykia.holidays.iter().any(|holiday| holiday.date == "2026-12-28"));
+        let kalmykia = parse_api_payload(payload, "RU", Some("RU-KL"), 2026).unwrap();
+        assert!(
+            kalmykia
+                .holidays
+                .iter()
+                .any(|holiday| holiday.date == "2026-07-06")
+        );
+        assert!(
+            kalmykia
+                .holidays
+                .iter()
+                .any(|holiday| holiday.date == "2026-12-28")
+        );
 
-        let belgorod =
-            parse_api_payload(payload, "RU", Some("RU-BEL"), 2026).unwrap();
-        assert!(belgorod.holidays.iter().any(|holiday| holiday.date == "2026-07-13"));
+        let belgorod = parse_api_payload(payload, "RU", Some("RU-BEL"), 2026).unwrap();
+        assert!(
+            belgorod
+                .holidays
+                .iter()
+                .any(|holiday| holiday.date == "2026-07-13")
+        );
     }
 
     #[test]
@@ -1697,9 +1719,13 @@ mod tests {
             (2025, "2025-04-29"),
             (2026, "2026-04-21"),
         ] {
-            let krasnodar =
-                parse_api_payload(payload, "RU", Some("RU-KDA"), year).unwrap();
-            assert!(krasnodar.holidays.iter().any(|holiday| holiday.date == expected));
+            let krasnodar = parse_api_payload(payload, "RU", Some("RU-KDA"), year).unwrap();
+            assert!(
+                krasnodar
+                    .holidays
+                    .iter()
+                    .any(|holiday| holiday.date == expected)
+            );
         }
 
         for (year, expected) in [
@@ -1707,9 +1733,13 @@ mod tests {
             (2025, "2025-11-24"),
             (2026, "2026-11-23"),
         ] {
-            let north_ossetia =
-                parse_api_payload(payload, "RU", Some("RU-SE"), year).unwrap();
-            assert!(north_ossetia.holidays.iter().any(|holiday| holiday.date == expected));
+            let north_ossetia = parse_api_payload(payload, "RU", Some("RU-SE"), year).unwrap();
+            assert!(
+                north_ossetia
+                    .holidays
+                    .iter()
+                    .any(|holiday| holiday.date == expected)
+            );
         }
     }
 

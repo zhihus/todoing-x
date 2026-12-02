@@ -1,8 +1,5 @@
 use serde::Serialize;
-use std::{
-    collections::HashSet,
-    sync::OnceLock,
-};
+use std::{collections::HashSet, sync::OnceLock};
 
 /// Result of best-effort system region discovery.
 ///
@@ -123,7 +120,10 @@ fn iso_subdivision_codes() -> &'static HashSet<String> {
         let registry: IsoSubdivisionCodeRegistry =
             serde_json::from_str(include_str!("../data/region/iso-3166-2.json"))
                 .expect("embedded ISO 3166-2 registry must be valid JSON");
-        assert_eq!(registry.format_version, 1, "unsupported ISO registry format");
+        assert_eq!(
+            registry.format_version, 1,
+            "unsupported ISO registry format"
+        );
         registry.codes.into_iter().collect()
     })
 }
@@ -134,7 +134,10 @@ fn nager_subdivision_codes() -> &'static HashSet<String> {
         let registry: NagerSubdivisionRegistry =
             serde_json::from_str(include_str!("../data/region/nager-subdivisions.json"))
                 .expect("embedded Nager subdivision registry must be valid JSON");
-        assert_eq!(registry.format_version, 1, "unsupported Nager registry format");
+        assert_eq!(
+            registry.format_version, 1,
+            "unsupported Nager registry format"
+        );
         registry
             .providers
             .into_iter()
@@ -155,7 +158,10 @@ fn russian_regional_subdivision_codes() -> &'static HashSet<String> {
         let registry: RussianRegionalRegistry =
             serde_json::from_str(include_str!("../data/region/russia-regional-rules.json"))
                 .expect("embedded Russian regional rules must be valid JSON");
-        assert_eq!(registry.format_version, 1, "unsupported Russian regional rules format");
+        assert_eq!(
+            registry.format_version, 1,
+            "unsupported Russian regional rules format"
+        );
         registry
             .supported_subdivisions
             .into_iter()
@@ -643,8 +649,7 @@ mod persistence_tests {
     #[test]
     fn accepts_only_russian_regions_with_verified_regional_rules() {
         let root = tempfile::tempdir().unwrap();
-        let config =
-            initialize_project_region(root.path(), Some("RU"), Some("RU-CU")).unwrap();
+        let config = initialize_project_region(root.path(), Some("RU"), Some("RU-CU")).unwrap();
         assert_eq!(config.project_country_code.as_deref(), Some("RU"));
         assert_eq!(config.project_subdivision_code.as_deref(), Some("RU-CU"));
 
