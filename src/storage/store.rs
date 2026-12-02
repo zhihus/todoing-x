@@ -486,6 +486,25 @@ impl Store {
         &self.todoing_dir
     }
 
+    /// Return active recurrence segments for the local scheduler.
+    pub fn active_recurrence_series(&self) -> Result<Vec<(String, String, bool)>, StoreError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT series_id, timezone_id, all_day
+             FROM recurrence_series
+             WHERE segment_active = 1
+             ORDER BY series_id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)? != 0,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
     pub(crate) fn connection(&self) -> Result<Connection, StoreError> {
         connect(&self.database_path)
     }
