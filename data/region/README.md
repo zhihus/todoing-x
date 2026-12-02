@@ -37,7 +37,13 @@ Russia is handled separately using the Apache-2.0 Jollyday Russian calendar rule
 - Tatarstan (`RU-TA`) and Bashkortostan (`RU-BA`) are explicitly deferred: their permanent regional calendar also includes annually announced Islamic holidays, which are not yet calculated by this Rust provider.
 - The other 73 subjects are not marked as regionally covered. ISO membership alone is not proof of an applicable regional holiday calendar.
 
-The pinned Jollyday rules include fixed dates, weekend substitution, Radonitsa (Julian Orthodox Easter + 9 days) and the North Ossetian Djeorguyba rule. Tests pin known calculated dates for 2024–2026.
+The pinned Jollyday rules include fixed dates, weekend substitution, Radonitsa (Julian Orthodox Easter + 9 days) and the North Ossetian Djeorguyba rule. Tests pin known calculated dates for 2024–2026. The imported regional law references are carried over from Jollyday and have not yet been independently audited against each region's official publication portal.
+
+### Russian calendar limitation
+
+This is **not yet a complete Russian production/workday calendar**. The pinned Nager.Date Russia provider [source](https://github.com/nager/Nager.Date/blob/39f683017c3ed49783a84ff142877e49dd95801e/src/Nager.Date/HolidayProviders/RussiaHolidayProvider.cs) enumerates fixed federal public-holiday dates; it does not provide annual Government-approved transfers of weekends and working days. The current implementation adds the eight regional rule sets above but does not ingest those year-specific transfer schedules. Consequently, a Russian `WEEKDAYS` recurrence can still land on a weekday that an annual Government resolution declares a day off in exchange for another weekend. Do not use this dataset as a payroll or legally complete production calendar until that separate coverage is implemented.
+
+The Russian ISO membership and Jollyday generator checks passed in CI Run #1769 on commit `75d73f1`. The Rust region/holiday tests in that run did not pass; see the OpenSpec verification status.
 
 Regenerate/check the Russian rules with:
 

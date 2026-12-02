@@ -62,6 +62,7 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - [x] Add explicit `holidays refresh/status` CLI, local-only calendar loading and `store.info` coverage/version metadata.
 - [x] Add explicit post-init `region set/status` commands so users can confirm/change subdivision without altering timezone or system-detection baseline.
 - [ ] Validate configured subdivision codes against ISO 3166-2 and verify regional calendar provider coverage before marking a region/year complete. Debian iso-codes 4.20.1-1 provides 5,046 ISO subdivision codes, including 83 Russian subjects. Nager.Date provides 21 non-Russian regional provider lists (308 identifiers; 295 ISO matches). Russia is handled separately through pinned Apache-2.0 Jollyday rules: eight subjects have computable statutory regional rules; Tatarstan and Bashkortostan remain deferred because annually announced Islamic dates are not yet computed; other subjects are not marked covered. Keep this task open until both source generators and focused Linux/Windows Rust tests pass.
+- [ ] Complete Russian calendar verification: validate the eight imported regional law references against official publication portals and add annual Government-approved transfers of weekends/working days. Until then, the Russian dataset is a public-holiday date set, not a complete production/payroll calendar; `WEEKDAYS` can include a transferred weekday off.
 - [x] Implement multi-year local holiday calendar range loading with a combined version and fail-closed coverage; verify that a missing year rejects the whole range.
 - [x] Wire the verified multi-year local calendar loader into scheduler/tick execution: `run_tick` expands active series through the API handler, which calls `read_project_calendar_range` for WEEKDAYS rules; a missing required year returns `needs_input` and does not materialize occurrences.
 - [x] Implement alarms, recipient snapshots and durable per-recipient delivery records.
@@ -78,6 +79,13 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - `store.init` and `store.migrate` remain documented bootstrap exceptions. The authoritative requirements are in `specs/machine-client-access/spec.md`.
 - [x] Update API and architecture documentation for series preview/commit, schema v10/v11 segment behavior, local holiday coverage, sink v1 and OS security boundaries.
 - [ ] Finish user-facing documentation and migration/recovery guidance, including failure/restart recovery procedures and the operator-facing migration checklist.
+
+### Current verification status — 2026-12-02
+
+- CI Run #1769 on commit `75d73f1` failed. `fast-check` stopped at `cargo fmt --check` because `src/holiday.rs` contained Cyrillic text in a Rust byte-string literal. Both `region-reference-tests` jobs also stopped at `cargo test --lib region::tests` for the same compile error.
+- In that run, both reference-data generator checks passed on Ubuntu and Windows: `update-region-reference-data.py --check` and `update-russian-region-reference.py --check`.
+- The failing test literal was corrected in commit `076b706` by using a UTF-8 string and `.as_bytes()`.
+- **Not yet verified on `076b706`:** `cargo fmt --check`, Rust compilation/tests, Clippy and the full Linux/Windows matrix. The later focused test steps were skipped after the compile failure. Do not mark the subdivision/provider-coverage task complete until the focused Linux and Windows Rust tests pass on the corrected commit.
 
 ### 3. Verification and completion
 

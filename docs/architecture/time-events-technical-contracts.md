@@ -46,6 +46,8 @@
 - HTTP: только фиксированный HTTPS host без redirects, timeout 20 секунд, response cap 1 MiB. Любые country/year/date/subdivision mismatches и некорректная применимость — invalid dataset. Успешный пустой Public-набор допустим как полное покрытие года; cache miss или неподтверждённое покрытие — `holiday.coverage_missing`.
 - `store.info` возвращает `holiday_datasets` с country/subdivision/year, dataset version, fetched_at, coverage и количеством дат. Runtime получает локальный `HolidayCalendar`; сеть не используется. Для окна, пересекающего несколько календарных лет, runtime объединяет локальные datasets каждого года; отсутствие хотя бы одного года возвращает `holiday.coverage_missing`, composite version — SHA-256 упорядоченного списка годовых версий.
 
+**Russia-specific limitation:** the Nager.Date Russia provider is national-only and emits fixed federal holiday dates; the current Russian regional extension adds eight Jollyday-derived rule sets. Annual Government-approved transfers of weekends and working days are not represented. Thus Russian `WEEKDAYS` filters the dates present in the dataset, not every legally non-working date. This is not a complete production/payroll calendar. Independently verifying the eight regional law references against official publication portals also remains open.
+
 ### 1.2.2 All-day recurrence
 
 - Date-only recurrence engine exposes `expand_all_day`: DTSTART and recurrence IDs use local ISO dates; each occurrence contains `start_date` and exclusive `end_date`.
