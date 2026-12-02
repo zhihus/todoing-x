@@ -2416,3 +2416,172 @@ fn api_request_operation_scope_schema_checksum() -> String {
 fn api_atomic_claim_contract_schema_checksum() -> String {
     hex::encode(Sha256::digest(API_ATOMIC_CLAIM_CONTRACT_SCHEMA.as_bytes()))
 }
+
+
+#[cfg(test)]
+mod maintenance_recovery_tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn context(operation: &str, request_id: &str) -> ApiIdempotencyContext {
+        ApiIdempotencyContext {
+            project_id: "maintenance-recovery-test".into(),
+            actor_id: "test:maintenance-recovery".into(),
+            operation: operation.into(),
+            request_id: request_id.into(),
+            request_hash: "a".repeat(64),
+            started_at: Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true),
+        }
+    }
+
+    #[test]
+    fn snapshot_journal_recovers_install_and_replay_after_interruption() {
+        let root = tempdir().unwrap();
+        let project_id = ProjectId::new("maintenance-recovery-test").unwrap();
+        let store = Store::initialize(root.path(), project_id.clone()).unwrap();
+        let context = context("store.snapshot", "00000000-0000-4000-8000-000000000901");
+        let stage_path = root.path().join("snapshot.stage");
+        let destination_path = root.path().join("recovered-snapshot.db");
+        fs::copy(&store.database_path, &stage_path).unwrap();
+        let (_, stage_sha256) = file_digest(&stage_path).unwrap();
+        let response = json!({
+            "snapshot_path": destination_path,
+            "size_bytes": fs::metadata(&stage_path).unwrap().len(),
+            "sha256": stage_sha256
+        });
+        let journal_path = write_maintenance_journal(
+            &maintenance_dir(&store.todoing_dir),
+            &maintenance_key(&context),
+            &MaintenanceJournal::Snapshot(SnapshotJournal {
+                context: context.clone(),
+                stage_path: stage_path.clone(),
+                destination_path: destination_path.clone(),
+                overwrite: false,
+                stage_sha256,
+                response: response.clone(),
+            }),
+        )
+        .unwrap();
+
+        // Simulate process termination after the durable journal is written but
+        // before the snapshot is installed or its idempotent response is stored.
+        recover_maintenance_journals(
+            &store.todoing_dir,
+            &store.database_path,
+            Some(&project_id),
+        )
+        .unwrap();
+
+        assert!(destination_path.is_file());
+        assert!(!stage_path.exists());
+        assert!(!journal_path.exists());
+        assert_eq!(
+            read_cached_api_response(&store.database_path, &context).unwrap(),
+            Some(response)
+        );
+        // Recovery is safe to invoke again after a restart.
+        recover_maintenance_journals(
+            &store.todoing_dir,
+            &store.database_path,
+            Some(&project_id),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn restore_journal_recovers_staged_database_and_replay_after_interruption() {
+        let root = tempdir().unwrap();
+        let project_id = ProjectId::new("maintenance-recovery-test").unwrap();
+        let store = Store::initialize(root.path(), project_id.clone()).unwrap();
+        let context = context(
+            "store.snapshot.restore",
+            "00000000-0000-4000-8000-000000000902",
+        );
+        let maintenance = maintenance_dir(&store.todoing_dir);
+        fs::create_dir_all(&maintenance).unwrap();
+        let stage_path = maintenance.join("restore.stage");
+        fs::copy(&store.database_path, &stage_path).unwrap();
+
+        let mut staged = connect(&stage_path).unwrap();
+        let restored = verify_connection(&staged, &project_id).unwrap();
+        let response = json!({
+            "restored": restored,
+            "safety_snapshot": {
+                "snapshot_path": root.path().join("safety.db"),
+                "size_bytes": 0,
+                "sha256": "0".repeat(64)
+            }
+        });
+        let transaction =
+            staged.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        context.persist_in_transaction(&transaction, &response).unwrap();
+        transaction.commit().unwrap();
+        drop(staged);
+
+        let safety_path = root.path().join("safety.db");
+        fs::copy(&store.database_path, &safety_path).unwrap();
+        let (safety_size_bytes, safety_sha256) = file_digest(&safety_path).unwrap();
+        let response = json!({
+            "restored": restored,
+            "safety_snapshot": {
+                "snapshot_path": safety_path,
+                "size_bytes": safety_size_bytes,
+                "sha256": safety_sha256
+            }
+        });
+        // The exact response must match the response committed into the staged DB.
+        let mut staged = connect(&stage_path).unwrap();
+        let transaction =
+            staged.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        transaction.execute(
+            "UPDATE api_requests SET response_json=?1
+             WHERE project_id=?2 AND actor_id=?3 AND operation=?4 AND request_id=?5",
+            params![
+                serde_json::to_string(&response).unwrap(),
+                context.project_id,
+                context.actor_id,
+                context.operation,
+                context.request_id
+            ],
+        ).unwrap();
+        transaction.commit().unwrap();
+        drop(staged);
+
+        let (_, stage_sha256) = file_digest(&stage_path).unwrap();
+        let journal_path = write_maintenance_journal(
+            &maintenance,
+            &maintenance_key(&context),
+            &MaintenanceJournal::Restore(RestoreJournal {
+                context: context.clone(),
+                stage_path: stage_path.clone(),
+                stage_sha256,
+                safety_snapshot: SnapshotReport {
+                    path: safety_path,
+                    size_bytes: safety_size_bytes,
+                    sha256: safety_sha256,
+                },
+                response: response.clone(),
+            }),
+        )
+        .unwrap();
+
+        // Simulate termination after the staged DB and journal are durable but
+        // before the staged DB replaces the active database.
+        recover_maintenance_journals(
+            &store.todoing_dir,
+            &store.database_path,
+            Some(&project_id),
+        )
+        .unwrap();
+
+        assert!(!stage_path.exists());
+        assert!(!journal_path.exists());
+        let active = connect(&store.database_path).unwrap();
+        verify_persisted_api_response(&active, &context, &response).unwrap();
+        assert_eq!(
+            read_cached_api_response(&store.database_path, &context).unwrap(),
+            Some(response)
+        );
+    }
+}
