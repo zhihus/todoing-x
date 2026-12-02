@@ -342,5 +342,5 @@ The API `actor_id` remains accepted for v1 compatibility but is not an identity 
 - Explicit one-hop fallback outbox acceptance tests are not complete; a schema shape or serialized fallback request alone is not proof of end-to-end enqueue/dispatch.
 - Acknowledgement, completion, snooze and user skip actions are not complete.
 - Tick does not yet materialize future recurrence windows.
-- API idempotency still needs the full single-transaction mutation/response contract and complete per-operation schemas/structured `needs_input`.
+- All 37 mutating API operations use transaction-local response persistence: the request ledger, domain mutation and operation audit commit together; missing context fails closed. Snapshot/restore use a durable maintenance journal and staged database with startup recovery. Failure-injection rollback tests cover repository, direct SQL-handler and lock-service paths; cross-platform CI evidence is the remaining verification gate.
 - Migration failure/restart/checksum-mismatch recovery and the official subdivision/holiday-coverage verification remain open.
