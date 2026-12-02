@@ -868,7 +868,7 @@ fn validate_legacy_russian_dataset(dataset: &HolidayDataset) -> Result<String, H
                         && provenance.subdivision_code.is_none()
                 }
             };
-            if !matches!(provenance.format_version, 1 | 2 | 3)
+            if !matches!(provenance.format_version, 1 | 2 | 3 | 4)
                 || provenance.national_source != SOURCE_ID
                 || !regional_metadata_matches
                 || serde_json::from_str::<Vec<ApiHoliday>>(
@@ -1576,12 +1576,12 @@ mod tests {
     }
 
     #[test]
-    fn stale_v3_russian_calendar_cache_is_rebuilt_from_retained_national_payload() {
+    fn stale_russian_calendar_snapshot_is_rebuilt_from_retained_national_payload() {
         let root = tempfile::tempdir().unwrap();
         let mut stale = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
         let mut provenance: RussiaHolidayProvenance =
             serde_json::from_str(&stale.source_payload_json).unwrap();
-        provenance.format_version = 3;
+        provenance.format_version = 4;
         provenance.calendar_snapshot_sha256 = Some("11".repeat(32));
         stale.source_payload_json = serde_json::to_string(&provenance).unwrap();
         stale.dataset_version =
