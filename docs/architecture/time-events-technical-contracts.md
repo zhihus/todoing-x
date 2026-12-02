@@ -220,35 +220,11 @@ Webhook: только HTTPS, host allowlist; запрещены loopback, privat
 
 Точные физические типы/DDL должны следовать этим ограничениям и существующим миграционным стилю; нельзя вводить destructive table rebuild без отдельного проверенного плана.
 
-## 6. Локальная безопасность, права и аудит
+## 6. Локальная идентификация и аудит
 
-### 6.1 OS trust boundary и ACL
+CLI/API audit and request-idempotency identity is derived from the current OS account (UID on Unix, SID on Windows), namespaced by local client type. A request-supplied `actor_id` is an untrusted label and cannot change this identity. Todoing does not implement project roles, permission matrices, filesystem ACL validation, permission tightening or symlink/reparse-point checks in this change. Access to the local process and project files is managed by the host operating system and the user's execution environment.
 
-В этом релизе нет сетевого сервера и нет защиты от другого процесса, запущенного тем же OS-пользователем. `actor_id` в JSON — метка для аудита, не credential. Авторитетная actor identity берётся из OS execution context (UID на Linux, SID на Windows) на границе запуска CLI/API; запрос не может подменить её. Клиентский тип/идентификатор устанавливается launcher boundary, а не доверяется произвольному request field.
-
-Linux: каталог .todoing и его закрытые подкаталоги — 0700; DB, WAL/SHM, lock, backup, manifest и секретные файлы — 0600; создавать с umask 077; проверять владельца и запрещать symlink traversal. Windows: защищённый DACL только для SID текущего пользователя и SYSTEM; не наследовать доступ для Users/Authenticated Users/Everyone; применять к каталогу и наследуемым DB/WAL/SHM/backup файлам. Проверять reparse points и фактический DACL до открытия/создания хранилища. При невозможности установить или проверить ACL — fail closed, не открывать store.
-
-### 6.2 Матрица прав
-
-Роли определяются локальной конфигурацией, защищённой OS ACL; default для неизвестного клиента — deny.
-
-| Операция | Reader | Agent | Operator | Owner |
-|---|---:|---:|---:|---:|
-| Читать задачи/события/расписание/историю | Да | Да | Да | Да |
-| Создавать/изменять задачи и события | Нет | Да | Да | Да |
-| Архивировать/восстанавливать | Нет | Да | Да | Да |
-| Создавать/изменять серии и alarms | Нет | Да | Да | Да |
-| Выполнять tick и смотреть delivery history | Нет | Да | Да | Да |
-| Ручной retry failed delivery | Нет | Да | Да | Да |
-| Обновлять holiday dataset | Нет | Нет | Да | Да |
-| Настраивать sink/fallback/secret references | Нет | Нет | Нет | Да |
-| Добавлять executable/host allowlist и менять ACL/roles | Нет | Нет | Нет | Да |
-
-Agent может работать только в активном project scope. Привилегированные настройки отделены от обычного CRUD. Секретные значения никогда не возвращаются через обычный API; доступны только имена/статус secret references.
-
-### 6.3 Аудит
-
-Каждая мутация фиксирует OS actor key, client type, request ID, operation, target, timestamp, outcome, entity version и структурированный before/after diff. Событие аудита записывается в той же транзакции, что и изменение. Отказанные привилегированные операции также журналируются без секретов.
+All successful mutations retain the OS-derived actor key, client type, request ID, operation, target, timestamp and structured change details in the existing transactional operation history. Secret values are never returned by ordinary API responses.
 
 ## 7. Идемпотентность JSON API
 
