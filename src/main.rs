@@ -1129,7 +1129,7 @@ fn open_sqlite_context(
     root: &std::path::Path,
     _actor_raw: &str,
     json_output: bool,
-    required_operation: &str,
+    _required_operation: &str,
 ) -> SqliteContext {
     let store =
         SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
