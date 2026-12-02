@@ -2417,7 +2417,6 @@ fn api_atomic_claim_contract_schema_checksum() -> String {
     hex::encode(Sha256::digest(API_ATOMIC_CLAIM_CONTRACT_SCHEMA.as_bytes()))
 }
 
-
 #[cfg(test)]
 mod maintenance_recovery_tests {
     use super::*;
@@ -2466,12 +2465,8 @@ mod maintenance_recovery_tests {
 
         // Simulate process termination after the durable journal is written but
         // before the snapshot is installed or its idempotent response is stored.
-        recover_maintenance_journals(
-            &store.todoing_dir,
-            &store.database_path,
-            Some(&project_id),
-        )
-        .unwrap();
+        recover_maintenance_journals(&store.todoing_dir, &store.database_path, Some(&project_id))
+            .unwrap();
 
         assert!(destination_path.is_file());
         assert!(!stage_path.exists());
@@ -2513,9 +2508,12 @@ mod maintenance_recovery_tests {
                 "sha256": "0".repeat(64)
             }
         });
-        let transaction =
-            staged.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
-        context.persist_in_transaction(&transaction, &response).unwrap();
+        let transaction = staged
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        context
+            .persist_in_transaction(&transaction, &response)
+            .unwrap();
         transaction.commit().unwrap();
         drop(staged);
 
@@ -2532,19 +2530,22 @@ mod maintenance_recovery_tests {
         });
         // The exact response must match the response committed into the staged DB.
         let mut staged = connect(&stage_path).unwrap();
-        let transaction =
-            staged.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
-        transaction.execute(
-            "UPDATE api_requests SET response_json=?1
+        let transaction = staged
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        transaction
+            .execute(
+                "UPDATE api_requests SET response_json=?1
              WHERE project_id=?2 AND actor_id=?3 AND operation=?4 AND request_id=?5",
-            params![
-                serde_json::to_string(&response).unwrap(),
-                context.project_id,
-                context.actor_id,
-                context.operation,
-                context.request_id
-            ],
-        ).unwrap();
+                params![
+                    serde_json::to_string(&response).unwrap(),
+                    context.project_id,
+                    context.actor_id,
+                    context.operation,
+                    context.request_id
+                ],
+            )
+            .unwrap();
         transaction.commit().unwrap();
         drop(staged);
 
