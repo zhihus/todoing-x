@@ -140,6 +140,10 @@ def build_registry() -> dict[str, object]:
         if holidays is None:
             raise ValueError(f"{code}: missing Holidays element")
         rules = [parse_rule(child) for child in list(holidays)]
+        if code == "RU-KL":
+            for rule in rules:
+                if rule.get("name") == "День Республики":
+                    rule["name"] = "День Республики Калмыкия"
         if not rules:
             raise ValueError(f"{code}: expected at least one regional holiday rule")
         sources = []
