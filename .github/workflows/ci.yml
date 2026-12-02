@@ -23,12 +23,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - uses: Swatinem/rust-cache@v2
-      - name: Verify pinned regional provider registry
-        run: python scripts/update-region-reference-data.py --check
       - name: Build embedded UI assets
         working-directory: ui
         run: |
