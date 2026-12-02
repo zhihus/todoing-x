@@ -6,11 +6,38 @@ concurrency:
 
 on:
   push:
-    branches: [main, develop, 'feature/**']
+    branches: [main, develop]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 jobs:
+  # Draft PRs get compile/lint feedback without waiting for the full test matrix.
+  fast-check:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+      - name: Build embedded UI assets
+        working-directory: ui
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - run: cargo fmt --check
+      - run: cargo check --all-targets
+
   test:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,21 +60,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: cargo build --release
-      - name: Install binary into isolated directory
-        run: cargo install --path . --root target/install-check
-      - name: Smoke-test installed binary
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            target/install-check/bin/todoing.exe --help
-            target/install-check/bin/todoing.exe version
-          else
-            target/install-check/bin/todoing --help
-            target/install-check/bin/todoing version
-          fi
 
   release-packaging:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +97,7 @@ jobs:
           import hashlib
           import json
           import os
+          import subprocess
           import zipfile
           from pathlib import Path
 
