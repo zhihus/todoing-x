@@ -31,8 +31,6 @@ jobs:
           npm run build
       - run: cargo fmt --check
       - run: cargo check --all-targets
-      - run: cargo test --lib atomic_idempotency
-      - run: cargo test --lib every_idempotent_mutation_uses_an_atomic_transaction_boundary
 
   # Draft PRs run the focused region/holiday suites on both supported OSes.
   region-reference-tests:
@@ -66,6 +64,8 @@ jobs:
       - run: cargo test --lib region::tests
       - run: cargo test --lib region::persistence_tests
       - run: cargo test --lib holiday::tests
+      - run: cargo test --lib atomic_idempotency
+      - run: cargo test --lib every_idempotent_mutation_uses_an_atomic_transaction_boundary
 
   test:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
