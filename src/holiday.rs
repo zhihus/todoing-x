@@ -139,11 +139,11 @@ struct RussiaHolidayProvenance {
     format_version: u32,
     national_source: String,
     national_payload_json: String,
-    regional_source: String,
-    regional_source_commit: String,
-    #[serde(default)]
-    regional_rules_sha256: Option<String>,
-    subdivision_code: String,
+    regional_source: Option<String>,
+    regional_source_commit: Option<String>,
+    #[serde(default, alias = "regional_rules_sha256")]
+    calendar_snapshot_sha256: Option<String>,
+    subdivision_code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +157,42 @@ struct RussiaRegionalRegistry {
 struct RussiaRegionalSubdivision {
     subdivision_code: String,
     rules: Vec<RussiaRegionalRule>,
+}
+
+#[derive(Deserialize)]
+struct RussiaWorkingDaysRegistry {
+    format_version: u32,
+    workweek: String,
+    statutory_basis: RussiaStatutoryBasis,
+    years: Vec<RussiaWorkingYear>,
+}
+
+#[derive(Deserialize)]
+struct RussiaStatutoryBasis {
+    title: String,
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct RussiaWorkingYear {
+    year: i32,
+    decree: RussiaWorkingDecree,
+    transfers: Vec<RussiaDayTransfer>,
+}
+
+#[derive(Deserialize)]
+struct RussiaWorkingDecree {
+    number: u32,
+    date: String,
+    official_publication: String,
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct RussiaDayTransfer {
+    from: String,
+    to: String,
+    basis: String,
 }
 
 #[derive(Deserialize)]
@@ -511,8 +547,8 @@ fn parse_api_payload(
         coverage_end,
         holidays,
     };
-    if country_code == "RU" && let Some(subdivision) = subdivision_code {
-        augment_russian_regional_holidays(&mut dataset, subdivision)?;
+    if country_code == "RU" {
+        augment_russian_calendar(&mut dataset, subdivision_code)?;
     }
     validate_dataset(&dataset)?;
     Ok(dataset)
@@ -622,7 +658,6 @@ fn load_current_dataset(
     }
     let dataset: HolidayDataset = serde_json::from_slice(&bytes)
         .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
-    validate_dataset(&dataset).map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
     if dataset.dataset_version != pointer.dataset_version
         || dataset.country_code != country_code
         || dataset.subdivision_code.as_deref() != subdivision_code
@@ -633,34 +668,44 @@ fn load_current_dataset(
         ));
     }
 
-    // Migrate legacy Russian regional datasets offline. Their original Nager
-    // payload is retained in provenance, so current pinned regional rules can
-    // be reapplied without contacting the external API.
-    if dataset.source == RUSSIA_SOURCE_ID {
+    // Upgrade old Russian caches offline from their retained source payload.
+    // The target transfer schedule and (when selected) regional rules are
+    // reapplied; the old immutable version is intentionally preserved.
+    let legacy_national_payload = if dataset.country_code == "RU"
+        && dataset.source == SOURCE_ID
+        && subdivision_code.is_none()
+    {
+        Some(dataset.source_payload_json.clone())
+    } else if dataset.country_code == "RU" && dataset.source == RUSSIA_SOURCE_ID {
         let provenance: RussiaHolidayProvenance =
             serde_json::from_str(&dataset.source_payload_json)
                 .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
-        if provenance.format_version == 1 {
-            let upgraded = parse_api_payload(
-                provenance.national_payload_json.as_bytes(),
-                country_code,
-                subdivision_code,
-                year,
-            )
-            .map_err(|error| {
-                HolidayError::CacheCorrupt(format!(
-                    "legacy Russian holiday cache cannot be upgraded: {error}"
-                ))
-            })?;
-            install_dataset(root, upgraded.clone()).map_err(|error| {
-                HolidayError::CacheCorrupt(format!(
-                    "legacy Russian holiday cache upgrade failed: {error}"
-                ))
-            })?;
-            return Ok(upgraded);
-        }
+        (provenance.format_version < 3).then_some(provenance.national_payload_json)
+    } else {
+        None
+    };
+    if let Some(payload) = legacy_national_payload {
+        validate_legacy_russian_dataset(&dataset)?;
+        let upgraded = parse_api_payload(
+            payload.as_bytes(),
+            country_code,
+            subdivision_code,
+            year,
+        )
+        .map_err(|error| {
+            HolidayError::CacheCorrupt(format!(
+                "legacy Russian holiday cache cannot be upgraded: {error}"
+            ))
+        })?;
+        install_dataset(root, upgraded.clone()).map_err(|error| {
+            HolidayError::CacheCorrupt(format!(
+                "legacy Russian holiday cache upgrade failed: {error}"
+            ))
+        })?;
+        return Ok(upgraded);
     }
 
+    validate_dataset(&dataset).map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
     Ok(dataset)
 }
 
