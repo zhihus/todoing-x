@@ -1763,12 +1763,10 @@ fn concurrent_cli_ticks_plan_one_delivery_across_processes() {
     );
 
     let now = Utc::now();
-    let start_at = (now - ChronoDuration::minutes(30))
-        .to_rfc3339_opts(SecondsFormat::Micros, true);
-    let end_at = (now + ChronoDuration::minutes(30))
-        .to_rfc3339_opts(SecondsFormat::Micros, true);
-    let trigger_at = (now - ChronoDuration::seconds(60))
-        .to_rfc3339_opts(SecondsFormat::Micros, true);
+    let start_at = (now - ChronoDuration::minutes(30)).to_rfc3339_opts(SecondsFormat::Micros, true);
+    let end_at = (now + ChronoDuration::minutes(30)).to_rfc3339_opts(SecondsFormat::Micros, true);
+    let trigger_at =
+        (now - ChronoDuration::seconds(60)).to_rfc3339_opts(SecondsFormat::Micros, true);
 
     let event = serde_json::json!({
         "api_version": 1,
@@ -1851,8 +1849,7 @@ fn concurrent_cli_ticks_plan_one_delivery_across_processes() {
         "concurrent tick processes must create one logical delivery"
     );
 
-    let connection =
-        rusqlite::Connection::open(dir.path().join(".todoing/todoing.db")).unwrap();
+    let connection = rusqlite::Connection::open(dir.path().join(".todoing/todoing.db")).unwrap();
     let delivery_count: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM deliveries WHERE alarm_id=?1",
@@ -1879,5 +1876,8 @@ fn concurrent_cli_ticks_plan_one_delivery_across_processes() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(attempt_count, 0, "plan-only ticks must not dispatch deliveries");
+    assert_eq!(
+        attempt_count, 0,
+        "plan-only ticks must not dispatch deliveries"
+    );
 }
