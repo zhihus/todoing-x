@@ -4423,6 +4423,28 @@ mod tests {
     }
 
     #[test]
+    fn every_idempotent_mutation_uses_an_atomic_transaction_boundary() {
+        let mut idempotent = API_IDEMPOTENT_WRITE_OPERATIONS.to_vec();
+        let mut atomic = API_ATOMIC_WRITE_OPERATIONS.to_vec();
+        idempotent.sort_unstable();
+        atomic.sort_unstable();
+        assert_eq!(
+            idempotent, atomic,
+            "every mutating API operation must persist its claim and response atomically"
+        );
+        assert_eq!(
+            idempotent.len(),
+            idempotent.iter().copied().collect::<HashSet<_>>().len(),
+            "idempotent mutation registry contains duplicates"
+        );
+        assert_eq!(
+            atomic.len(),
+            atomic.iter().copied().collect::<HashSet<_>>().len(),
+            "atomic mutation registry contains duplicates"
+        );
+    }
+
+    #[test]
     fn per_operation_request_schemas_cover_the_complete_api_registry() {
         let schema: Value =
             serde_json::from_str(include_str!("../docs/api/v1/operations.schema.json")).unwrap();
