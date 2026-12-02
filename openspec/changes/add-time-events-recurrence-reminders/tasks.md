@@ -39,7 +39,7 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - [x] Add a legacy API v1 compatibility fixture covering the pre-existing store/task request envelope and response fields; the repository had no prior API contract fixture (the only existing fixture was unrelated Python index data).
 - [x] Add tests for OS-derived actor identity in API audit and idempotency; caller-supplied actor labels cannot change the identity scope.
 - [x] Add secret-redaction tests for command/webhook sink diagnostics; resolved environment/header secrets are not exposed.
-- [ ] Add Windows and Linux integration tests for process locking and scheduler behavior. Filesystem ACL/permission checks are out of scope.
+- [x] Add Windows and Linux integration tests for process locking and scheduler behavior. Filesystem ACL/permission checks are out of scope. The existing process-lock integration suite passed on Linux and Windows; the concurrent CLI `todoing tick` process test passed on both OSes in CI Run #1766.
 
 ### 2. Implementation
 
