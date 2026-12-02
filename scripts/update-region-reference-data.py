@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the pinned Nager.Date subdivision registry."""
+"""Regenerate and verify the pinned ISO 3166-2 and Nager.Date region registries."""
 
 from __future__ import annotations
 
@@ -15,8 +15,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REGION_DIR = ROOT / "data" / "region"
-ISO_PATH = REGION_DIR / "iso-3166-2.json"
-OUTPUT_PATH = REGION_DIR / "nager-subdivisions.json"
+ISO_OUTPUT_PATH = REGION_DIR / "iso-3166-2.json"
+NAGER_OUTPUT_PATH = REGION_DIR / "nager-subdivisions.json"
+
+ISO_SOURCE_URL = (
+    "https://sources.debian.org/data/main/i/iso-codes/4.20.1-1/data/iso_3166-2.json"
+)
+ISO_SOURCE_VERSION = "4.20.1"
+ISO_SOURCE_PACKAGE = "iso-codes 4.20.1-1"
+ISO_SOURCE_FILE_SIZE = 498028
+ISO_UPSTREAM = "https://salsa.debian.org/iso-codes-team/iso-codes"
 
 NAGER_COMMIT = "39f683017c3ed49783a84ff142877e49dd95801e"
 NAGER_API = "https://nagerholidays.com/api/v4/Holidays/{countryCode}/{year}"
@@ -52,6 +60,49 @@ ENTRY_RE = re.compile(
     r'\{\s*"([A-Z]{2}-[A-Z0-9]{1,3})"\s*,\s*"(?:\\.|[^"\\])*"\s*\}\s*,?'
 )
 COUNTRY_RE = re.compile(r":\s*base\s*\(\s*CountryCode\.([A-Z]{2})\s*\)")
+
+
+def fetch_bytes(url: str) -> bytes:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "todoing-region-reference-generator"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            return response.read()
+    except (OSError, urllib.error.URLError) as error:
+        raise RuntimeError(f"cannot fetch pinned source {url}: {error}") from error
+
+
+def build_iso_snapshot() -> dict[str, object]:
+    raw = fetch_bytes(ISO_SOURCE_URL)
+    if len(raw) != ISO_SOURCE_FILE_SIZE:
+        raise ValueError(
+            f"Debian ISO source size changed: expected {ISO_SOURCE_FILE_SIZE}, got {len(raw)}"
+        )
+    payload = json.loads(raw.decode("utf-8"))
+    records = payload.get("3166-2")
+    if not isinstance(records, list) or not records:
+        raise ValueError("Debian ISO source has no 3166-2 record list")
+
+    codes = [record.get("code") for record in records if isinstance(record, dict)]
+    if len(codes) != len(records) or any(not isinstance(code, str) for code in codes):
+        raise ValueError("Debian ISO source contains a malformed subdivision record")
+    if len(codes) != len(set(codes)):
+        raise ValueError("Debian ISO source contains duplicate subdivision codes")
+    if len(codes) != 5046:
+        raise ValueError(f"Debian ISO source code count changed: expected 5046, got {len(codes)}")
+
+    return {
+        "format_version": 1,
+        "source": "iso-codes",
+        "upstream": ISO_UPSTREAM,
+        "source_version": ISO_SOURCE_VERSION,
+        "source_package": ISO_SOURCE_PACKAGE,
+        "source_url": ISO_SOURCE_URL,
+        "source_file": "data/iso_3166-2.json",
+        "source_file_size_bytes": ISO_SOURCE_FILE_SIZE,
+        "codes": sorted(codes),
+    }
 
 
 def strip_comments(source: str) -> str:
@@ -151,16 +202,9 @@ def matching_brace(source: str, opening: int) -> int:
     raise ValueError("unbalanced C# braces")
 
 
-def fetch_source(path: str) -> str:
+def fetch_provider_source(path: str) -> str:
     url = f"https://raw.githubusercontent.com/nager/Nager.Date/{NAGER_COMMIT}/{path}"
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "todoing-region-reference-generator"}
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.read().decode("utf-8")
-    except (OSError, UnicodeDecodeError, urllib.error.URLError) as error:
-        raise RuntimeError(f"cannot fetch pinned source {path}: {error}") from error
+    return fetch_bytes(url).decode("utf-8")
 
 
 def parse_provider(path: str, source: str) -> dict[str, object]:
@@ -208,25 +252,15 @@ def parse_provider(path: str, source: str) -> dict[str, object]:
     }
 
 
-def build_registry() -> dict[str, object]:
-    iso_payload = json.loads(ISO_PATH.read_text(encoding="utf-8"))
-    iso_codes = iso_payload.get("codes")
-    if not isinstance(iso_codes, list) or not iso_codes:
-        raise ValueError(f"{ISO_PATH}: missing ISO code list")
-    if len(iso_codes) != len(set(iso_codes)):
-        raise ValueError(f"{ISO_PATH}: duplicate ISO subdivision codes")
-    iso_set = set(iso_codes)
-
+def build_nager_registry(iso_codes: set[str]) -> dict[str, object]:
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as executor:
-        sources = list(executor.map(fetch_source, PROVIDER_FILES))
+        sources = list(executor.map(fetch_provider_source, PROVIDER_FILES))
     providers = [
         parse_provider(path, source)
         for path, source in zip(PROVIDER_FILES, sources, strict=True)
     ]
 
-    all_codes = [
-        code for provider in providers for code in provider["subdivisions"]
-    ]
+    all_codes = [code for provider in providers for code in provider["subdivisions"]]
     if len(all_codes) != len(set(all_codes)):
         raise ValueError("Nager.Date provider sources contain duplicate subdivision codes")
 
@@ -242,7 +276,7 @@ def build_registry() -> dict[str, object]:
         }
         for provider in providers
         for code in provider["subdivisions"]
-        if code not in iso_set
+        if code not in iso_codes
     ]
 
     return {
@@ -255,39 +289,59 @@ def build_registry() -> dict[str, object]:
     }
 
 
+def serialized(payload: dict[str, object]) -> str:
+    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="verify the committed JSON")
-    mode.add_argument("--write", action="store_true", help="write the generated JSON")
+    mode.add_argument("--check", action="store_true", help="verify the committed JSON files")
+    mode.add_argument("--write", action="store_true", help="write the generated JSON files")
     args = parser.parse_args()
 
     try:
-        generated = json.dumps(build_registry(), ensure_ascii=False, indent=2) + "\n"
+        iso_snapshot = build_iso_snapshot()
+        nager_registry = build_nager_registry(set(iso_snapshot["codes"]))
+        generated = {
+            ISO_OUTPUT_PATH: serialized(iso_snapshot),
+            NAGER_OUTPUT_PATH: serialized(nager_registry),
+        }
+
         if args.write:
-            OUTPUT_PATH.write_text(generated, encoding="utf-8", newline="\n")
-            print(f"Updated {OUTPUT_PATH.relative_to(ROOT)}")
+            for path, content in generated.items():
+                path.write_text(content, encoding="utf-8", newline="\n")
+                print(f"Updated {path.relative_to(ROOT)}")
             return 0
 
-        current = OUTPUT_PATH.read_text(encoding="utf-8")
-        if current == generated:
-            print("PASS: Nager.Date subdivision registry matches pinned provider sources")
-            return 0
+        stale = False
+        for path, expected in generated.items():
+            current = path.read_text(encoding="utf-8")
+            if current == expected:
+                continue
+            stale = True
+            diff = difflib.unified_diff(
+                current.splitlines(),
+                expected.splitlines(),
+                fromfile=str(path.relative_to(ROOT)),
+                tofile="generated",
+                lineterm="",
+            )
+            print("\n".join(diff), file=sys.stderr)
 
-        diff = difflib.unified_diff(
-            current.splitlines(),
-            generated.splitlines(),
-            fromfile=str(OUTPUT_PATH.relative_to(ROOT)),
-            tofile="generated",
-            lineterm="",
-        )
-        print("\n".join(diff), file=sys.stderr)
+        if stale:
+            print(
+                "ERROR: region reference data is stale; run "
+                "python scripts/update-region-reference-data.py --write",
+                file=sys.stderr,
+            )
+            return 1
+
         print(
-            "ERROR: registry is stale; run "
-            "python scripts/update-region-reference-data.py --write",
-            file=sys.stderr,
+            "PASS: ISO 3166-2 snapshot and Nager.Date subdivision registry "
+            "match their pinned upstream sources"
         )
-        return 1
+        return 0
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
