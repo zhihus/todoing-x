@@ -6,7 +6,6 @@ pub mod holiday;
 pub mod identity;
 pub mod initialization;
 pub mod migration;
-pub mod identity;
 #[rustfmt::skip]
 pub mod recurrence;
 pub mod region;
