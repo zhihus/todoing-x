@@ -1129,7 +1129,6 @@ fn open_sqlite_context(
     root: &std::path::Path,
     _actor_raw: &str,
     json_output: bool,
-    _required_operation: &str,
 ) -> SqliteContext {
     let store =
         SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
@@ -1486,30 +1485,7 @@ fn run_sqlite(cli: Cli) {
         return;
     }
 
-    let required_operation = match cli.command.as_ref() {
-        Some(Commands::Ls(_))
-        | Some(Commands::See(_))
-        | Some(Commands::History(_))
-        | Some(Commands::Version(_))
-        | Some(Commands::Config)
-        | Some(Commands::Verify) => "task.list",
-        Some(Commands::Holidays(args))
-            if matches!(&args.command, HolidayCommands::Refresh { .. }) =>
-        {
-            "holidays.refresh"
-        }
-        Some(Commands::Holidays(_)) => "holidays.status",
-        Some(Commands::Region(args)) if matches!(&args.command, RegionCommands::Set { .. }) => {
-            "region.set"
-        }
-        Some(Commands::Region(_)) => "region.status",
-        Some(Commands::SnapshotRestore(_)) => "store.snapshot.restore",
-        Some(Commands::Snapshot(_)) => "store.snapshot",
-        Some(Commands::SnapshotVerify(_)) => "store.snapshot.verify",
-        Some(Commands::Hooks(_)) => "security.role.set",
-        _ => "task.create",
-    };
-    let context = open_sqlite_context(&root, &actor_raw, json_output, required_operation);
+    let context = open_sqlite_context(&root, &actor_raw, json_output);
     match cli.command {
         Some(Commands::Add(args)) => {
             let status_id = StatusId::new(args.status).unwrap_or_else(|error| {
