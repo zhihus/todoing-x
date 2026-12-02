@@ -37,7 +37,7 @@ Russia is handled separately using the Apache-2.0 Jollyday Russian calendar rule
 - Tatarstan (`RU-TA`) and Bashkortostan (`RU-BA`) are explicitly deferred: their permanent regional calendar also includes annually announced Islamic holidays, which are not yet calculated by this Rust provider.
 - The other 73 subjects are not marked as regionally covered. ISO membership alone is not proof of an applicable regional holiday calendar.
 
-The pinned Jollyday rules include fixed dates, weekend substitution, Radonitsa (Julian Orthodox Easter + 9 days) and the North Ossetian Djeorguyba rule. Tests pin known calculated dates for 2024–2026. The imported regional law references are carried over from Jollyday and have not yet been independently audited against each region's official publication portal.
+The pinned Jollyday rules include fixed dates, weekend substitution, Radonitsa (Julian Orthodox Easter + 9 days) and the North Ossetian Djeorguyba rule. Tests pin known calculated dates for 2024–2026. The imported regional law references are carried over from Jollyday and have not yet been independently audited against each region's official publication portal. **Known completeness gap: Kalmykia (`RU-KL`) currently embeds only 5 July and 28 December. Law No. 156-III-Z also establishes the annually announced non-working holidays Tsagan Sar, Buddha's birthday and Zul; these dates are not represented in the current rule snapshot. Until the annual decrees are incorporated and tested, `RU-KL` must not be described as a complete regional working-day calendar.**
 
 ### Russian five-day weekday calendar
 
