@@ -87,7 +87,8 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - In that run, the two then-existing generator checks passed on Ubuntu and Windows: `update-region-reference-data.py --check` and `update-russian-region-reference.py --check`. The Russian working-day generator was added later and has **not** been run.
 - The UTF-8 test fixture was corrected in `076b706`. Subsequent static changes added the Russian five-day transfer registry (2024–2027), Article 112's fixed 8 January holiday, engine-plus-data snapshot fingerprinting, and offline migration for legacy national/regional caches, including stale v4 snapshots.
 - New unrun Rust tests cover transfer-day inclusion, fail-closed behavior outside the pinned years, stale snapshot rejection and offline migration of legacy regional/national caches while retaining immutable history.
-- **Not tested on current code commit `39b1c2d`:** `cargo fmt --check`, Rust compilation, focused Rust tests, all three reference generator checks, Clippy, full Rust tests and the Linux/Windows matrix. No CI run exists for the current code. Do not mark the regional/calendar verification tasks complete until those checks pass.
+- GitHub Actions Run [#1781](https://github.com/zhihus/todoing-x/actions/runs/46952849739) started automatically for branch head `c12beca` after the branch update. At the last status check, `fast-check` was still installing the Rust toolchain; the focused Ubuntu/Windows region jobs were also in progress. No completed result was available.
+- **Not yet verified:** `cargo fmt --check`, Rust compilation, focused Rust tests, all three reference generator checks, Clippy, full Rust tests and the Linux/Windows matrix. I did not run tests manually; do not mark the regional/calendar verification tasks complete until the current run or a later run completes successfully.
 
 
 ### 3. Verification and completion
