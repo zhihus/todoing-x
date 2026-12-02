@@ -679,9 +679,6 @@ const API_OPERATIONS: &[&str] = &[
     "task.review.list",
 ];
 
-pub(crate) fn is_registered_operation(operation: &str) -> bool {
-    API_OPERATIONS.contains(&operation)
-}
 
 const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "store.snapshot",
