@@ -89,7 +89,7 @@ Task deletion MUST NOT be exposed as a physical-delete operation. Agents MUST us
 
 ### Requirement: Enforce project scope and operation permissions
 
-Machine clients MUST be restricted to the active project and the configured permissions of their authenticated actor. Ordinary task or schedule operations MUST NOT expose sink secrets or implicitly authorize external command execution, sink reconfiguration or other privileged settings changes. The actor permission matrix MUST be explicit and testable. Confirmation is not a blanket prerequisite: apply approved domain rules automatically when unambiguous; request user input only when the rules leave a material choice unresolved.
+Machine clients MUST be restricted to the active project. Ordinary task or schedule operations MUST NOT expose sink secrets or implicitly invoke external command execution. Application-managed actor roles and permission matrices are out of scope. Confirmation is not a blanket prerequisite: apply approved domain rules automatically when unambiguous; request user input only when the rules leave a material choice unresolved.
 
 #### Scenario: Agent attempts cross-project access
 
@@ -227,17 +227,6 @@ The API request's `actor_id` field MUST remain accepted for v1 wire compatibilit
 - **WHEN** two requests use the same request ID and payload but different caller-supplied actor_id labels under the same local OS principal
 - **THEN** the second request replays the original response
 - **AND** the operation history and idempotency ledger retain the OS-derived principal
-
-### Requirement: Enforce local project roles and fail closed
-
-The local project policy MUST assign Reader, Agent, Operator or Owner to an OS principal. Reader is read-only. Agent can perform ordinary task, calendar, recurrence and reminder operations. Operator additionally manages confirmed project region and holiday datasets. Owner manages store bootstrap/migration/snapshots and privileged sink/security/ACL policy. Unknown or unregistered operations MUST be denied; there MUST NOT be a default role grant for an unknown operation. Authorization denials MUST be appended to the private security audit with OS principal, client type, operation and timestamp.
-
-#### Scenario: Deny an unregistered operation
-
-- **WHEN** an authenticated OS principal invokes an operation absent from the explicit permission matrix
-- **THEN** Todoing denies the operation
-- **AND** appends the denial to the private security audit with principal, client type, operation and timestamp
-
 
 ### Requirement: Protect local project storage with OS permissions
 
