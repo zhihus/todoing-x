@@ -37,9 +37,9 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - [x] Publish operation-specific JSON API v1 response data schemas and link each operation request schema to its corresponding response contract. Added `operation-responses.schema.json` for all 62 operations, operation-name-to-`$ref` entries in the response registry, capability discovery and CI cross-registry validation.
 - [x] Add JSON API v1 schema/contract tests for every machine operation, `needs_input`, request idempotency, delivery history and manual retry. Added a 62-operation request-schema registry, top-level `needs_input` contract, OS-scoped idempotency tests and v16→v17 migration coverage; CI Run #46469554754 on commit `43f02e1` passed OpenSpec, JSON Schema, SQLite locking, Rust formatting, Clippy, full Linux/Windows tests, release packaging and installed-binary smoke tests.
 - [x] Add a legacy API v1 compatibility fixture covering the pre-existing store/task request envelope and response fields; the repository had no prior API contract fixture (the only existing fixture was unrelated Python index data).
-- [x] Add authorization, OS actor identity and ACL tests. Coverage includes unconfigured principal denial, Reader write denial, unknown-operation fail-closed, OS-derived audit identity, Unix private-store permissions and symlink rejection, and Windows SDDL validation.
-- [x] Add secret-redaction tests for API denial audit and sink diagnostics. API denial auditing excludes request payload/client actor labels; command/webhook sink diagnostics redact resolved environment/header secrets.
-- [ ] Add Windows and Linux integration tests for filesystem permissions, process locking and scheduler behavior.
+- [x] Add tests for OS-derived actor identity in API audit and idempotency; caller-supplied actor labels cannot change the identity scope.
+- [x] Add secret-redaction tests for command/webhook sink diagnostics; resolved environment/header secrets are not exposed.
+- [ ] Add Windows and Linux integration tests for process locking and scheduler behavior. Filesystem ACL/permission checks are out of scope.
 
 ### 2. Implementation
 
@@ -69,7 +69,7 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - [x] Implement explicit one-hop fallback outbox: immutable fallback snapshot, terminal-only enqueue, independent delivery/idempotency/attempt history, and recursion prevention. Covered by delivery-claim tests.
 - [x] Implement the `todoing.sink.v1` command/webhook adapters and their execution, network and secret-handling protections. Command execution is allow-listed and shell-free; webhook requests enforce HTTPS/host/IP restrictions, bounded timeouts and env-backed sensitive headers. Adapter diagnostics now redact resolved secrets.
 - [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
-- [x] Implement trusted local actor context, role permissions, OS ACL enforcement and mutation audit. API/CLI identity is derived from the OS principal; project roles and private-store ACL checks fail closed; denials and business mutations are audited.
+- [x] Derive CLI/API audit and idempotency identity from the OS principal. No application-managed roles, authorization matrix or filesystem ACL checks are implemented.
 - [x] Publish complete JSON API v1 request schemas for all 62 operations and linked operation-specific response-data schemas; validate both registries and their cross-reference mapping in CI.
 - [x] Implement API capability discovery, delivery history/manual retry and structured top-level `needs_input` responses with stable codes, context, options and `mutation_applied=false`.
 - [x] Implement OS-scoped request idempotency claims, UUIDv4/v7 validation, validation-claim release, replay and legacy-v16 key fencing.
