@@ -1,6 +1,6 @@
 ## 1. Contract and threat model
 
-- [ ] Confirm the local adapter authentication mechanism against the existing OS-derived API identity boundary.
+- [ ] Implement a project-scoped adapter credential: generate locally, persist only its hash, validate in constant time, revoke/rotate, and never expose it in logs or command-line arguments.
 - [ ] Define recipient identity, link-code expiry, unlink/recovery and provider uniqueness.
 - [ ] Define action-capability generation, storage, rotation and revocation.
 - [ ] Resolve complete semantics for task reminders versus event-only reminders.
