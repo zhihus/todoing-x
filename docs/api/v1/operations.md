@@ -9,7 +9,7 @@
 - Every request includes api_version, project_id, actor_id, operation, and args.
 - request_id is optional and is echoed unchanged when supplied.
 - project_id must match the current store metadata.
-- actor_id is required for reads and writes. It is attribution, not authentication.
+- actor_id is required for v1 envelope compatibility but does not select the audit/idempotency principal. Todoing derives the local process principal from the OS (effective UID on Unix-like systems; SID on Windows) and namespaces it by client type. The supplied actor_id is not remote-user authentication or application authorization.
 - Unknown operation names, unknown envelope properties, invalid types, and unsupported API versions are rejected.
 - Successful responses use the v1 success envelope. Failed operations use the v1 error envelope.
 - JSON responses, including errors, are written to stdout. Diagnostics are written to stderr.
