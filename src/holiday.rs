@@ -672,7 +672,10 @@ fn load_current_dataset(
     // The target transfer schedule and (when selected) regional rules are
     // reapplied; the old immutable version is intentionally preserved.
     let legacy_cache = dataset.country_code == "RU"
-        && (dataset.source == SOURCE_ID || dataset.source == RUSSIA_SOURCE_ID);
+        && (dataset.source == SOURCE_ID
+            || (dataset.source == RUSSIA_SOURCE_ID
+                && serde_json::from_str::<RussiaHolidayProvenance>(&dataset.source_payload_json)
+                    .is_ok_and(|provenance| provenance.format_version < 3)));
     if legacy_cache {
         let payload = validate_legacy_russian_dataset(&dataset)?;
         let upgraded = parse_api_payload(
@@ -942,7 +945,7 @@ fn russian_nonworking_weekdays(year: i32) -> Result<Vec<HolidayDate>, HolidayErr
     }
 
     let mut result = Vec::with_capacity(schedule.transfers.len());
-    let mut seen_targets = HashSet::new();
+    let mut seen_targets = std::collections::HashSet::new();
     for transfer in &schedule.transfers {
         let source_date = NaiveDate::parse_from_str(&transfer.from, "%Y-%m-%d")
             .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
@@ -1409,16 +1412,16 @@ mod tests {
     }
 
     #[test]
-    fn russian_dataset_version_tracks_the_embedded_rules_snapshot() {
+    fn russian_dataset_version_tracks_all_embedded_calendar_snapshots() {
         let dataset = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
         let provenance: RussiaHolidayProvenance =
             serde_json::from_str(&dataset.source_payload_json).unwrap();
-        let expected_rules_hash = russian_regional_rules_sha256();
+        let expected_snapshot_hash = russian_calendar_snapshot_sha256();
 
-        assert_eq!(provenance.format_version, 2);
+        assert_eq!(provenance.format_version, 3);
         assert_eq!(
-            provenance.regional_rules_sha256.as_deref(),
-            Some(expected_rules_hash.as_str())
+            provenance.calendar_snapshot_sha256.as_deref(),
+            Some(expected_snapshot_hash.as_str())
         );
         assert_eq!(
             dataset.dataset_version,
@@ -1427,11 +1430,11 @@ mod tests {
     }
 
     #[test]
-    fn russian_dataset_validation_rejects_a_stale_rules_snapshot_hash() {
+    fn russian_dataset_validation_rejects_a_stale_calendar_snapshot_hash() {
         let mut dataset = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
         let mut provenance: RussiaHolidayProvenance =
             serde_json::from_str(&dataset.source_payload_json).unwrap();
-        provenance.regional_rules_sha256 = Some("00".repeat(32));
+        provenance.calendar_snapshot_sha256 = Some("00".repeat(32));
         dataset.source_payload_json = serde_json::to_string(&provenance).unwrap();
         dataset.dataset_version =
             hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()));
@@ -1440,35 +1443,73 @@ mod tests {
     }
 
     #[test]
+    fn russian_national_calendar_includes_transfer_days_without_subdivision() {
+        let dataset = parse_api_payload(b"[]", "RU", None, 2026).unwrap();
+        for date in ["2026-01-09", "2026-03-09", "2026-05-11", "2026-12-31"] {
+            assert!(dataset.holidays.iter().any(|holiday| holiday.date == date));
+        }
+        assert_eq!(dataset.source, RUSSIA_SOURCE_ID);
+    }
+
+    #[test]
+    fn russian_transfer_schedules_cover_pinned_years_and_fail_closed_elsewhere() {
+        let expected = [
+            (2024, "2024-04-29"),
+            (2025, "2025-05-08"),
+            (2026, "2026-05-11"),
+            (2027, "2027-11-05"),
+        ];
+        for (year, date) in expected {
+            let dataset = parse_api_payload(b"[]", "RU", None, year).unwrap();
+            assert!(dataset.holidays.iter().any(|holiday| holiday.date == date));
+        }
+        assert_eq!(
+            parse_api_payload(b"[]", "RU", None, 2028).unwrap_err().code(),
+            "holiday.coverage_missing"
+        );
+    }
+
+    #[test]
     fn legacy_russian_cache_is_upgraded_offline_and_keeps_immutable_history() {
         let root = tempfile::tempdir().unwrap();
         let mut legacy = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
-        let mut provenance: RussiaHolidayProvenance =
+        let mut legacy_json: serde_json::Value =
             serde_json::from_str(&legacy.source_payload_json).unwrap();
-        provenance.format_version = 1;
-        provenance.regional_rules_sha256 = None;
-        legacy.source_payload_json = serde_json::to_string(&provenance).unwrap();
+        legacy_json["format_version"] = serde_json::json!(1);
+        legacy_json.as_object_mut().unwrap().remove("calendar_snapshot_sha256");
+        legacy.source_payload_json = legacy_json.to_string();
         legacy.dataset_version =
             hex::encode(Sha256::digest(legacy.source_payload_json.as_bytes()));
         let legacy_version = legacy.dataset_version.clone();
 
-        install_dataset(root.path(), legacy).unwrap();
         let directory = cache_directory(root.path(), "RU", Some("RU-CU"), 2026);
+        fs::create_dir_all(directory.join("versions")).unwrap();
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
         let legacy_path = directory
             .join("versions")
             .join(format!("{legacy_version}.json"));
-        assert!(legacy_path.is_file());
+        fs::write(&legacy_path, &legacy_bytes).unwrap();
+        let pointer = CurrentPointer {
+            format_version: 1,
+            dataset_version: legacy_version.clone(),
+            content_sha256: hex::encode(Sha256::digest(&legacy_bytes)),
+        };
+        fs::write(
+            directory.join("current.json"),
+            serde_json::to_vec(&pointer).unwrap(),
+        )
+        .unwrap();
 
         let upgraded =
             load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
         let upgraded_provenance: RussiaHolidayProvenance =
             serde_json::from_str(&upgraded.source_payload_json).unwrap();
 
-        assert_eq!(upgraded_provenance.format_version, 2);
-        let expected_rules_hash = russian_regional_rules_sha256();
+        assert_eq!(upgraded_provenance.format_version, 3);
+        let expected_snapshot_hash = russian_calendar_snapshot_sha256();
         assert_eq!(
-            upgraded_provenance.regional_rules_sha256.as_deref(),
-            Some(expected_rules_hash.as_str())
+            upgraded_provenance.calendar_snapshot_sha256.as_deref(),
+            Some(expected_snapshot_hash.as_str())
         );
         assert_ne!(upgraded.dataset_version, legacy_version);
         assert!(legacy_path.is_file());
