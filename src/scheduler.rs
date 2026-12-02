@@ -1,7 +1,7 @@
 use crate::sink::{SinkFailureClass, SinkOutcome, SinkRegistry, SinkRequest};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use todoing::{
     storage::{DeliveryFailureClassification, Store},
@@ -39,7 +39,6 @@ pub struct TickReport {
 
 
 const RECURRENCE_LOOKAHEAD_DAYS: i64 = 365;
-const RECURRENCE_EXPANSION_LIMIT: usize = 5000;
 
 fn scheduler_request_id() -> Result<String, String> {
     let mut bytes = [0_u8; 16];
