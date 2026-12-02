@@ -1,5 +1,5 @@
 use crate::sink::{SinkFailureClass, SinkOutcome, SinkRegistry, SinkRequest};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use std::{path::Path, time::Duration};
@@ -32,6 +32,102 @@ pub struct TickReport {
     pub permanent_failed: usize,
     pub stale_claims: usize,
     pub dispatch_deferred_no_sink_config: bool,
+    pub recurrence_series_processed: usize,
+    pub recurrence_occurrences_materialized: usize,
+    pub recurrence_expansion_needs_input: Vec<Value>,
+}
+
+
+const RECURRENCE_LOOKAHEAD_DAYS: i64 = 365;
+const RECURRENCE_EXPANSION_LIMIT: usize = 5000;
+
+fn scheduler_request_id() -> Result<String, String> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| format!("cannot create scheduler request ID: {error}"))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let value = hex::encode(bytes);
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &value[0..8], &value[8..12], &value[12..16], &value[16..20], &value[20..32]
+    ))
+}
+
+/// Materialize recurring occurrences through a rolling one-year window before
+/// the alarm planner runs. The recurrence rule itself may be finite or unbounded.
+fn materialize_recurrences(
+    store: &Store,
+    project_root: &Path,
+    window_start: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<(usize, usize, Vec<Value>), String> {
+    let window_end = now + ChronoDuration::days(RECURRENCE_LOOKAHEAD_DAYS);
+    let series = {
+        let connection = store.connection().map_err(|error| error.to_string())?;
+        let mut statement = connection
+            .prepare(
+                "SELECT series_id, timezone_id, all_day
+                 FROM recurrence_series
+                 WHERE segment_active = 1
+                 ORDER BY series_id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                ))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+
+    let mut processed = 0;
+    let mut materialized = 0;
+    let mut needs_input = Vec::new();
+    for (series_id, timezone_id, all_day) in series {
+        let (range_start, range_end) = if all_day {
+            let timezone = todoing::timezone::parse_timezone(&timezone_id)
+                .map_err(|error| format!("series {series_id} has invalid timezone: {error}"))?;
+            let start = window_start.with_timezone(&timezone).date_naive();
+            let end = window_end
+                .with_timezone(&timezone)
+                .date_naive()
+                .succ_opt()
+                .ok_or_else(|| format!("series {series_id} recurrence window is out of range"))?;
+            (start.to_string(), end.to_string())
+        } else {
+            (window_start.to_rfc3339(), window_end.to_rfc3339())
+        };
+        let request_id = scheduler_request_id()?;
+        let response = todoing::api::expand_series_for_scheduler(
+            project_root,
+            store.project_id().as_str(),
+            &request_id,
+            &series_id,
+            &range_start,
+            &range_end,
+        )
+        .map_err(|error| format!("cannot expand recurrence series {series_id}: {error}"))?;
+        if response.get("status").and_then(Value::as_str) == Some("needs_input") {
+            needs_input.push(json!({
+                "series_id": series_id,
+                "code": response.get("code").cloned().unwrap_or(Value::Null),
+                "message": response.get("message").cloned().unwrap_or(Value::Null),
+                "context": response.get("context").cloned().unwrap_or(Value::Null)
+            }));
+            continue;
+        }
+        processed += 1;
+        materialized += response
+            .get("materialized_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+    }
+    Ok((processed, materialized, needs_input))
 }
 
 pub fn run_tick(
@@ -62,6 +158,8 @@ pub fn run_tick(
     let window = store
         .prepare_scheduler_tick(now)
         .map_err(|error| error.to_string())?;
+    let (recurrence_series_processed, recurrence_occurrences_materialized, recurrence_expansion_needs_input) =
+        materialize_recurrences(store, project_root, window.window_start, now)?;
     let planned = store
         .plan_alarm_deliveries(now, &timezone_id)
         .map_err(|error| error.to_string())?;
@@ -79,6 +177,9 @@ pub fn run_tick(
         watermark_advanced: recovery.watermark_advanced,
         missed_recovered: recovery.missed,
         recovery_summaries_created: recovery.batches.len(),
+        recurrence_series_processed,
+        recurrence_occurrences_materialized,
+        recurrence_expansion_needs_input,
         ..TickReport::default()
     };
     if plan_only {
