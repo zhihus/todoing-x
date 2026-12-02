@@ -56,6 +56,18 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: Install binary into isolated directory
+        run: cargo install --path . --root target/install-check
+      - name: Smoke-test installed binary
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            target/install-check/bin/todoing.exe --help
+            target/install-check/bin/todoing.exe version
+          else
+            target/install-check/bin/todoing --help
+            target/install-check/bin/todoing version
+          fi
 
   release-packaging:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
@@ -93,7 +105,6 @@ jobs:
           import hashlib
           import json
           import os
-          import subprocess
           import zipfile
           from pathlib import Path
 
@@ -154,11 +165,7 @@ jobs:
               if manifest["source_commit"] not in version_txt or manifest["version"] not in version_txt:
                   raise SystemExit("Portable VERSION.txt provenance is incomplete")
 
-          for args in (["--help"], ["version"]):
-              result = subprocess.run([str(binary), *args], capture_output=True, text=True)
-              if result.returncode != 0:
-                  raise SystemExit(f"Release binary smoke test failed for {args}: {result.stderr}")
-          print(f"PASS: {manifest['version']} {platform}-{arch} release package and binary smoke tests verified")
+          print("PASS: release package verified")
           PY
 
       - name: Upload verified CI artifacts
