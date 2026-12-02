@@ -70,7 +70,8 @@ SQLite schema v4–v18, task temporal/calendar event API, IANA timezone initiali
 - [x] Implement `todoing tick`: atomic planning/claims, dispatch, recovery summaries, deduplication and retry. Recovery summary claims and attempts are durable; dispatch is outside transactions; retries preserve batch identity and idempotency key.
 - [x] Implement explicit one-hop fallback outbox: immutable fallback snapshot, terminal-only enqueue, independent delivery/idempotency/attempt history, and recursion prevention. Covered by delivery-claim tests.
 - [x] Implement the `todoing.sink.v1` command/webhook adapters and their execution, network and secret-handling protections. Command execution is allow-listed and shell-free; webhook requests enforce HTTPS/host/IP restrictions, bounded timeouts and env-backed sensitive headers. Adapter diagnostics now redact resolved secrets.
-- [ ] Implement acknowledgement, completion, snooze and skip actions with immutable audit history.
+- [ ] Implement acknowledgement, completion, snooze and user skip actions with immutable audit history.
+- [ ] Normalize busy-policy skip persistence: storage currently writes `cancelled` while delivery history projects `skipped`; preserve historical rows and make the lifecycle contract consistent.
 - [x] Derive CLI/API audit and idempotency identity from the OS principal. No application-managed roles, authorization matrix or filesystem ACL checks are implemented.
 - [x] Publish complete JSON API v1 request schemas for all 62 operations and linked operation-specific response-data schemas; validate both registries and their cross-reference mapping in CI.
 - [x] Implement API capability discovery, delivery history/manual retry and structured top-level `needs_input` responses with stable codes, context, options and `mutation_applied=false`.
