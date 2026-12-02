@@ -869,7 +869,8 @@ fn execute_with_authorization(
     root: &Path,
     skip_authorization: bool,
 ) -> Result<Value, ApiError> {
-    let _ = skip_authorization; // Scheduler compatibility; no in-app ACL or role checks.\n    if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
+    let _ = skip_authorization; // Scheduler compatibility; no in-app ACL or role checks.
+    if API_IDEMPOTENT_WRITE_OPERATIONS.contains(&request.operation.as_str())
         && !request
             .request_id
             .as_deref()
@@ -4630,45 +4631,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 1);
-    }
-
-    #[test]
-    fn api_denial_audit_excludes_untrusted_request_payload_and_actor_labels() {
-        let root = setup_project();
-        let principal = crate::security::current_os_principal().unwrap();
-        let policy = root.path().join(".todoing").join("security.toml");
-        fs::write(
-            &policy,
-            format!("[principals]\n\"{principal}\" = \"reader\"\n"),
-        )
-        .unwrap();
-
-        let mut denied = request(
-            "api-test-project",
-            "task.create",
-            json!({"title":"CANARY_REQUEST_SECRET"}),
-        );
-        denied.actor_id = "CANARY_ACTOR_SECRET".into();
-        let error = execute(denied, root.path()).unwrap_err();
-        assert_eq!(error.code, "auth.permission_denied");
-        assert!(!error.message.contains("CANARY_REQUEST_SECRET"));
-        assert!(!error.message.contains("CANARY_ACTOR_SECRET"));
-
-        let audit_path = root.path().join(".todoing").join("security-audit.jsonl");
-        let audit = fs::read_to_string(audit_path).unwrap();
-        assert!(audit.contains(&crate::identity::actor_key("api").unwrap()));
-        assert!(audit.contains("auth.permission_denied"));
-        assert!(!audit.contains("CANARY_REQUEST_SECRET"));
-        assert!(!audit.contains("CANARY_ACTOR_SECRET"));
-
-        let connection = Store::open(root.path(), None)
-            .unwrap()
-            .connection()
-            .unwrap();
-        let task_count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(task_count, 0);
     }
 
     #[test]
