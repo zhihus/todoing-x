@@ -1,6 +1,14 @@
 {
   "format_version": 1,
   "workweek": "monday_friday",
+  "fixed_public_holidays": [
+    {
+      "month": 1,
+      "day": 8,
+      "name": "Новогодние каникулы",
+      "basis": "labor_code_article_112"
+    }
+  ],
   "statutory_basis": {
     "title": "Трудовой кодекс Российской Федерации, статья 112",
     "url": "https://www.consultant.ru/document/Cons_doc_LAW_34683/98ef2900507766e70ff29c0b9d8e2353ea80a1cf/"

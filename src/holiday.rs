@@ -852,24 +852,30 @@ fn validate_legacy_russian_dataset(dataset: &HolidayDataset) -> Result<String, H
             let provenance: RussiaHolidayProvenance =
                 serde_json::from_str(&dataset.source_payload_json)
                     .map_err(|error| HolidayError::CacheCorrupt(error.to_string()))?;
-            let Some(subdivision) = dataset.subdivision_code.as_deref() else {
-                return Err(HolidayError::CacheCorrupt(
-                    "legacy Russian regional cache has no subdivision".into(),
-                ));
+            let regional_metadata_matches = match dataset.subdivision_code.as_deref() {
+                Some(subdivision) => {
+                    let registry = russian_regional_registry()?;
+                    provenance.regional_source.as_deref() == Some(RUSSIA_RULES_SOURCE)
+                        && provenance.regional_source_commit.as_deref()
+                            == Some(registry.source_commit.as_str())
+                        && provenance.subdivision_code.as_deref() == Some(subdivision)
+                }
+                None => {
+                    provenance.regional_source.is_none()
+                        && provenance.regional_source_commit.is_none()
+                        && provenance.subdivision_code.is_none()
+                }
             };
             if !matches!(provenance.format_version, 1 | 2 | 3)
                 || provenance.national_source != SOURCE_ID
-                || provenance.regional_source.as_deref() != Some(RUSSIA_RULES_SOURCE)
-                || provenance.regional_source_commit.as_deref()
-                    != Some(russian_regional_registry()?.source_commit.as_str())
-                || provenance.subdivision_code.as_deref() != Some(subdivision)
+                || !regional_metadata_matches
                 || serde_json::from_str::<Vec<ApiHoliday>>(
                     &provenance.national_payload_json,
                 )
                 .is_err()
             {
                 return Err(HolidayError::CacheCorrupt(
-                    "legacy Russian regional cache provenance is invalid".into(),
+                    "legacy Russian holiday cache provenance is invalid".into(),
                 ));
             }
             Ok(provenance.national_payload_json)
@@ -1596,6 +1602,40 @@ mod tests {
         fs::write(directory.join("current.json"), serde_json::to_vec(&pointer).unwrap()).unwrap();
 
         let refreshed = load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
+        assert_ne!(refreshed.dataset_version, stale_version);
+        assert!(refreshed.holidays.iter().any(|holiday| holiday.date == "2026-01-08"));
+        assert!(directory.join("versions").join(format!("{stale_version}.json")).is_file());
+    }
+
+    #[test]
+    fn stale_v3_russian_national_cache_is_rebuilt_offline() {
+        let root = tempfile::tempdir().unwrap();
+        let mut stale = parse_api_payload(b"[]", "RU", None, 2026).unwrap();
+        let mut provenance: RussiaHolidayProvenance =
+            serde_json::from_str(&stale.source_payload_json).unwrap();
+        provenance.format_version = 3;
+        provenance.calendar_snapshot_sha256 = Some("22".repeat(32));
+        stale.source_payload_json = serde_json::to_string(&provenance).unwrap();
+        stale.dataset_version =
+            hex::encode(Sha256::digest(stale.source_payload_json.as_bytes()));
+        let stale_version = stale.dataset_version.clone();
+
+        let directory = cache_directory(root.path(), "RU", None, 2026);
+        fs::create_dir_all(directory.join("versions")).unwrap();
+        let stale_bytes = serde_json::to_vec(&stale).unwrap();
+        fs::write(
+            directory.join("versions").join(format!("{stale_version}.json")),
+            &stale_bytes,
+        )
+        .unwrap();
+        let pointer = CurrentPointer {
+            format_version: 1,
+            dataset_version: stale_version.clone(),
+            content_sha256: hex::encode(Sha256::digest(&stale_bytes)),
+        };
+        fs::write(directory.join("current.json"), serde_json::to_vec(&pointer).unwrap()).unwrap();
+
+        let refreshed = load_current_dataset(root.path(), "RU", None, 2026).unwrap();
         assert_ne!(refreshed.dataset_version, stale_version);
         assert!(refreshed.holidays.iter().any(|holiday| holiday.date == "2026-01-08"));
         assert!(directory.join("versions").join(format!("{stale_version}.json")).is_file());
