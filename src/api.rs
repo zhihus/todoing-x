@@ -860,8 +860,8 @@ fn replay_completed_api_response(
         })
 }
 
-fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
-    if request.operation != "store.init" {
+fn execute(request: Request, root: &Path, skip_authorization: bool) -> Result<Value, ApiError> {
+    if !skip_authorization && request.operation != "store.init" {
         let secured = if request.operation == "store.migrate" {
             crate::security::prepare_project_store(root)
         } else {
@@ -4233,10 +4233,48 @@ pub fn run() {
 /// On success the body is the `data` field of the API response; a clarification
 /// response is returned at the top level. This lets the embedded UI server reuse
 /// the exact same business logic as the CLI without spawning a subprocess.
+/// Materialize one recurrence series from the trusted local scheduler.
+///
+/// This narrow entry point deliberately skips the external API authorization
+/// preflight: the scheduler already owns the opened project store. The normal
+/// API handler continues to enforce its full authorization path.
+#[doc(hidden)]
+pub fn expand_series_for_scheduler(
+    root: &Path,
+    project_id: &str,
+    request_id: &str,
+    series_id: &str,
+    range_start: &str,
+    range_end: &str,
+) -> Result<Value, String> {
+    let request = Request {
+        api_version: 1,
+        request_id: Some(request_id.to_owned()),
+        project_id: project_id.to_owned(),
+        actor_id: "scheduler".into(),
+        operation: "recurrence.series.expand".into(),
+        args: json!({
+            "series_id": series_id,
+            "range_start": range_start,
+            "range_end": range_end,
+            "max_results": 5000
+        }),
+        lock_token: None,
+    };
+    execute(request, root, true)
+        .map_err(|error| format!("{}: {}", error.code, error.message))
+}
+
+/// Execute a JSON API v1 request (the same format `todoing api` reads from
+/// stdin) and return the HTTP status code plus the response body.
+///
+/// On success the body is the `data` field of the API response; a clarification
+/// response is returned at the top level. This lets the embedded UI server reuse
+/// the exact same business logic as the CLI without spawning a subprocess.
 pub fn handle(input: &str, root: &Path) -> (u16, Value) {
     let parsed: Result<Request, _> = serde_json::from_str(input);
     let (request_id, result) = match parsed {
-        Ok(request) => (request.request_id.clone(), execute(request, root)),
+        Ok(request) => (request.request_id.clone(), execute(request, root, false)),
         Err(error) => (None, Err(invalid(format!("Invalid JSON request: {error}")))),
     };
     match result {
