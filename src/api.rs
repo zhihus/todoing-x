@@ -4983,6 +4983,19 @@ mod tests {
     }
 
     #[test]
+    fn atomic_idempotency_sql_handler_rejects_missing_context() {
+        let root = setup_project();
+        let store = Store::open(root.path(), None).unwrap();
+        let mut connection = store.connection().unwrap();
+        let transaction = connection.transaction().unwrap();
+
+        let error =
+            persist_api_response_in_transaction(&transaction, None, &json!({})).unwrap_err();
+
+        assert_eq!(error.code, "idempotency_context_missing");
+    }
+
+    #[test]
     fn atomic_idempotency_commit_failure_rolls_back_task_create() {
         let root = setup_project();
         let store = Store::open(root.path(), None).unwrap();
