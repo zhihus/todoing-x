@@ -106,6 +106,17 @@ struct NagerSubdivisionProvider {
     subdivisions: Vec<String>,
 }
 
+#[derive(serde::Deserialize)]
+struct RussianRegionalRegistry {
+    format_version: u32,
+    supported_subdivisions: Vec<RussianSupportedSubdivision>,
+}
+
+#[derive(serde::Deserialize)]
+struct RussianSupportedSubdivision {
+    subdivision_code: String,
+}
+
 fn iso_subdivision_codes() -> &'static HashSet<String> {
     static CODES: OnceLock<HashSet<String>> = OnceLock::new();
     CODES.get_or_init(|| {
@@ -138,6 +149,21 @@ fn nager_subdivision_codes() -> &'static HashSet<String> {
     })
 }
 
+fn russian_regional_subdivision_codes() -> &'static HashSet<String> {
+    static CODES: OnceLock<HashSet<String>> = OnceLock::new();
+    CODES.get_or_init(|| {
+        let registry: RussianRegionalRegistry =
+            serde_json::from_str(include_str!("../data/region/russia-regional-rules.json"))
+                .expect("embedded Russian regional rules must be valid JSON");
+        assert_eq!(registry.format_version, 1, "unsupported Russian regional rules format");
+        registry
+            .supported_subdivisions
+            .into_iter()
+            .map(|subdivision| subdivision.subdivision_code)
+            .collect()
+    })
+}
+
 /// Check the ISO 3166-2 syntax and country prefix without consulting the registry.
 pub fn has_iso_subdivision_code_format(country_code: &str, subdivision_code: &str) -> bool {
     let Some(suffix) = subdivision_code.strip_prefix(&format!("{country_code}-")) else {
@@ -159,6 +185,21 @@ pub fn is_iso_subdivision_code(country_code: &str, subdivision_code: &str) -> bo
 pub fn is_nager_subdivision_supported(country_code: &str, subdivision_code: &str) -> bool {
     is_iso_subdivision_code(country_code, subdivision_code)
         && nager_subdivision_codes().contains(subdivision_code)
+}
+
+/// Check support from any pinned regional calendar provider.
+pub fn is_calendar_subdivision_supported(country_code: &str, subdivision_code: &str) -> bool {
+    is_iso_subdivision_code(country_code, subdivision_code)
+        && (is_nager_subdivision_supported(country_code, subdivision_code)
+            || is_russian_regional_subdivision_supported(country_code, subdivision_code))
+}
+
+/// Check support from the pinned Jollyday-derived Russian regional rules.
+pub fn is_russian_regional_subdivision_supported(
+    country_code: &str,
+    subdivision_code: &str,
+) -> bool {
+    country_code == "RU" && russian_regional_subdivision_codes().contains(subdivision_code)
 }
 
 #[cfg(windows)]
@@ -283,8 +324,26 @@ mod tests {
         assert!(!is_nager_subdivision_supported("MZ", "MZ-CD"));
         assert!(!is_nager_subdivision_supported("KR", "KR-51"));
 
+        assert!(is_iso_subdivision_code("RU", "RU-CU"));
+        assert!(is_iso_subdivision_code("RU", "RU-AD"));
+        assert!(!is_nager_subdivision_supported("RU", "RU-CU"));
+        assert!(is_russian_regional_subdivision_supported("RU", "RU-CU"));
+        assert!(!is_russian_regional_subdivision_supported("RU", "RU-AD"));
+        assert!(!is_russian_regional_subdivision_supported("RU", "RU-TA"));
+        assert!(!is_russian_regional_subdivision_supported("RU", "RU-BA"));
+        assert!(is_calendar_subdivision_supported("RU", "RU-CU"));
+        assert!(!is_calendar_subdivision_supported("RU", "RU-TA"));
+
         assert_eq!(iso_subdivision_codes().len(), 5046);
         assert_eq!(nager_subdivision_codes().len(), 308);
+        assert_eq!(
+            iso_subdivision_codes()
+                .iter()
+                .filter(|code| code.starts_with("RU-"))
+                .count(),
+            83
+        );
+        assert_eq!(russian_regional_subdivision_codes().len(), 8);
     }
 
     #[test]
@@ -407,9 +466,9 @@ impl ProjectRegionConfig {
                     "invalid ISO 3166-2 subdivision code: {subdivision}"
                 ));
             }
-            if !is_nager_subdivision_supported(country, subdivision) {
+            if !is_calendar_subdivision_supported(country, subdivision) {
                 return Err(format!(
-                    "subdivision is not supported by the pinned Nager.Date provider registry: {subdivision}"
+                    "subdivision has no verified regional holiday provider coverage: {subdivision}"
                 ));
             }
         }
