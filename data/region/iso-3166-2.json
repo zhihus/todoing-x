@@ -2,9 +2,7 @@
   "format_version": 1,
   "source": "iso-codes",
   "upstream": "https://salsa.debian.org/iso-codes-team/iso-codes",
-  "mirror": "https://github.com/sailfishos-mirror/iso-codes",
   "source_version": "4.20.1",
-  "source_commit": "74623235ae99f6e835e1e465017ce4c544ae6b53",
   "source_file": "data/iso_3166-2.json",
   "codes": [
     "AD-02",
@@ -5053,5 +5051,8 @@
     "ZW-MS",
     "ZW-MV",
     "ZW-MW"
-  ]
+  ],
+  "source_package": "iso-codes 4.20.1-1",
+  "source_url": "https://sources.debian.org/src/iso-codes/4.20.1-1/data/iso_3166-2.json",
+  "source_file_size_bytes": 498028
 }
