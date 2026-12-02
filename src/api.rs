@@ -1342,7 +1342,7 @@ fn execute_once(request: Request, root: &Path) -> Result<Value, ApiError> {
                     "request_id_max_length": 128,
                     "actor_id_max_length": 128
                 },
-                "recurrence_grammar_version": "unversioned",
+                "recurrence_grammar_version": "1",
                 "project_timezone": timezone_status,
                 "holiday_coverage": holiday_coverage,
                 "sink_contract": {"version": 1, "status": "implemented"},
@@ -4350,6 +4350,7 @@ mod tests {
         assert_eq!(capabilities["schema_version"], 18);
         assert_eq!(capabilities["operation_schemas"]["version"], 1);
         assert_eq!(capabilities["response_schemas"]["version"], 1);
+        assert_eq!(capabilities["recurrence_grammar_version"], "1");
         assert_eq!(
             capabilities["response_schemas"]["index"],
             "docs/api/v1/operation-responses.schema.json"
