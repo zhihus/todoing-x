@@ -1,7 +1,7 @@
 # Технические контракты расписания и напоминаний
 
 **Дата:** 2026-11-30  
-**Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy, редактирование recurrence series и базовая persistence-модель recovery реализованы. Schema v10 добавляет lineage сегментов; schema v11 — activation state; schema v14 — missed-delivery audit, recipient-specific recovery outbox и журнал попыток. Recovery использует configurable misfire threshold, атомарно фиксирует missed rows, per-recipient summaries и watermark. Отправка и retry recovery summaries остаются открытыми. CI Run #1435 прошёл OpenSpec validation, formatting, Clippy, полный Rust test suite, SQLite locking и Linux/Windows release packaging/smoke tests.  
+**Статус:** IANA timezone detection/persistence, DST resolver, all-day recurrence, agenda/busy, редактирование recurrence series, scheduler tick, recovery summaries и retry реализованы. Schema v10 добавляет lineage сегментов; schema v11 — activation state; schema v14 — missed-delivery audit, recipient-specific recovery outbox и журнал попыток. Recovery использует configurable misfire threshold, атомарно фиксирует missed rows, per-recipient summaries и watermark. Текущие незакрытые пункты перечислены в OpenSpec checklist: пользовательские действия с напоминаниями и проверка календарных источников РФ.  
 **Изменение OpenSpec:** `add-time-events-recurrence-reminders`
 
 **API-контракт:** `docs/api/v1/recurrence-series-edit.md`
@@ -322,7 +322,7 @@ This section supersedes earlier implementation-status notes in this document. Ar
 - Multi-year windows require every year. The dataset version used by expansion is retained with the materialized occurrence.
 - For `COUNT`, holiday coverage starts at DTSTART because matching candidates before the requested query window consume the count.
 - A `needs_input` response releases the pending API idempotency reservation; the same request ID can be retried after the user installs the required local dataset.
-- **Not implemented:** automatic series expansion/materialization from `todoing tick`. Tick dispatches already-materialized occurrences only.
+- **Implemented:** `todoing tick` expands active recurrence series through a rolling 365-day window before alarm planning. `WEEKDAYS` expansion uses the local multi-year holiday loader and fails closed if any required year is missing.
 
 ### Busy delivery policies
 - `deliver_anyway` is the default.
@@ -341,6 +341,6 @@ The API `actor_id` remains accepted for v1 compatibility but is not an identity 
 ### Remaining implementation boundaries
 - Explicit one-hop fallback outbox acceptance tests are not complete; a schema shape or serialized fallback request alone is not proof of end-to-end enqueue/dispatch.
 - Acknowledgement, completion, snooze and user skip actions are not complete.
-- Tick does not yet materialize future recurrence windows.
+- Tick materializes active recurrence series through a rolling 365-day window before alarm planning; expansion is bounded and does not generate an infinite series.
 - All 35 SQL-backed mutating API operations use transaction-local response persistence: the request ledger, domain mutation and operation audit commit together; missing context fails closed. The two file-backed operations, snapshot and restore, use a durable maintenance journal and staged database with startup recovery. Failure-injection rollback tests cover TaskRepository, a direct SQL-handler and lock-service path. CI Run #1792 passed all four idempotency tests and the registry test on Linux and Windows.
 - Migration failure/restart/checksum-mismatch recovery and the official subdivision/holiday-coverage verification remain open.
