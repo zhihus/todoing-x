@@ -1,4 +1,4 @@
-use chrono::{Datelike, NaiveDate, Utc};
+use chrono::{Datelike, Duration as ChronoDuration, NaiveDate, Utc, Weekday};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,6 +12,8 @@ use tempfile::NamedTempFile;
 
 const API_BASE: &str = "https://nagerholidays.com/api/v4/Holidays";
 const SOURCE_ID: &str = "nager.date.community.api.v4";
+const RUSSIA_SOURCE_ID: &str = "nager.date.community.api.v4+jollyday.ru.regional.v1";
+const RUSSIA_RULES_SOURCE: &str = "focus-shift/jollyday";
 const MAX_RESPONSE_BYTES: u64 = 1_048_576;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -129,6 +131,50 @@ struct ApiHoliday {
     national_holiday: bool,
     subdivision_codes: Option<Vec<String>>,
     holiday_types: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RussiaHolidayProvenance {
+    format_version: u32,
+    national_source: String,
+    national_payload_json: String,
+    regional_source: String,
+    regional_source_commit: String,
+    subdivision_code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RussiaRegionalRegistry {
+    format_version: u32,
+    source_commit: String,
+    supported_subdivisions: Vec<RussiaRegionalSubdivision>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RussiaRegionalSubdivision {
+    subdivision_code: String,
+    rules: Vec<RussiaRegionalRule>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum RussiaRegionalRule {
+    Fixed {
+        month: u32,
+        day: u32,
+        name: String,
+        move_weekend_to_next_monday: bool,
+    },
+    OrthodoxEasterOffset {
+        days: i64,
+        name: String,
+    },
+    LastMondayBeforeNovember25 {
+        name: String,
+    },
 }
 
 impl HolidayDataset {
@@ -451,7 +497,7 @@ fn parse_api_payload(
     let dataset_version = hex::encode(Sha256::digest(payload));
     let coverage_start = format!("{year:04}-01-01");
     let coverage_end = format!("{year:04}-12-31");
-    let dataset = HolidayDataset {
+    let mut dataset = HolidayDataset {
         format_version: 1,
         source: SOURCE_ID.into(),
         country_code: country_code.into(),
@@ -465,6 +511,9 @@ fn parse_api_payload(
         coverage_end,
         holidays,
     };
+    if country_code == "RU" && let Some(subdivision) = subdivision_code {
+        augment_russian_regional_holidays(&mut dataset, subdivision)?;
+    }
     validate_dataset(&dataset)?;
     Ok(dataset)
 }
@@ -589,8 +638,8 @@ fn load_current_dataset(
 fn validate_dataset(dataset: &HolidayDataset) -> Result<(), HolidayError> {
     validate_region(&dataset.country_code, dataset.subdivision_code.as_deref())?;
     validate_year(dataset.year)?;
+    validate_dataset_source(dataset)?;
     if dataset.format_version != 1
-        || dataset.source != SOURCE_ID
         || !is_sha256(&dataset.dataset_version)
         || hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()))
             != dataset.dataset_version
@@ -623,6 +672,53 @@ fn validate_dataset(dataset: &HolidayDataset) -> Result<(), HolidayError> {
     Ok(())
 }
 
+fn validate_dataset_source(dataset: &HolidayDataset) -> Result<(), HolidayError> {
+    match dataset.source.as_str() {
+        SOURCE_ID => {
+            if dataset.country_code == "RU" && dataset.subdivision_code.is_some() {
+                return Err(HolidayError::InvalidDataset(
+                    "Russian regional dataset is missing its regional holiday rules".into(),
+                ));
+            }
+        }
+        RUSSIA_SOURCE_ID => {
+            let Some(subdivision) = dataset.subdivision_code.as_deref() else {
+                return Err(HolidayError::InvalidDataset(
+                    "Russian regional dataset has no subdivision code".into(),
+                ));
+            };
+            if dataset.country_code != "RU"
+                || !crate::region::is_russian_regional_subdivision_supported("RU", subdivision)
+            {
+                return Err(HolidayError::InvalidDataset(
+                    "Russian regional dataset has an unsupported region".into(),
+                ));
+            }
+            let provenance: RussiaHolidayProvenance =
+                serde_json::from_str(&dataset.source_payload_json)
+                    .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+            let registry = russian_regional_registry()?;
+            if provenance.format_version != 1
+                || provenance.national_source != SOURCE_ID
+                || provenance.regional_source != RUSSIA_RULES_SOURCE
+                || provenance.regional_source_commit != registry.source_commit
+                || provenance.subdivision_code != subdivision
+                || serde_json::from_str::<Vec<ApiHoliday>>(&provenance.national_payload_json).is_err()
+            {
+                return Err(HolidayError::InvalidDataset(
+                    "Russian regional dataset provenance is invalid".into(),
+                ));
+            }
+        }
+        _ => {
+            return Err(HolidayError::InvalidDataset(
+                "unknown holiday dataset source".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_region(country_code: &str, subdivision_code: Option<&str>) -> Result<(), HolidayError> {
     if !crate::region::is_iso_country_code(country_code) {
         return Err(HolidayError::InvalidDataset(
@@ -637,14 +733,130 @@ fn validate_region(country_code: &str, subdivision_code: Option<&str>) -> Result
         ));
     }
     if subdivision_code
-        .is_some_and(|code| !crate::region::is_nager_subdivision_supported(country_code, code))
+        .is_some_and(|code| !crate::region::is_calendar_subdivision_supported(country_code, code))
     {
         return Err(HolidayError::InvalidDataset(
-            "subdivision is not supported by the pinned Nager.Date provider registry".into(),
+            "subdivision has no verified regional holiday provider coverage".into(),
         ));
     }
     Ok(())
 }
+
+fn russian_regional_registry() -> Result<RussiaRegionalRegistry, HolidayError> {
+    let registry: RussiaRegionalRegistry =
+        serde_json::from_str(include_str!("../data/region/russia-regional-rules.json"))
+            .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+    if registry.format_version != 1 {
+        return Err(HolidayError::InvalidDataset(
+            "unsupported Russian regional rules format".into(),
+        ));
+    }
+    Ok(registry)
+}
+
+fn augment_russian_regional_holidays(
+    dataset: &mut HolidayDataset,
+    subdivision_code: &str,
+) -> Result<(), HolidayError> {
+    let registry = russian_regional_registry()?;
+    if !crate::region::is_russian_regional_subdivision_supported("RU", subdivision_code) {
+        return Err(HolidayError::InvalidDataset(
+            "Russian regional holiday rules are not available for this subdivision".into(),
+        ));
+    }
+    let subdivision = registry
+        .supported_subdivisions
+        .iter()
+        .find(|item| item.subdivision_code == subdivision_code)
+        .ok_or_else(|| {
+            HolidayError::InvalidDataset(
+                "Russian regional subdivision is absent from the embedded rules".into(),
+            )
+        })?;
+
+    for rule in &subdivision.rules {
+        let (date, name) = russian_regional_rule_date(dataset.year, rule)?;
+        dataset.holidays.push(HolidayDate {
+            date: date.format("%Y-%m-%d").to_string(),
+            name,
+        });
+    }
+    dataset.holidays.sort_by(|left, right| {
+        (&left.date, &left.name).cmp(&(&right.date, &right.name))
+    });
+    dataset.holidays.dedup_by(|left, right| left.date == right.date && left.name == right.name);
+
+    let provenance = RussiaHolidayProvenance {
+        format_version: 1,
+        national_source: SOURCE_ID.into(),
+        national_payload_json: dataset.source_payload_json.clone(),
+        regional_source: RUSSIA_RULES_SOURCE.into(),
+        regional_source_commit: registry.source_commit,
+        subdivision_code: subdivision_code.into(),
+    };
+    dataset.source_payload_json = serde_json::to_string(&provenance)
+        .map_err(|error| HolidayError::InvalidDataset(error.to_string()))?;
+    dataset.dataset_version = hex::encode(Sha256::digest(dataset.source_payload_json.as_bytes()));
+    dataset.source = RUSSIA_SOURCE_ID.into();
+    Ok(())
+}
+
+fn russian_regional_rule_date(
+    year: i32,
+    rule: &RussiaRegionalRule,
+) -> Result<(NaiveDate, String), HolidayError> {
+    match rule {
+        RussiaRegionalRule::Fixed {
+            month,
+            day,
+            name,
+            move_weekend_to_next_monday,
+        } => {
+            let date = NaiveDate::from_ymd_opt(year, *month, *day).ok_or_else(|| {
+                HolidayError::InvalidDataset("invalid fixed Russian regional holiday date".into())
+            })?;
+            let observed = if *move_weekend_to_next_monday {
+                match date.weekday() {
+                    Weekday::Saturday => date + ChronoDuration::days(2),
+                    Weekday::Sunday => date + ChronoDuration::days(1),
+                    _ => date,
+                }
+            } else {
+                date
+            };
+            Ok((observed, name.clone()))
+        }
+        RussiaRegionalRule::OrthodoxEasterOffset { days, name } => {
+            let easter = orthodox_easter_gregorian(year)?;
+            Ok((easter + ChronoDuration::days(*days), name.clone()))
+        }
+        RussiaRegionalRule::LastMondayBeforeNovember25 { name } => {
+            let mut date = NaiveDate::from_ymd_opt(year, 11, 24).ok_or_else(|| {
+                HolidayError::InvalidDataset("invalid Djeorguyba calendar date".into())
+            })?;
+            while date.weekday() != Weekday::Mon {
+                date -= ChronoDuration::days(1);
+            }
+            Ok((date, name.clone()))
+        }
+    }
+}
+
+fn orthodox_easter_gregorian(year: i32) -> Result<NaiveDate, HolidayError> {
+    let a = year % 4;
+    let b = year % 7;
+    let c = year % 19;
+    let d = (19 * c + 15) % 30;
+    let e = (2 * a + 4 * b - d + 34) % 7;
+    let month = ((d + e + 114) / 31) as u32;
+    let day = ((d + e + 114) % 31 + 1) as u32;
+    let julian_easter = NaiveDate::from_ymd_opt(year, month, day).ok_or_else(|| {
+        HolidayError::InvalidDataset("invalid Julian Orthodox Easter date".into())
+    })?;
+    let julian_to_gregorian_days = i64::from(year / 100 - year / 400 - 2);
+    Ok(julian_easter + ChronoDuration::days(julian_to_gregorian_days))
+}
+
 
 #[cfg(test)]
 pub(crate) fn install_test_dataset(
