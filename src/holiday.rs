@@ -1623,8 +1623,7 @@ mod tests {
         provenance.format_version = 3;
         provenance.calendar_snapshot_sha256 = Some("22".repeat(32));
         stale.source_payload_json = serde_json::to_string(&provenance).unwrap();
-        stale.dataset_version =
-            hex::encode(Sha256::digest(stale.source_payload_json.as_bytes()));
+        stale.dataset_version = hex::encode(Sha256::digest(stale.source_payload_json.as_bytes()));
         let stale_version = stale.dataset_version.clone();
 
         let directory = cache_directory(root.path(), "RU", None, 2026);
@@ -1640,7 +1639,11 @@ mod tests {
             dataset_version: stale_version.clone(),
             content_sha256: hex::encode(Sha256::digest(&stale_bytes)),
         };
-        fs::write(directory.join("current.json"), serde_json::to_vec(&pointer).unwrap()).unwrap();
+        fs::write(
+            directory.join("current.json"),
+            serde_json::to_vec(&pointer).unwrap(),
+        )
+        .unwrap();
 
         let refreshed = load_current_dataset(root.path(), "RU", None, 2026).unwrap();
         assert_ne!(refreshed.dataset_version, stale_version);
@@ -1674,7 +1677,11 @@ mod tests {
             dataset_version: version,
             content_sha256: hex::encode(Sha256::digest(&bytes)),
         };
-        fs::write(directory.join("current.json"), serde_json::to_vec(&pointer).unwrap()).unwrap();
+        fs::write(
+            directory.join("current.json"),
+            serde_json::to_vec(&pointer).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             load_current_dataset(root.path(), "RU", None, 2028)

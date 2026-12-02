@@ -83,12 +83,11 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 
 ### Current verification status — 2026-12-02
 
-- CI Run #1769 on commit `75d73f1` failed. `fast-check` stopped at `cargo fmt --check` because `src/holiday.rs` contained Cyrillic text in a Rust byte-string literal. Both focused Linux/Windows jobs also failed to compile at `cargo test --lib region::tests` for the same source error.
-- In that run, the two then-existing generator checks passed on Ubuntu and Windows: `update-region-reference-data.py --check` and `update-russian-region-reference.py --check`. The Russian working-day generator was added later and has **not** been run.
-- The UTF-8 test fixture was corrected in `076b706`. Subsequent static changes added the Russian five-day transfer registry (2024–2027), Article 112's fixed 8 January holiday, engine-plus-data snapshot fingerprinting, and offline migration for legacy national/regional caches, including stale v4 snapshots.
-- New unrun Rust tests cover transfer-day inclusion, fail-closed behavior outside the pinned years, stale snapshot rejection and offline migration of legacy regional/national caches while retaining immutable history.
-- GitHub Actions Run [#1781](https://github.com/zhihus/todoing-x/actions/runs/46952849739) started automatically for branch head `c12beca` after the branch update. At the last status check, `fast-check` was still installing the Rust toolchain; the focused Ubuntu/Windows region jobs were also in progress. No completed result was available.
-- **Not yet verified:** `cargo fmt --check`, Rust compilation, focused Rust tests, all three reference generator checks, Clippy, full Rust tests and the Linux/Windows matrix. I did not run tests manually; do not mark the regional/calendar verification tasks complete until the current run or a later run completes successfully.
+- CI Run [#1769](https://github.com/zhihus/todoing-x/actions/runs/46939751339) failed because Cyrillic text was embedded in a Rust byte-string literal. The fixture was corrected in `076b706`.
+- CI Runs [#1781](https://github.com/zhihus/todoing-x/actions/runs/46952849739) and [#1782](https://github.com/zhihus/todoing-x/actions/runs/46953412471) failed before Rust test steps. Both `fast-check` jobs stopped at `cargo fmt --check` due to formatting differences in `src/holiday.rs` and `src/region.rs`. Both Ubuntu and Windows region jobs passed the UI build and the two earlier reference checks (`update-region-reference-data.py --check`, `update-russian-region-reference.py --check`), then failed because `update-russian-working-days.py --check` found `russia-working-days.json` stale.
+- Static inspection found a duplicate trailing `fixed_public_holidays` key in that JSON file. The duplicate was removed and the JSON now structurally matches the generator's embedded manifest. Rust source formatting was manually adjusted to the Rustfmt diff from those runs.
+- The correction is committed as `8f476ed`; the follow-up formatting/documentation correction is committed with CI skipped by request. **No generator, cargo, Clippy, compilation or Rust test command has been run against the corrected head.** The previous CI failures are evidence for the blockers, not evidence that the fixes pass.
+- The focused `region::tests`, `region::persistence_tests` and `holiday::tests` steps did not execute in Runs #1781/#1782 because earlier steps failed. The complete Linux/Windows matrix, full Rust tests and Clippy remain unverified. Keep these OpenSpec tasks unchecked.
 
 
 ### 3. Verification and completion
