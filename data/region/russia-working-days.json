@@ -150,5 +150,13 @@
         }
       ]
     }
+  ],
+  "fixed_public_holidays": [
+    {
+      "month": 1,
+      "day": 8,
+      "name": "Новогодние каникулы",
+      "basis": "labor_code_article_112"
+    }
   ]
 }

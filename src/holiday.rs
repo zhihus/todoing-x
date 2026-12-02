@@ -167,7 +167,16 @@ struct RussiaWorkingDaysRegistry {
     format_version: u32,
     workweek: String,
     statutory_basis: RussiaStatutoryBasis,
+    fixed_public_holidays: Vec<RussiaFixedPublicHoliday>,
     years: Vec<RussiaWorkingYear>,
+}
+
+#[derive(Deserialize)]
+struct RussiaFixedPublicHoliday {
+    month: u32,
+    day: u32,
+    name: String,
+    basis: String,
 }
 
 #[derive(Deserialize)]
@@ -919,6 +928,18 @@ fn russian_working_days_registry() -> Result<RussiaWorkingDaysRegistry, HolidayE
             "unsupported Russian working-day transfer registry".into(),
         ));
     }
+    let mut fixed_dates = std::collections::HashSet::new();
+    for holiday in &registry.fixed_public_holidays {
+        if NaiveDate::from_ymd_opt(2024, holiday.month, holiday.day).is_none()
+            || holiday.name.trim().is_empty()
+            || holiday.basis != "labor_code_article_112"
+            || !fixed_dates.insert((holiday.month, holiday.day))
+        {
+            return Err(HolidayError::InvalidDataset(
+                "Russian statutory fixed holiday registry is invalid".into(),
+            ));
+        }
+    }
     Ok(registry)
 }
 
@@ -956,7 +977,20 @@ fn russian_nonworking_weekdays(year: i32) -> Result<Vec<HolidayDate>, HolidayErr
         ));
     }
 
-    let mut result = Vec::with_capacity(schedule.transfers.len());
+    let mut result = Vec::with_capacity(
+        schedule.transfers.len() + registry.fixed_public_holidays.len(),
+    );
+    for holiday in &registry.fixed_public_holidays {
+        let date = NaiveDate::from_ymd_opt(year, holiday.month, holiday.day).ok_or_else(|| {
+            HolidayError::InvalidDataset(
+                "Russian statutory fixed holiday is invalid for requested year".into(),
+            )
+        })?;
+        result.push(HolidayDate {
+            date: date.format("%Y-%m-%d").to_string(),
+            name: holiday.name.clone(),
+        });
+    }
     let mut seen_targets = std::collections::HashSet::new();
     for transfer in &schedule.transfers {
         let source_date = NaiveDate::parse_from_str(&transfer.from, "%Y-%m-%d")
@@ -1002,13 +1036,6 @@ fn augment_russian_calendar(
 ) -> Result<(), HolidayError> {
     let transfer_days = russian_nonworking_weekdays(dataset.year)?;
     dataset.holidays.extend(transfer_days);
-    // Article 112 lists 8 January as a New Year public holiday. The pinned
-    // Nager.Date Russia provider omits it, so retain it in the local calendar.
-    dataset.holidays.push(HolidayDate {
-        date: format!("{:04}-01-08", dataset.year),
-        name: "Новогодние каникулы".into(),
-    });
-
     let regional_registry = if let Some(subdivision) = subdivision_code {
         if !crate::region::is_russian_regional_subdivision_supported("RU", subdivision) {
             return Err(HolidayError::InvalidDataset(
@@ -1524,7 +1551,7 @@ mod tests {
         let upgraded_provenance: RussiaHolidayProvenance =
             serde_json::from_str(&upgraded.source_payload_json).unwrap();
 
-        assert_eq!(upgraded_provenance.format_version, 3);
+        assert_eq!(upgraded_provenance.format_version, 4);
         let expected_snapshot_hash = russian_calendar_snapshot_sha256();
         assert_eq!(
             upgraded_provenance.calendar_snapshot_sha256.as_deref(),
@@ -1538,6 +1565,40 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pointer.dataset_version, upgraded.dataset_version);
+    }
+
+    #[test]
+    fn stale_v3_russian_calendar_cache_is_rebuilt_from_retained_national_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let mut stale = parse_api_payload(b"[]", "RU", Some("RU-CU"), 2026).unwrap();
+        let mut provenance: RussiaHolidayProvenance =
+            serde_json::from_str(&stale.source_payload_json).unwrap();
+        provenance.format_version = 3;
+        provenance.calendar_snapshot_sha256 = Some("11".repeat(32));
+        stale.source_payload_json = serde_json::to_string(&provenance).unwrap();
+        stale.dataset_version =
+            hex::encode(Sha256::digest(stale.source_payload_json.as_bytes()));
+        let stale_version = stale.dataset_version.clone();
+
+        let directory = cache_directory(root.path(), "RU", Some("RU-CU"), 2026);
+        fs::create_dir_all(directory.join("versions")).unwrap();
+        let stale_bytes = serde_json::to_vec(&stale).unwrap();
+        fs::write(
+            directory.join("versions").join(format!("{stale_version}.json")),
+            &stale_bytes,
+        )
+        .unwrap();
+        let pointer = CurrentPointer {
+            format_version: 1,
+            dataset_version: stale_version.clone(),
+            content_sha256: hex::encode(Sha256::digest(&stale_bytes)),
+        };
+        fs::write(directory.join("current.json"), serde_json::to_vec(&pointer).unwrap()).unwrap();
+
+        let refreshed = load_current_dataset(root.path(), "RU", Some("RU-CU"), 2026).unwrap();
+        assert_ne!(refreshed.dataset_version, stale_version);
+        assert!(refreshed.holidays.iter().any(|holiday| holiday.date == "2026-01-08"));
+        assert!(directory.join("versions").join(format!("{stale_version}.json")).is_file());
     }
 
     #[test]

@@ -15,6 +15,14 @@ OUTPUT = ROOT / "data" / "region" / "russia-working-days.json"
 DATA = {
   "format_version": 1,
   "workweek": "monday_friday",
+  "fixed_public_holidays": [
+    {
+      "month": 1,
+      "day": 8,
+      "name": "Новогодние каникулы",
+      "basis": "labor_code_article_112"
+    }
+  ],
   "statutory_basis": {
     "title": "Трудовой кодекс Российской Федерации, статья 112",
     "url": "https://www.consultant.ru/document/Cons_doc_LAW_34683/98ef2900507766e70ff29c0b9d8e2353ea80a1cf/"
@@ -170,6 +178,16 @@ DATA = {
 def validate() -> None:
     if DATA["format_version"] != 1 or DATA["workweek"] != "monday_friday":
         raise SystemExit("unsupported Russian working-day registry format")
+    fixed_dates: set[tuple[int, int]] = set()
+    for holiday in DATA["fixed_public_holidays"]:
+        month, day = holiday["month"], holiday["day"]
+        date(2024, month, day)
+        if (month, day) in fixed_dates or not holiday["name"].strip():
+            raise SystemExit(f"invalid or duplicate fixed Russian public holiday: {holiday}")
+        if holiday["basis"] != "labor_code_article_112":
+            raise SystemExit(f"unknown fixed Russian holiday basis: {holiday['basis']}")
+        fixed_dates.add((month, day))
+
     seen_years: set[int] = set()
     for year_record in DATA["years"]:
         year = year_record["year"]
