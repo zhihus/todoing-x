@@ -86,7 +86,7 @@ SQLite schema v4–v17, task temporal/calendar event API, IANA timezone initiali
 - In that run, both reference-data generator checks passed on Ubuntu and Windows: `update-region-reference-data.py --check` and `update-russian-region-reference.py --check`.
 - The failing test literal was corrected in commit `076b706` by using a UTF-8 string and `.as_bytes()`.
 - Static follow-up commits `f0ee499` and `df3d163` added the embedded Russian rules JSON hash to cache provenance, kept legacy provenance readable, and added tests for version changes/stale hashes/backward compatibility.
-- **Not yet verified on current head `df3d163`:** `cargo fmt --check`, Rust compilation/tests (including the new cache-versioning tests), Clippy and the full Linux/Windows matrix. The later focused test steps were skipped after the compile failure. Do not mark the subdivision/provider-coverage task complete until focused Linux and Windows Rust tests pass on the current head.
+- **Not yet verified on current head `662dba7`:** `cargo fmt --check`, Rust compilation/tests (including the new cache-versioning tests), Clippy and the full Linux/Windows matrix. The later focused test steps were skipped after the compile failure. Do not mark the subdivision/provider-coverage task complete until focused Linux and Windows Rust tests pass on the current head.
 
 ### 3. Verification and completion
 
