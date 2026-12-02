@@ -601,4 +601,57 @@ mod tests {
         assert_eq!(repeated.recovery_summaries_created, 0);
         assert_eq!(repeated.missed_recovered, 0);
     }
+
+    #[test]
+    fn tick_materializes_unbounded_recurrence_before_planning_deliveries() {
+        let root = tempdir().unwrap();
+        let project_id = ProjectId::new("tick-recurrence-test").unwrap();
+        todoing::initialization::initialize(root.path(), Some(project_id.clone()), Some("UTC"))
+            .unwrap();
+        let store = Store::open(root.path(), Some(&project_id)).unwrap();
+        let connection = store.connection().unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events(event_id,title,timezone_id,start_at,end_at,status,created_at,updated_at)
+             VALUES ('event-recurring','Daily event','UTC','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z','active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO recurrence_series(
+                series_id,event_id,recurrence_rule,timezone_id,dtstart,occurrence_count,until_at,
+                created_at,updated_at,all_day,duration_seconds,duration_days,
+                monthly_missing_day_policy,leap_day_policy,segment_active
+             ) VALUES (
+                'series-daily','event-recurring','DAILY','UTC','2026-01-02T10:00:00',
+                NULL,NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',
+                0,3600,NULL,'skip','february_28',1
+             )",
+            [],
+        ).unwrap();
+        drop(connection);
+
+        let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let report = run_tick(
+            &store,
+            root.path(),
+            now,
+            10,
+            Duration::from_secs(120),
+            Duration::from_secs(600),
+            true,
+        ).unwrap();
+
+        assert_eq!(report.recurrence_series_processed, 1);
+        assert!(report.recurrence_occurrences_materialized >= 360);
+        let count: i64 = store.connection().unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM occurrences WHERE series_id='series-daily'",
+                [],
+                |row| row.get(0),
+            ).unwrap();
+        assert_eq!(count as usize, report.recurrence_occurrences_materialized);
+        assert!(report.recurrence_expansion_needs_input.is_empty());
+    }
+
 }
