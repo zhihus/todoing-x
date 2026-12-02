@@ -1143,6 +1143,80 @@ mod tests {
     }
 
     #[test]
+    fn russian_regional_rules_are_combined_with_national_holidays() {
+        let payload = br#"[
+          {"date":"2026-01-01","name":"Новый год","countryCode":"RU","nationalHoliday":true,"subdivisionCodes":null,"holidayTypes":["Public"]}
+        ]"#;
+
+        let chuvashia =
+            parse_api_payload(payload, "RU", Some("RU-CU"), 2026).unwrap();
+        assert_eq!(chuvashia.source, RUSSIA_SOURCE_ID);
+        assert!(chuvashia.holidays.iter().any(|holiday| {
+            holiday.date == "2026-01-01" && holiday.name == "Новый год"
+        }));
+        assert!(chuvashia.holidays.iter().any(|holiday| {
+            holiday.date == "2026-06-24" && holiday.name == "День Республики"
+        }));
+
+        let calendar = chuvashia.to_calendar().unwrap();
+        assert!(calendar.dates.contains(&NaiveDate::from_ymd_opt(2026, 6, 24).unwrap()));
+    }
+
+    #[test]
+    fn russian_regional_weekend_substitution_matches_pinned_rules() {
+        let payload = br#"[]"#;
+
+        let kalmykia =
+            parse_api_payload(payload, "RU", Some("RU-KL"), 2026).unwrap();
+        assert!(kalmykia.holidays.iter().any(|holiday| holiday.date == "2026-07-06"));
+        assert!(kalmykia.holidays.iter().any(|holiday| holiday.date == "2026-12-28"));
+
+        let belgorod =
+            parse_api_payload(payload, "RU", Some("RU-BEL"), 2026).unwrap();
+        assert!(belgorod.holidays.iter().any(|holiday| holiday.date == "2026-07-13"));
+    }
+
+    #[test]
+    fn russian_computed_regional_dates_match_jollyday_fixtures() {
+        let payload = br#"[]"#;
+        for (year, expected) in [
+            (2024, "2024-05-14"),
+            (2025, "2025-04-29"),
+            (2026, "2026-04-21"),
+        ] {
+            let krasnodar =
+                parse_api_payload(payload, "RU", Some("RU-KDA"), year).unwrap();
+            assert!(krasnodar.holidays.iter().any(|holiday| holiday.date == expected));
+        }
+
+        for (year, expected) in [
+            (2024, "2024-11-18"),
+            (2025, "2025-11-24"),
+            (2026, "2026-11-23"),
+        ] {
+            let north_ossetia =
+                parse_api_payload(payload, "RU", Some("RU-SE"), year).unwrap();
+            assert!(north_ossetia.holidays.iter().any(|holiday| holiday.date == expected));
+        }
+    }
+
+    #[test]
+    fn russian_regions_without_complete_verified_rules_are_rejected() {
+        assert_eq!(
+            parse_api_payload(b"[]", "RU", Some("RU-TA"), 2026)
+                .unwrap_err()
+                .code(),
+            "holiday.dataset_invalid"
+        );
+        assert_eq!(
+            parse_api_payload(b"[]", "RU", Some("RU-AD"), 2026)
+                .unwrap_err()
+                .code(),
+            "holiday.dataset_invalid"
+        );
+    }
+
+    #[test]
     fn rejects_iso_region_in_payload_when_not_in_pinned_nager_manifest() {
         let payload = PAYLOAD.replace("ES-MD", "ES-CE");
         assert_eq!(
