@@ -191,6 +191,7 @@ jobs:
         run: cargo test --manifest-path spikes/sqlite-locking/Cargo.toml
 
   openspec-validation:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
