@@ -2,130 +2,106 @@
 
 ## Purpose
 
-Use this template to record work that must be handled in the future but is unrelated to the
-current task and must not expand the current task's scope.
+Use this template to record separate future work discovered outside the current task. Recording an
+issue does not expand the current task and **does not authorize implementation**.
 
-Creating a Todoing task records the need to return to an issue. It **does not authorize execution**.
-The task remains in the project's configured intake state until the user explicitly approves it.
+The template applies to small, medium, large, and very large tasks. Every task body has exactly five
+top-level sections in the specified order. Do not rename, remove, reorder, or add sections.
 
-The template supports small, medium, large, and very large tasks. The same five sections are
-always required; the amount of detail depends on the task's size.
+## When to create a task
 
-## When to create a separate task
-
-Create a separate record when a discovered issue, improvement, or item of technical debt:
-
-- is outside the agreed result of the current task;
-- does not block safe execution of the current task or its mandatory acceptance criteria;
+Create a separate record when an issue, improvement, or technical-debt item:
+- is outside the agreed outcome of the current task;
+- does not block its safe execution or mandatory acceptance criteria;
 - requires a separate decision or dedicated effort;
-- must be retained for later consideration.
+- must not be forgotten.
 
-Do not defer as ordinary technical debt an issue that creates a safety/security threat, risks data
-loss, makes the primary scenario unusable, or causes a mandatory acceptance criterion to fail.
-Report such an issue as a blocker and request the user's decision.
+A security/safety threat, risk of data loss, unusable primary scenario, or failed mandatory
+acceptance criterion is not ordinary deferred debt. Report it as a blocker and request the user's
+decision.
 
 ## Authoring rules
 
-1. **Todoing title**: name one expected outcome concisely. Avoid vague titles such as "improve the
-   project" or "fix everything".
-2. **Task body**: contain exactly five top-level sections, in this order:
-   `ЗАДАЧА`, `ГРАНИЦЫ`, `КРИТЕРИИ ПРИЁМКИ`, `НЕ ВХОДИТ`, `ОТЧЁТ`.
-   Do not rename, remove, reorder, or add top-level sections.
-3. Fill every section. If something does not apply, write "Not applicable". If information is
-   unavailable, write "Unknown" or "Needs clarification". Do not leave sections blank or invent facts.
-4. Separate verified facts from assumptions. Mark assumptions explicitly as hypotheses. Where
-   possible, include reproduction steps, file paths, logs, links, or other evidence.
-5. Describe the required outcome; do not prescribe an implementation unless the solution is
-   already justified and agreed.
-6. Write acceptance criteria so a reviewer can determine PASS or FAIL objectively.
-7. Include only real constraints and dependencies. Do not create a Todoing dependency for a
+1. The Todoing title names one expected outcome. Avoid vague titles such as "improve the project"
+   or "fix everything".
+2. Fill all five sections. Use "Not applicable" when a field does not apply and "Unknown" or
+   "Needs clarification" when information is unavailable. Never leave a section blank or invent facts.
+3. Separate facts from hypotheses; label hypotheses. Where possible, include reproduction steps,
+   paths, logs, links, or other evidence.
+4. Describe the outcome, not an imposed implementation. Include a solution only when justified
+   and agreed.
+5. Acceptance criteria must produce an unambiguous PASS/FAIL. Include exact checks and expected
+   results when known.
+6. Include only real constraints and dependencies. Do not create a Todoing dependency for a
    merely topical relationship.
-8. Never include secrets, tokens, passwords, personal data, or confidential document contents.
-   Refer to a safe location if access to such data is necessary.
+7. Never include secrets, tokens, passwords, personal data, or confidential document contents.
 
-## Sizing and decomposition
+## Sizing
 
-- **Small task:** one concrete outcome. Keep every section concise; do not invent extra stages or
-  checks.
-- **Medium task:** one coherent outcome with several bounded changes. List them under
-  "ГРАНИЦЫ" and "КРИТЕРИИ ПРИЁМКИ".
-- **Large or very large task:** first determine whether the outcome is one indivisible unit of
-  acceptance.
-  - If it contains multiple independently acceptable outcomes, create a separate Todoing task for
-    each outcome. Add dependency edges only where one task genuinely cannot start before another.
-  - If it is one coherent outcome, keep one Todoing task and decompose execution into small,
-    verifiable stages in its associated specification/plan. Do not create a separate Todoing task
-    for every technical step.
-  - Never leave a huge task without decomposition and verifiable criteria. Agree the structure
-    with the user before authorizing execution.
-- If the scope cannot yet be determined, record the uncertainty. Do not present the task as
-  execution-ready.
+- **Small:** one concrete outcome; keep it concise and do not invent stages.
+- **Medium:** one coherent outcome; list bounded changes and checks.
+- **Large/very large:** if there are several independently acceptable outcomes, create a separate
+  Todoing task for each. Add dependencies only for genuine prerequisites. If the outcome is one
+  coherent unit, keep one Todoing task and decompose execution into small, verifiable stages in
+  its linked specification/plan. Do not create a Todoing task for every technical step.
+- Never leave a huge task without decomposition and verifiable criteria. If scope or size is
+  unknown, say so; do not present the task as execution-ready.
 
 ## Execution rules
 
-- Only one agreed task is executed at a time.
-- Before execution, the user defines and approves the expected outcome, boundaries, and acceptance
-  criteria.
-- The executor works only within the agreed boundaries. Autonomous scope expansion, reduction,
-  or redefinition is prohibited.
-- Newly discovered adjacent issues are recorded as separate Todoing tasks; they do not expand the
-  current task.
-- Accepted decisions are not revisited without new evidence.
-- The executor must not add unsolicited audits, refactoring, cosmetic fixes, optimization, or
-  optional checks.
+- Execute only one agreed task at a time.
+- Before work starts, the user approves the outcome, boundaries, and acceptance criteria.
+- The executor stays strictly within those boundaries. Scope changes require approval.
+- Record adjacent issues separately; never use them to expand the current task.
+- Do not revisit accepted decisions without new evidence.
+- Do not add unsolicited audits, refactoring, cosmetic fixes, optimization, or optional checks.
 - Change only what is necessary for the agreed outcome and its reliable operation.
-- Allow no more than two cycles of targeted corrections. If acceptance criteria still fail,
-  stop and report a blocker.
-- Technical debt does not automatically block an MVP. Add new mandatory MVP work only with the
-  user's approval.
-- Start the next task only after the current task is accepted or explicitly recorded as blocked.
+- Allow at most two cycles of targeted corrections. If criteria still fail, stop and report a blocker.
+- Technical debt does not automatically block an MVP. Add mandatory MVP work only with user approval.
+- Start the next task only after the current one is accepted or explicitly recorded as blocked.
 
-In Manifest and Manifest-connected projects, the initial task state is `backlog`. Only the user
-may authorize the `backlog → ready` transition. Creating a task, discussing it, or preparing a plan
-does not authorize execution. In other projects, use the configured intake state and approval policy.
+In Manifest, the initial state is `backlog`; only the user may authorize `backlog → ready`.
+Creating, discussing, or planning a task does not authorize execution. Other projects use their
+configured intake state and approval policy.
 
 ## Task body template
 
-Copy this block into the Todoing task body. Replace the prompts with verified information. Keep all
-five headings and their order.
+Copy this block into the Todoing task body. Replace prompts with facts. Keep the five headings
+and their order.
 
 ```text
 ЗАДАЧА:
-Ожидаемый результат: <the specific state or behavior that must be achieved>
-Причина регистрации: <what was discovered and why it is outside the current task>
+Ожидаемый результат: <the specific state/behavior to achieve>
+Причина регистрации: <what was found and why it is outside the current task>
 Контекст и доказательства: <facts, reproduction, paths, logs, links; label hypotheses>
-Масштаб и декомпозиция: <small / medium / large / very large; explain decomposition if needed>
+Масштаб и декомпозиция: <small / medium / large / very large; explain decomposition>
 
 ГРАНИЦЫ:
-Разрешённые изменения: <components, files, processes, or areas that may be changed>
-Ограничения: <what must be preserved, accepted decisions, mandatory conditions>
+Разрешённые изменения: <components, files, and areas allowed to change>
+Ограничения: <what to preserve, accepted decisions, and mandatory conditions>
 
 КРИТЕРИИ ПРИЁМКИ:
 1. <observable and verifiable outcome>
-2. <check or command and expected result, if applicable>
+2. <check/command and expected result, if applicable>
 3. <mandatory regression check, if applicable>
 
 НЕ ВХОДИТ:
-- <adjacent issues and work unrelated to the outcome>
-- <refactoring, cleanup, optimization, extra audits, and optional checks unless approved>
+- <adjacent issues and work outside the expected outcome>
+- <refactoring, cleanup, optimization, extra audits, and optional checks>
 - <other explicit exclusions>
 
 ОТЧЁТ:
-Filled in by the executor after completion. Before execution: Not filled in.
-After completion, record: changed files and outcome; checks performed and actual results; result
-for each acceptance criterion; side effects; commit/PR or result link; remaining issues (each as
-a separate task when needed).
+Filled in by the executor after completion. Before work starts: Not filled in.
+After completion: changed files and outcome; checks and actual results; PASS/FAIL for each
+criterion; side effects; commit/PR or result link; remaining issues (each as a separate task
+when needed).
 ```
 
-## Record readiness check
+## Save-time checklist
 
-Before saving the task, verify:
-
-- [ ] The title describes one expected outcome.
-- [ ] It is clear why the work is separate from the current task.
-- [ ] All five sections are present and filled in or explicitly marked not applicable/unknown.
-- [ ] Boundaries and exclusions do not contradict each other.
-- [ ] Acceptance criteria are objective and verifiable.
-- [ ] A decomposition approach is defined for large work.
-- [ ] The task contains no secrets or unnecessary personal data.
-- [ ] The task is saved in the intake state and is not treated as authorized for execution.
+- [ ] The title describes one outcome and the reason for a separate record is clear.
+- [ ] All five sections are filled in or marked not applicable/unknown.
+- [ ] Boundaries and exclusions do not conflict.
+- [ ] Criteria are objective; large work is decomposed.
+- [ ] No secrets or unnecessary personal data are included.
+- [ ] The task remains in the intake state and is not treated as authorized for execution.
