@@ -40,6 +40,11 @@ Migration preserves legacy source files and imports task IDs, content, statuses/
 
 ### Create and inspect
 
+When creating a task, use the five-section body template in
+`docs/task-template.ru.md` (authoritative Russian edition) or its English translation.
+The task title must describe one outcome. Creating a task is not approval to execute it:
+keep it in the project's configured intake state and follow the project's approval policy.
+
 ```bash
 todoing add "Set up CI pipeline"
 todoing add "Fix API bug" -s in_progress -l bug -b "Reproduce the failure."

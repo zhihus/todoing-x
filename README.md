@@ -53,6 +53,12 @@ Migration reads Markdown task files directly. It does not rebuild or rewrite `in
 
 If a custom `config.toml` exists, it is preserved and must define the four legacy statuses with the expected terminal outcome mappings. Invalid data or a configuration conflict aborts before database activation. The migration report records warnings and SHA-256 hashes of source files.
 
+## Task body template
+
+For consistent agent-created tasks, use the [Russian template](docs/task-template.ru.md) or
+[English translation](docs/task-template.en.md). The body is Markdown; the template does not
+change Todoing's task schema. Creating a task records work but does not authorize execution.
+
 ## CLI
 
 Before migration, the existing Markdown commands remain available. After migration, commands operate on SQLite:
