@@ -83,7 +83,7 @@ todoing verify
 todoing snapshot .todoing/snapshots/manual.db
 ```
 
-Statuses remain `todo`, `in_progress`, `done`, and `cancelled`. Custom status definitions are stored in `.todoing/config.toml`. `add` without `-s` uses the first enabled configured status; an unknown or disabled `-s` value is rejected with `invalid_status`. A cancellation always requires a non-empty `--reason` (or API `reason`) — including when `add` targets a cancelled-outcome status directly; the reason is recorded in the task history. The policy lives in the `[policy]` section (`require_cancel_reason = true` by default, `max_cancel_reason_len = 2000`).
+Statuses are user-configurable in `.todoing/config.toml`; `todoing status --help` derives "New status: ..." from the enabled configured statuses of the current project (the built-in `todo, in_progress, done, cancelled` list remains only as the fallback for legacy projects or unreadable configs). `add` without `-s` uses the first enabled configured status; an unknown or disabled `-s` value is rejected with `invalid_status` (exit 2), and a disallowed transition with `invalid_status_transition` (exit 4); both messages list the configured statuses. A cancellation always requires a non-empty `--reason` (or API `reason`) — including when `add` targets a cancelled-outcome status directly; the reason is recorded in the task history. The policy lives in the `[policy]` section (`require_cancel_reason = true` by default, `max_cancel_reason_len = 2000`).
 
 Physical deletion is disabled. The legacy `delete` command remains recognized but always rejects deletion; use `cancel` to record a terminal outcome while retaining task history.
 
@@ -99,13 +99,13 @@ Use `todoing ls --archived` to inspect the archive, `todoing archive <id>` to ar
 
 Task history records an actor. Set it globally with `--actor` or `TODOING_ACTOR_ID`; the default CLI actor is `cli-user`.
 
-Exclusive task locks use leases and fencing generations:
+Exclusive task locks use leases and fencing generations and gate writes only — reads (including `ls`, `see`, `history`, `version`, and `depends list`) are never blocked or filtered by a lock:
 
 ```bash
 todoing lock acquire 4
 ```
 
-The response contains a bearer `lock_token`. Store it in `TODOING_LOCK_TOKEN` for owner operations; do not pass it as a command-line argument or commit it to Git. Heartbeat, release, and recovery require the owner ID and fencing generation returned by acquire/recover.
+The response contains a bearer `lock_token`. Two credential channels are accepted for owner writes: the CLI reads `TODOING_LOCK_TOKEN`; `todoing api` accepts the top-level `lock_token` envelope field or `TODOING_LOCK_TOKEN`, with the envelope field winning (the embedded UI server never reads the environment). Do not pass the token as a command-line argument or commit it to Git. Owner ids are deterministic per OS user and project root, so a lock acquired via the CLI is recognised as self-held by the JSON API and vice versa. Heartbeat, release, and recovery require the owner ID and fencing generation returned by acquire/recover.
 
 ## JSON API
 

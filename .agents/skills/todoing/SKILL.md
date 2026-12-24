@@ -93,7 +93,7 @@ Dependencies are project-local. Todoing rejects self-dependencies and dependency
 todoing lock acquire 3
 ```
 
-The result includes an owner ID, secret lock token, and fencing generation. Keep the token secret and set TODOING_LOCK_TOKEN for owner operations; never put it in command-line arguments, task content, or Git. Heartbeat, release, and recovery require the owner ID and fencing generation. Non-owner reads and writes of a locked task are rejected; list/search omits locked tasks.
+The result includes an owner ID, secret lock token, and fencing generation. Keep the token secret and set TODOING_LOCK_TOKEN for owner operations; never put it in command-line arguments, task content, or Git. Heartbeat, release, and recovery require the owner ID and fencing generation. Locks gate writes only: writes to a locked task require the current owner's credential, while reads are never refused or filtered and list/search returns locked tasks with their fields.
 
 ## JSON interface
 

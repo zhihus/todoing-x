@@ -14,8 +14,8 @@
 - Successful responses use the v1 success envelope. Failed operations use the v1 error envelope.
 - JSON responses, including errors, are written to stdout. Diagnostics are written to stderr.
 - A non-zero process exit code accompanies an error response.
-- If a task has an active lock owned by another client, reads of that task are rejected. List/search operations omit locked tasks. Task-specific history, versions, dependencies, labels, commit references, external references, and Review history are also protected.
-- Task locks are opt-in. When a task has an active lock, every task-specific read or mutation is restricted to its owner; the owner supplies a valid token in the request envelope's lock_token field. When no active lock exists, operations do not require a token. The raw token is never accepted in command-line arguments.
+- Task locks protect writes only. Reads hold no invariant and are never refused or filtered by a lock: task.get, task.list/search (a locked task is returned with its fields and ID), task.version.list/get/compare, task.history.list, task.dependency.list, task.review.list, task.external-ref.list, and store operation history are always readable. A lock credential supplied to a read is ignored and cannot cause stale_lock or lock_expired.
+- Task locks are opt-in. When a task has an active lock, every write is restricted to the current lock owner's credential (fencing generation plus the SHA-256 token hash). The credential is supplied through the top-level lock_token request field or, for the `todoing api` stdin transport, the TODOING_LOCK_TOKEN environment variable; the explicit envelope field wins. The embedded UI server never reads the environment. When no active lock exists, writes do not require a token. The raw token is never accepted in command-line arguments or inside `args`.
 - Every successful task-state save creates a new immutable task version and a successful operation-history event in the same transaction.
 - A rejected task operation that reaches the application operation layer is recorded in operation history after the attempted mutation is rolled back. If the store cannot accept the rejection event, the response reports history_record_failed.
 - Lock acquisition/heartbeat/release/recovery and baseline approval append history events but do not create task versions unless task state also changes.
@@ -38,7 +38,7 @@ store.init creates a new project-local store only when no database exists. It va
 
 store.migrate is non-destructive. It refuses to overwrite an existing database. A dry run validates sources and reports expected actions without activating a database.
 
-store.snapshot uses SQLite Online Backup API. It is rejected while any task lock is active so a client cannot use a snapshot to bypass task read exclusion. The destination must not resolve to the active database path. Existing destination files are not overwritten unless overwrite=true. The snapshot is reopened and integrity-checked before success is returned.
+store.snapshot uses SQLite Online Backup API. It is rejected while any task lock is active. The destination must not resolve to the active database path. Existing destination files are not overwritten unless overwrite=true. The snapshot is reopened and integrity-checked before success is returned.
 
 store.snapshot.verify opens the supplied snapshot independently and checks project identity, the exact supported schema, SQLite integrity, foreign keys and SHA-256. Relative paths are resolved from the project root. When expected_sha256 is supplied, it must match the computed digest.
 
@@ -72,7 +72,7 @@ Optional:
 - reverse: boolean; default false. Default order is descending task ID; reverse=true is ascending.
 - archive_state: active (default), archived, or all.
 
-All locked tasks are omitted entirely from list/search results, including their IDs and fields. The lock owner reads its task through task.get with its token.
+Locks do not gate reads: a locked task is returned in list/search results with its fields and ID, like any other task.
 
 ### task.get
 
@@ -81,7 +81,7 @@ Required:
 
 Result: current task fields, labels, commit references, dependency IDs, active external references, current outcome, current version number, baseline version number if one exists, revision_count, and final_commit_sha.
 
-A locked task is readable only by its lock owner with a valid lock token. Archived tasks remain readable by ID when not locked, but are omitted from the default task.list result.
+A locked task is readable by any client; locks do not gate reads, and a lock credential supplied to task.get is ignored. Archived tasks remain readable by ID, but are omitted from the default task.list result.
 
 ### task.archive
 
@@ -192,7 +192,7 @@ Required:
 Optional:
 - include_removed: boolean, default false.
 
-Honors task read exclusion; when the task is locked, only its owner with a valid lock token may read. Returns references ordered by creation time. Removed references are included only when include_removed=true.
+Not gated by locks: references are returned regardless of the task's lock state, and a lock credential is ignored. Returns references ordered by creation time. Removed references are included only when include_removed=true.
 
 ### task.external-ref.remove
 
@@ -225,7 +225,7 @@ Optional:
 - before_record_id: pagination cursor; returns records with smaller IDs.
 - limit: positive integer; default 100.
 
-Requires read access under the task lock. Returns immutable review records newest-first, including record_id for pagination.
+Not gated by locks: review records are returned regardless of the task's lock state, and a lock credential is ignored. Returns immutable review records newest-first, including record_id for pagination.
 
 ### task.commit.finalize
 
@@ -260,7 +260,7 @@ Result: updated task and new version when an edge is removed. Removing a missing
 Required:
 - task_id.
 
-Returns dependency IDs and a parallel `states` array containing each dependency's status, outcome, archive state, and lock state. A dependency task locked by another client is represented without protected task fields; its status, outcome, and archive state are null and `locked` is true.
+Not gated by locks: the requested task is readable regardless of its lock state. Returns dependency IDs and a parallel `states` array in which each dependency reports its real status, outcome, and archive state plus `locked: true` when an active lock row exists for it, regardless of the caller's credential or lease expiry.
 
 ## 7. History and versions
 
@@ -318,7 +318,9 @@ Sets the user-approved baseline to an existing version belonging to that task. A
 Required:
 - task_id.
 
-The caller supplies actor_id in the envelope. Todoing generates an owner/session ID and a 256-bit random lock token. The token is returned once and must be kept secret by the client. Only its SHA-256 hash is stored.
+The caller supplies actor_id in the envelope. Todoing derives a deterministic owner/session ID per OS user and canonical project root (`session-<32 hex>`), identical in the CLI and the JSON API, so a lock acquired on one surface is recognised as self-held on the other. Todoing generates a 256-bit random lock token. The token is returned once and must be kept secret by the client. Only its SHA-256 hash is stored.
+
+Locks gate writes only. When a write reaches a task whose active lock is held by this same client (same derived owner ID) but no credential was supplied, the write is refused with the stable code `task_locked` and a message stating that this client holds the lock and the credential is missing, naming `TODOING_LOCK_TOKEN` (CLI) and the top-level `lock_token` request field (JSON API). A write from a different client without a valid credential is refused with `task_locked` and the message "Task is locked by another client"; a stale token returns `stale_lock` and an expired lease returns `lock_expired`.
 
 Returns owner_id, lock_token, fencing_generation, acquired_at, heartbeat_at, and expires_at.
 
@@ -330,7 +332,7 @@ Required:
 - task_id.
 - owner_id.
 - fencing_generation.
-- lock_token in the request envelope.
+- the lock credential: the top-level `lock_token` request field, or — for the `todoing api` stdin transport — the `TODOING_LOCK_TOKEN` environment variable when the envelope field is absent. The explicit envelope field wins.
 
 Renews the lease only if owner, token, generation, and lease state all match. An expired lease cannot be renewed.
 
@@ -342,7 +344,7 @@ Required:
 - task_id.
 - owner_id.
 - fencing_generation.
-- lock_token in the request envelope.
+- the lock credential, using the same channels and precedence as heartbeat.
 
 Releases only the current owner's lock. The lock row is retained with state=released so the fencing generation is never reset.
 
@@ -353,7 +355,7 @@ Returns released_at and fencing_generation.
 Required:
 - task_id.
 
-No lock token is accepted. Recovery succeeds only after lease expiry plus the configured recovery grace. Todoing creates a new owner/session ID and token, increments fencing_generation, and records the recovery event.
+No lock token is accepted: an explicit envelope `lock_token` is rejected, and `task.lock.acquire` and `task.lock.recover` ignore the `TODOING_LOCK_TOKEN` environment fallback (as do `store.init` and `store.migrate`). A `lock_token` inside `args` is rejected as an unknown field with a message explaining that it is a top-level request field or the `TODOING_LOCK_TOKEN` environment variable. Recovery succeeds only after lease expiry plus the configured recovery grace. Todoing creates a new owner/session ID and token, increments fencing_generation, and records the recovery event.
 
 Returns the new owner_id, lock_token, fencing_generation, and expires_at. There is no automatic takeover and no force-recovery operation in the MVP.
 

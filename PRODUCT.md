@@ -62,7 +62,7 @@ Manifest may consume Todoing through its public CLI/JSON contract and apply its 
 - Archiving is a separate operation, not a status and not an automatic consequence of completion or cancellation.
 - Archived tasks are removed from the active board/list but remain available in an archive view and retain their history and relationships.
 - Restoration from the archive is required.
-- Agents may read archived tasks when they are not locked.
+- Agents may read archived tasks; task locks gate writes only and never block or filter reads.
 - Automatic archival policies (age/active-task limits) are not part of the MVP and require explicit configuration and specification.
 
 ## 6. History and versions
@@ -77,7 +77,7 @@ Manifest may consume Todoing through its public CLI/JSON contract and apply its 
 ## 7. Locking and concurrency
 
 - A task can be exclusively locked for the full duration of an agent's work on it.
-- While a task is locked, other clients cannot perform task operations, including reads.
+- While a task is locked, other clients cannot mutate it; reads are never blocked or filtered by a lock. The owner's lock credential is required for writes.
 - The lock protocol includes acquisition, owner identity, heartbeat/lease renewal, release, and recovery after an abnormal process termination.
 - A configurable or well-defined timeout prevents abandoned locks from blocking work forever.
 - Concurrent operations must not allocate duplicate task IDs or overwrite one another silently.

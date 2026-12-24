@@ -17,7 +17,7 @@ Each project has its own `.todoing/todoing.db`; no central multi-project store.
 - Never initialize over legacy Markdown task data; use non-destructive migration.
 
 ## 3. JSON API v1
-One request per `todoing api` process. Required envelope: `api_version`, `project_id`, `actor_id`, `operation`, `args`; optional: `request_id`, `lock_token`.
+One request per `todoing api` process. Required envelope: `api_version`, `project_id`, `actor_id`, `operation`, `args`; optional: `request_id`, `lock_token`. The `todoing api` stdin transport also accepts the lock credential from the `TODOING_LOCK_TOKEN` environment variable; an explicit envelope `lock_token` wins. The embedded UI server never reads the environment.
 One JSON response goes to stdout; diagnostics to stderr. Supplied `request_id` is echoed. Errors have stable codes and non-zero exit codes.
 
 `actor_id` is history attribution, not authentication. The consumer owns identity/trust. Normative operations and schemas: `docs/api/v1/` and `../api/v1/operations.md`.
@@ -27,9 +27,9 @@ Definitions/transitions live in `.todoing/config.toml` (TOML v1). The project co
 Disabled statuses remain in history but cannot be newly selected. Outcome (`completed|cancelled`) is distinct from status. Consumer owns status mapping; Todoing must not infer it from names/labels.
 
 ## 5. Exclusive locks
-For an exclusive agent session: acquire → retain owner ID/token/fencing generation → pass `lock_token` in API envelope → heartbeat → release.
-- Token is returned once; only its SHA-256 is stored. Keep it secret; never put it in task content, logs, CLI args or Git. CLI reads `TODOING_LOCK_TOKEN`.
-- While locked, task-scoped reads/writes (including history, versions, refs and Reviews) require the owner token; non-owners are rejected without protected data. `task.list/search` omit locked tasks.
+For an exclusive agent session: acquire → retain owner ID/token/fencing generation → pass the credential (top-level `lock_token` envelope field or `TODOING_LOCK_TOKEN` for `todoing api`) → heartbeat → release.
+- Token is returned once; only its SHA-256 is stored. Keep it secret; never put it in task content, logs, CLI args or Git. Owner ids are deterministic per OS user and project root and identical across the CLI and JSON API, so a lock acquired on one surface is recognised as self-held on the other; a self-held lock without its credential is refused with `task_locked` and a message naming `TODOING_LOCK_TOKEN` (CLI) and the top-level `lock_token` field (JSON API).
+- Locks gate writes only. While locked, task mutations require the owner credential; foreign/no credential → `task_locked`, stale token → `stale_lock`, expired lease → `lock_expired`. Reads are never refused or filtered by a lock: `task.get`, list/search (locked tasks are returned with their fields and ID), history, versions, dependencies, refs and Reviews stay readable; `task.dependency.list` reports each dependency's real status plus `locked: true`. A credential supplied to a read is ignored.
 - Expiry does not transfer ownership automatically. Recovery is explicit; fencing blocks former owners.
 - Actor ID is attribution only. Consumer protects credentials and controls which process may act as owner.
 

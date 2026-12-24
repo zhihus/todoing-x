@@ -218,9 +218,7 @@ No partial task/version/history state may be visible.
 
 ### Read operation
 
-Use one read transaction. Check lock ownership and retrieve task data within the same transaction. A non-owner cannot read the task, versions, history, labels, commit references, or task-specific metadata while its lock is active.
-
-List/search operations MUST omit all locked tasks; they must not return locked task IDs or fields. The lock owner reads its task through a direct get with a valid token. A non-owner direct read by ID returns task_locked without task content.
+Use one read transaction. Reads hold no lock invariant: task data, versions, history, labels, commit references, dependencies, external references, and Review history are returned regardless of any active lock, and list/search operations return locked tasks with their IDs and fields. A lock credential supplied to a read is ignored and cannot produce a lock error.
 
 ### Lock acquisition
 
@@ -256,7 +254,8 @@ The lock record uses UTC epoch milliseconds for acquisition, heartbeat, and expi
 - A 256-bit cryptographically random token is returned once on acquisition.
 - Only a SHA-256 hash of the token is stored.
 - The raw token MUST NOT appear in command-line arguments, logs, or task/history data.
-- CLI clients pass it through TODOING_LOCK_TOKEN; JSON API clients include it in the request body.
+- Credential channels for writes: CLI clients pass it through TODOING_LOCK_TOKEN; `todoing api` clients supply the top-level `lock_token` envelope field or rely on TODOING_LOCK_TOKEN, with the explicit envelope field winning. The embedded UI server never reads the environment. `task.lock.acquire`, `task.lock.recover`, `store.init`, and `store.migrate` reject an explicit envelope `lock_token` and ignore the environment fallback.
+- The lock owner id is deterministic per OS user and canonical project root and identical in the CLI and the JSON API, so a lock acquired on one surface is recognised as self-held on the other. The owner id is not a secret; the token remains the credential.
 - The fencing generation increments on every new acquisition after expiry/recovery.
 
 ### Operations
@@ -267,7 +266,7 @@ The lock record uses UTC epoch milliseconds for acquisition, heartbeat, and expi
 - recover: succeeds only after lease expiry plus recovery grace; atomically replaces owner, increments fencing generation, and records recovery.
 - No automatic takeover and no force-unlock command in the MVP.
 
-Every read and mutation path must enforce the lock. There is no bypass for human CLI commands. The lock owner can read and mutate its task; other clients cannot read task content. The list command hides tasks locked by another client.
+Every mutation path must enforce the lock; there is no bypass for human CLI commands. Reads are never gated: any client can read a locked task and its related data, and lists include locked tasks. When the write reaches a task whose active lock is held by this same client but the credential is missing, the refusal uses the stable code `task_locked` with a message naming TODOING_LOCK_TOKEN (CLI) and the top-level `lock_token` field (JSON API); a different client gets "Task is locked by another client".
 
 ## 8. Actor identity
 
@@ -307,7 +306,7 @@ The API is a one-request-per-process interface. The todoing api command reads on
 - actor_id is required.
 - operation is a stable operation identifier.
 - args is operation-specific and validated strictly.
-- lock_token is supplied only for operations on a locked task.
+- lock_token is supplied only for writes on a locked task; reads ignore it. The `todoing api` stdin transport may take it from TODOING_LOCK_TOKEN instead, with the envelope field winning; a lock_token inside `args` is rejected.
 
 ### Success response
 
@@ -415,7 +414,7 @@ On any failure before activation, the staging database is not made active and th
 
 ## 11. Backup snapshot
 
-Todoing exposes store.snapshot using SQLite's Online Backup API through rusqlite's backup support. It creates a consistent standalone database snapshot and is rejected while any task lock is active, preventing backup from bypassing task read exclusion. It does not choose destination, retention, or remote replication; those remain Manifest/project responsibilities.
+Todoing exposes store.snapshot using SQLite's Online Backup API through rusqlite's backup support. It creates a consistent standalone database snapshot and is rejected while any task lock is active. It does not choose destination, retention, or remote replication; those remain Manifest/project responsibilities.
 
 A snapshot is reported successful only after the destination database is reopened and passes integrity verification. Raw copying of a live database file is prohibited as a supported backup method.
 

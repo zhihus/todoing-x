@@ -67,12 +67,12 @@ were created.
 - **WHEN** a client supplies an unknown reference ID
 - **THEN** the operation is rejected with external_ref_not_found
 
-### Requirement: Enforce lock read exclusion
+### Requirement: Gate reference writes by lock ownership only
 
-External-reference reads and writes MUST obey task lock ownership. A non-owner MUST
-NOT receive reference contents for a locked task.
+External-reference writes MUST obey task lock ownership. Reads MUST NOT be gated by
+task locks: any client MAY read a locked task's references.
 
-#### Scenario: Read references for a foreign-locked task
+#### Scenario: Read references for a locked task
 
 - **WHEN** a client without the valid lock token requests a locked task's references
-- **THEN** the request is rejected without disclosing reference data
+- **THEN** the request succeeds with the reference data

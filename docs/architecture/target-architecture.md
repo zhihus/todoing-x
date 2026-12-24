@@ -14,7 +14,7 @@ The target architecture must provide:
 - Reliable transactional task state, immutable versions, and append-only operation history.
 - Configurable project workflow statuses and transitions.
 - Task dependencies with cycle prevention.
-- Exclusive work-session locks, including read exclusion for non-owners.
+- Exclusive work-session locks that gate writes; reads are never blocked or filtered.
 - A stable, versioned JSON interface for automation.
 - Safe migration from the existing Markdown/YAML task store.
 - Windows and Unix-like support without a database server.
@@ -199,13 +199,13 @@ The EXCLUSIVE transaction briefly blocks database readers globally, not just rea
 
 ### 5.3 Reads and mutations
 
-Every task read must check the lock record and ownership in the same read transaction as the task query. Every mutation must check ownership and fencing generation in the same write transaction as the mutation. List/search operations omit all locked tasks; the owner reads its task through a direct get with a valid token. Direct reads by non-owners return a lock conflict without task content.
+Every mutation must check ownership and fencing generation in the same write transaction as the mutation. Reads hold no lock invariant: list/search operations return locked tasks with their IDs and fields, and direct reads succeed regardless of the lock.
 
 - No active lock: normal client access is permitted.
-- Active lock owned by this client: access is permitted with the valid token.
-- Active lock owned by another client: reads and writes are rejected with a stable lock-conflict error.
-- Expired lock: non-owner access remains rejected until explicit recovery completes; expiry must not silently grant ownership.
-- Stale owner: any command with an old fencing generation is rejected, even if the old process resumes.
+- Active lock owned by this client: writes are permitted with the valid credential; a missing credential is refused with `task_locked` and a message naming the credential channels.
+- Active lock owned by another client: writes are rejected with a stable lock-conflict error; reads remain available.
+- Expired lock: writes by non-owners remain rejected until explicit recovery completes; expiry must not silently grant ownership. Reads are unaffected.
+- Stale owner: any write with an old fencing generation is rejected, even if the old process resumes.
 
 All storage access must go through the lock-aware application/store layer. Direct file access to task data is not supported.
 
@@ -349,7 +349,7 @@ Required test layers:
 
 1. **Domain unit tests:** status rules, outcomes, validation, dependency cycle detection, version/baseline rules.
 2. **SQLite repository tests:** constraints, foreign keys, atomic task/version/history commit, rollback, schema upgrades.
-3. **Multi-process tests:** simultaneous ID allocation, lock acquisition barrier, read exclusion, heartbeat/recovery races, stale fencing.
+3. **Multi-process tests:** simultaneous ID allocation, lock acquisition barrier, write exclusion under an active lock, heartbeat/recovery races, stale fencing.
 4. **Failure injection:** process termination during an uncommitted transaction, failure between logical mutation steps, disk-full/IO errors where practical.
 5. **Migration fixtures:** legacy Markdown/YAML variants, missing/corrupt index, duplicate IDs, invalid metadata, partial migration, recovery.
 6. **API contract tests:** JSON schema snapshots, stable error codes, stdout/stderr separation, exit codes.

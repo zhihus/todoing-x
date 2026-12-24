@@ -50,7 +50,7 @@ Then open http://127.0.0.1:4174.
 - Complete, cancel, archive, and restore tasks.
 - Search title, description, and labels.
 
-The board intentionally does not persist ordering within a status column: Todoing v1 has no task-order operation. Locked tasks are hidden by Todoing's `task.list` contract.
+The board intentionally does not persist ordering within a status column: Todoing v1 has no task-order operation. Locked tasks are shown on the board; task locks gate writes only.
 
 ## Architecture
 

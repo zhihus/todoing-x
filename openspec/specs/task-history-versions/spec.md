@@ -85,14 +85,14 @@ The system MUST allow an existing task version to be identified as the user-appr
 - **WHEN** an agent saves a task or creates a later version without an explicit approval operation
 - **THEN** the user-approved baseline remains unchanged
 
-### Requirement: Protect history and versions under task locks
+### Requirement: Serve history and versions regardless of task locks
 
-History, version, and baseline reads MUST obey task lock read exclusion.
+History, version, and baseline reads MUST NOT be gated by task locks.
 
 #### Scenario: Read history for a locked task
 
-- **WHEN** a client other than the lock owner requests a task's history, versions, or baseline
-- **THEN** the request is rejected without disclosing protected task data
+- **WHEN** any client requests a task's history, versions, or baseline while the task is locked
+- **THEN** the request succeeds with the recorded data
 
 ### Requirement: Preserve extension metadata in immutable task versions
 

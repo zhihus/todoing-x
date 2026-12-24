@@ -19,7 +19,7 @@
 | History | Full append-only operation history; entries are immutable. |
 | Versions | Every successful save creates a version; an approved baseline version is identifiable; versions can be compared. |
 | Atomicity | Task mutation, history, version, and associated state updates form one atomic logical operation. |
-| Locking | Exclusive database-backed task lock for the full work session. Default lease 300s, heartbeat 60s, recovery grace 60s; SHA-256 token hash, fencing generation, rollback-journal EXCLUSIVE acquisition barrier; non-owner reads are blocked and locked tasks are omitted from lists. |
+| Locking | Exclusive database-backed task lock for the full work session. Default lease 300s, heartbeat 60s, recovery grace 60s; SHA-256 token hash, fencing generation, rollback-journal EXCLUSIVE acquisition barrier; locks gate writes only — reads are never blocked or filtered, locked tasks are returned in lists, and writes require the current owner's credential (CLI `TODOING_LOCK_TOKEN`; JSON API top-level `lock_token` or `TODOING_LOCK_TOKEN` for `todoing api`). |
 | Deletion | Physical task deletion is not supported; IDs are stable and never reused. |
 | Archive | Archiving is separate from status and completion/cancellation; archive retains history and relationships; restoration is required. |
 | Events | Generic optional lifecycle events/hooks may be provided. Todoing must not contain Manifest-specific handlers or policy. |

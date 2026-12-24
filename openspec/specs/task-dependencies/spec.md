@@ -30,11 +30,11 @@ The system MUST allow a task to declare dependencies on other tasks in the same 
 
 ### Requirement: Preserve archived dependencies
 
-Archiving a task MUST NOT remove dependency relationships. Dependency inspection MUST continue to return the referenced task and identify whether it is archived, without exposing protected fields of a locked dependency.
+Archiving a task MUST NOT remove dependency relationships. Dependency inspection MUST continue to return the referenced task and identify whether it is archived.
 
 #### Scenario: Inspect an archived dependency
 
-- **WHEN** a task depends on an archived task that is not locked
+- **WHEN** a task depends on an archived task
 - **THEN** the dependency remains in the relationship list
 - **AND** its state reports `archived=true`
 
@@ -54,12 +54,12 @@ The system MUST reject a dependency change that would create a direct or indirec
 - **THEN** the operation is rejected
 - **AND** no partial relationship changes are committed
 
-### Requirement: Protect locked dependency references
+### Requirement: Report locked dependencies without gating reads
 
-A dependency on a task locked by another client MUST be represented without disclosing the locked task's protected content.
+A dependency on a locked task MUST NOT gate reads of the dependency list. Each dependency MUST report its real status, outcome, and archive state, plus `locked: true` when an active lock row exists for it, regardless of the caller's credential or lease expiry.
 
 #### Scenario: List a locked dependency
 
-- **WHEN** a client lists dependencies and one dependency is locked by another client
-- **THEN** the response exposes only an opaque locked reference
-- **AND** does not disclose the locked task's title, body, labels, or other protected fields
+- **WHEN** a client lists dependencies and one dependency is locked
+- **THEN** the dependency appears with its real status, outcome, and archive state
+- **AND** its entry includes `locked: true`

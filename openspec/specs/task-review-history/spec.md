@@ -52,12 +52,12 @@ The system MUST enforce uniqueness of review_id within a task.
 - **THEN** the operation is rejected with review_version_not_found
 - **AND** no Review record, task version, or counter increment is committed
 
-### Requirement: Protect review history under locks
+### Requirement: Gate review writes by lock ownership only
 
-Review history reads and writes MUST obey task lock ownership. A non-owner MUST NOT
-read review records for a foreign-locked task.
+Review writes MUST obey task lock ownership. Review history reads MUST NOT be gated
+by task locks: any client MAY read review records for a locked task.
 
-#### Scenario: Read review history under a foreign lock
+#### Scenario: Read review history under a lock
 
 - **WHEN** a client without the valid lock token requests Review history
-- **THEN** the request is rejected without disclosing review data
+- **THEN** the request succeeds with the review data
