@@ -122,7 +122,7 @@ Result: updated task and new version.
 Required:
 - task_id.
 
-Sets outcome=completed without changing workflow status. Rejects a task that already has a terminal outcome.
+Sets outcome=completed and moves the task into the configured status mapped to the completed outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained. Rejects a task that already has a terminal outcome.
 
 ### task.cancel
 
@@ -130,7 +130,7 @@ Required:
 - task_id.
 - reason: string; non-empty cancellation reason, at most policy.max_cancel_reason_len characters (default 2000).
 
-Sets outcome=cancelled without changing workflow status. A missing or blank reason is rejected with cancel_reason_required, as is an over-limit reason. The reason is recorded in operation-history details. Rejects a task that already has a terminal outcome. With [policy] require_cancel_reason = false the reason becomes optional again.
+Sets outcome=cancelled and moves the task into the configured status mapped to the cancelled outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained. A missing or blank reason is rejected with cancel_reason_required, as is an over-limit reason. The reason is recorded in operation-history details. Rejects a task that already has a terminal outcome. With [policy] require_cancel_reason = false the reason becomes optional again.
 
 ### task.reopen
 
@@ -373,3 +373,16 @@ For every operation, tests must cover:
 - stdout contains exactly one JSON response; stderr contains diagnostics only.
 - Atomic state/version/history behavior for mutations.
 - No-op behavior where applicable.
+
+## 11. Embedded UI server (HTTP transport)
+
+`todoing ui` serves the same operations over HTTP on 127.0.0.1, reusing the in-process JSON API. Error responses map the stable API error code to an HTTP status and keep the human-readable message in `error` alongside the machine code in `code`:
+
+- 400: invalid_request, unsupported_api_version, project_id_mismatch, config_invalid, migration_required, cancel_reason_required.
+- 404: task_not_found, version_not_found, dependency_not_found, external_ref_not_found, review_version_not_found.
+- 409: task_terminal, task_archived, task_locked, lock_expired, stale_lock, invalid_status_transition, dependency_cycle, external_ref_conflict, review_id_conflict.
+- 500: any other failure (store, I/O, internal errors).
+
+Error body shape: `{"error": "<message>", "code": "<code>"}`.
+
+The legacy markdown backend has no operation history: a cancellation reason is persisted in the task frontmatter as `cancel_reason` and shown by `todoing see`.

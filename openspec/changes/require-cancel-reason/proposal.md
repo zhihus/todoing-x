@@ -11,6 +11,14 @@ Cancelling a task currently allows an empty or missing reason, so history loses 
 - Rejected attempts are recorded in the operation history with a stable error code `cancel_reason_required`.
 - **BREAKING** (major version 2.0.0): cancellation without a reason now fails; `require_cancel_reason = false` restores the old optional-reason behavior.
 
+## Follow-up (2.0.1)
+
+Acceptance review of 2.0.0 produced three follow-up fixes:
+
+- The embedded UI server maps stable API error codes to HTTP statuses (400/404/409, 500 for internal failures) and returns `{"error", "code"}` so client errors are no longer reported as HTTP 500.
+- The legacy Markdown backend persists the cancellation reason in the task frontmatter (`cancel_reason`), shown by `todoing see`; the 2.0.0 "gate only, not persisted" limitation is removed.
+- Terminal operations (`task.cancel`/`task.complete`) also move the task into the configured status carrying the same outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained, so cancelled/completed tasks land in the matching Kanban column.
+
 ## Capabilities
 
 ### New Capabilities

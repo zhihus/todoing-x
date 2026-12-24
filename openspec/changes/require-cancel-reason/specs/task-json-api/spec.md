@@ -19,7 +19,7 @@ The API MUST expose store info, integrity verification, migration, snapshots, ta
 
 - **WHEN** a client submits a cancellation request with a non-empty reason
 - **THEN** the task outcome becomes cancelled
-- **AND** workflow status remains unchanged
+- **AND** the task moves into the configured cancelled-outcome status when one is enabled and reachable through a configured transition, otherwise the workflow status is retained
 - **AND** history records the actor and the reason
 
 #### Scenario: Cancel without a reason through the API
@@ -28,3 +28,19 @@ The API MUST expose store info, integrity verification, migration, snapshots, ta
 - **THEN** the request fails with error code `cancel_reason_required`
 - **AND** the rejected attempt is recorded in history
 - **AND** the task outcome is unchanged
+## ADDED Requirements
+
+### Requirement: Map API error codes to HTTP statuses in the embedded UI server
+
+The embedded UI server MUST map stable API error codes to HTTP statuses: client errors to 400 (invalid request, `cancel_reason_required`, `project_id_mismatch`, `config_invalid`), missing resources to 404, and state conflicts (terminal/archived task, lock conflicts, invalid transition) to 409; all other failures MUST remain 500. Error bodies MUST keep the `error` message and add the machine `code`.
+
+#### Scenario: Cancel without a reason over HTTP
+
+- **WHEN** a client PATCHes a task status to a cancelled-outcome status without a reason through the UI server
+- **THEN** the response is HTTP 400
+- **AND** the body contains `code` `cancel_reason_required` and the `error` message
+
+#### Scenario: Internal failure stays 500
+
+- **WHEN** the store or an internal operation fails
+- **THEN** the response is HTTP 500 with the `error` message and `code`

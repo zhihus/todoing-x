@@ -2,7 +2,7 @@
 
 ### Requirement: Distinguish workflow status from terminal outcome
 
-The task model MUST represent `completed` and `cancelled` as distinct nullable outcomes independently from workflow status. A configured status MAY map to a terminal outcome. Explicit cancellation MUST NOT require a dedicated workflow status and MUST require a non-empty reason unless the cancellation policy is disabled. Reopening MUST clear the terminal outcome.
+The task model MUST represent `completed` and `cancelled` as distinct nullable outcomes independently from workflow status. A configured status MAY map to a terminal outcome. Explicit cancellation MUST NOT require a dedicated workflow status and MUST require a non-empty reason unless the cancellation policy is disabled. A terminal operation MUST move the task into a reachable configured status carrying the same outcome when one exists. Reopening MUST clear the terminal outcome.
 
 #### Scenario: Preserve distinct terminal outcomes
 
@@ -14,7 +14,8 @@ The task model MUST represent `completed` and `cancelled` as distinct nullable o
 
 - **WHEN** a client cancels a task from its current workflow status with a reason
 - **THEN** its outcome becomes cancelled
-- **AND** workflow status remains unchanged
+- **AND** the task moves into the configured cancelled-outcome status when one is enabled and reachable through a configured transition
+- **AND** the workflow status is retained only when no such status is reachable
 
 #### Scenario: Move to a cancelled status without a reason
 

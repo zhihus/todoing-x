@@ -24,11 +24,16 @@ The section is optional (`#[serde(default)]`), so configs written before 2.0.0 l
 
 ## Fate of each path
 
-- CLI `cancel`/`status`: pass `--reason` through; legacy Markdown backend has no history storage, so `status <id> cancelled` and `add --status cancelled` accept `--reason` as a gate but do not persist it (documented limitation; the SQLite backend is the one with history).
+- CLI `cancel`/`status`: pass `--reason` through. Since 2.0.1 the legacy Markdown backend persists the reason in the task frontmatter (`cancel_reason`, optional for old files) and `todoing see` prints it; the SQLite backend keeps recording it in history details.
 - JSON API: `task.status.set` gains an optional `reason` argument; `task.update` cannot change status at all, so cancellation via update was never possible and stays impossible.
 - UI server: forwards the body's `reason` to the same API operation; the repository enforces the policy.
 - Kanban UI: before dragging into a cancelled column, prompts for a reason; empty or cancelled prompt aborts client-side with an error, no request sent.
 - Migration imports legacy tasks through the legacy-import path, not task creation, so the policy never blocks `migrate`.
+
+## 2.0.1 follow-up decisions
+
+- HTTP mapping lives in `api::handle` (the single in-process entry point reused by the UI server): client errors map to 400/404/409 by stable code, everything else stays 500. `project_id_mismatch` and `config_invalid` are 400 (client supplied the wrong project or the config is malformed), lock conflicts (`task_locked`, `lock_expired`, `stale_lock`) are 409. The error body keeps the `error` message string (the Kanban front-end reads it) and adds `code`.
+- Terminal outcome also moves the card: `set_terminal_outcome` picks the first enabled status whose outcome matches, with a configured transition from the current status; if none matches, `status_id` is kept and the operation still succeeds. The move happens in the same transaction as the outcome change.
 
 ## Tests
 
