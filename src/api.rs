@@ -1394,11 +1394,25 @@ mod tests {
         owner_read.lock_token = Some(token.clone());
         assert!(execute(owner_read, root.path()).is_ok());
 
+        // Reads ignore the lock: a non-owner client can still fetch the task.
         let non_owner_read = execute(
             request("api-test-project", "task.get", json!({"task_id": task_id})),
             root.path(),
-        );
-        assert_eq!(non_owner_read.unwrap_err().code, "task_locked");
+        )
+        .expect("non-owner read succeeds while locked");
+        assert_eq!(non_owner_read["task"]["id"].as_i64(), Some(task_id));
+
+        // Writes still require the lock owner's credential.
+        let non_owner_write = execute(
+            request(
+                "api-test-project",
+                "task.status.set",
+                json!({"task_id": task_id, "status_id": "in_progress"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(non_owner_write.code, "task_locked");
 
         let mut release = request(
             "api-test-project",
@@ -1419,6 +1433,164 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn locked_task_read_operations_succeed_without_token() {
+        let root = setup_project();
+        let created = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title": "Read-only locked task"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let task_id = created["task"]["id"].as_i64().unwrap();
+        let dependency = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title": "Dependency task"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let dependency_id = dependency["task"]["id"].as_i64().unwrap();
+
+        let grant = execute(
+            request(
+                "api-test-project",
+                "task.lock.acquire",
+                json!({"task_id": task_id}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let token = grant["lock_token"].as_str().unwrap().to_owned();
+
+        // The owner seeds one dependency, one external reference and one review
+        // so every read-only operation below has meaningful data.
+        let mut owner_dependency = request(
+            "api-test-project",
+            "task.dependency.add",
+            json!({"task_id": task_id, "depends_on_task_id": dependency_id}),
+        );
+        owner_dependency.lock_token = Some(token.clone());
+        execute(owner_dependency, root.path()).unwrap();
+        let mut owner_reference = request(
+            "api-test-project",
+            "task.external-ref.add",
+            json!({"task_id": task_id, "namespace": "issue", "value": "locked-1",
+                "relation": "tracks", "scope": "task"}),
+        );
+        owner_reference.lock_token = Some(token.clone());
+        execute(owner_reference, root.path()).unwrap();
+        let mut owner_review = request(
+            "api-test-project",
+            "task.review.add",
+            json!({"task_id": task_id, "review_id": "locked-review", "version_no": 1,
+                "reviewer": "reviewer", "outcome": "approved", "comments": []}),
+        );
+        owner_review.lock_token = Some(token.clone());
+        execute(owner_review, root.path()).unwrap();
+
+        // Every read-only operation succeeds without a token while the lock is held.
+        let fetched = execute(
+            request("api-test-project", "task.get", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .expect("task.get");
+        assert_eq!(fetched["task"]["id"].as_i64(), Some(task_id));
+
+        let listed = execute(
+            request("api-test-project", "task.list", json!({})),
+            root.path(),
+        )
+        .expect("task.list");
+        assert!(
+            listed["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|task| task["id"].as_i64() == Some(task_id))
+        );
+
+        let versions = execute(
+            request(
+                "api-test-project",
+                "task.version.list",
+                json!({"task_id": task_id}),
+            ),
+            root.path(),
+        )
+        .expect("task.version.list");
+        assert!(!versions["versions"].as_array().unwrap().is_empty());
+
+        let history = execute(
+            request(
+                "api-test-project",
+                "task.history.list",
+                json!({"task_id": task_id}),
+            ),
+            root.path(),
+        )
+        .expect("task.history.list");
+        assert!(!history["events"].as_array().unwrap().is_empty());
+
+        let reviews = execute(
+            request(
+                "api-test-project",
+                "task.review.list",
+                json!({"task_id": task_id}),
+            ),
+            root.path(),
+        )
+        .expect("task.review.list");
+        assert_eq!(reviews["reviews"].as_array().unwrap().len(), 1);
+
+        let dependencies = execute(
+            request(
+                "api-test-project",
+                "task.dependency.list",
+                json!({"task_id": task_id}),
+            ),
+            root.path(),
+        )
+        .expect("task.dependency.list");
+        assert!(
+            dependencies["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value.as_i64() == Some(dependency_id))
+        );
+        assert_eq!(dependencies["states"].as_array().unwrap().len(), 1);
+        assert_eq!(dependencies["states"][0]["locked"], false);
+
+        let references = execute(
+            request(
+                "api-test-project",
+                "task.external-ref.list",
+                json!({"task_id": task_id}),
+            ),
+            root.path(),
+        )
+        .expect("task.external-ref.list");
+        assert_eq!(references["references"].as_array().unwrap().len(), 1);
+
+        // A write without the owner token is still rejected.
+        let write = execute(
+            request(
+                "api-test-project",
+                "task.status.set",
+                json!({"task_id": task_id, "status_id": "in_progress"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(write.code, "task_locked");
     }
 }
 
@@ -2431,15 +2603,15 @@ mod contract_tests {
             ),
             root.path(),
         )
-        .unwrap_err();
-        assert_eq!(non_owner_get.code, "task_locked");
+        .expect("non-owner read succeeds while locked");
+        assert_eq!(non_owner_get["task"]["id"].as_i64(), Some(task_id));
         let listed = execute(
             request("api-test-project", "task.list", json!({})),
             root.path(),
         )
         .unwrap();
         assert!(
-            !listed["tasks"]
+            listed["tasks"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -2482,8 +2654,8 @@ mod contract_tests {
             ),
             root.path(),
         )
-        .unwrap_err();
-        assert_eq!(non_owner_list.code, "task_locked");
+        .expect("non-owner external-ref list succeeds while locked");
+        assert_eq!(non_owner_list["references"].as_array().unwrap().len(), 1);
 
         let mut owner_review = request(
             "api-test-project",
@@ -2496,6 +2668,20 @@ mod contract_tests {
         owner_review.lock_token = Some(token.clone());
         execute(owner_review, root.path()).unwrap();
 
+        let non_owner_review_add = execute(
+            request(
+                "api-test-project",
+                "task.review.add",
+                json!({
+                    "task_id": task_id, "review_id": "foreign-review", "version_no": 1,
+                    "reviewer": "reviewer", "outcome": "approved", "comments": []
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(non_owner_review_add.code, "task_locked");
+
         let non_owner_review_list = execute(
             request(
                 "api-test-project",
@@ -2506,8 +2692,11 @@ mod contract_tests {
             ),
             root.path(),
         )
-        .unwrap_err();
-        assert_eq!(non_owner_review_list.code, "task_locked");
+        .expect("non-owner review list succeeds while locked");
+        assert_eq!(
+            non_owner_review_list["reviews"].as_array().unwrap().len(),
+            1
+        );
 
         let mut owner_review_list = request(
             "api-test-project",

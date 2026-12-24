@@ -599,6 +599,13 @@ pub(crate) fn check_lock_access(
     }
 }
 
+/// Reports whether the task carries an active lock row, ignoring credentials
+/// and expiry. Locks protect writes; reads use this only to flag locked
+/// dependencies without hiding their fields.
+pub(crate) fn is_task_locked(connection: &Connection, task_id: TaskId) -> Result<bool, StoreError> {
+    Ok(load_lock(connection, task_id)?.is_some_and(|record| record.state == "active"))
+}
+
 fn load_lock(connection: &Connection, task_id: TaskId) -> Result<Option<LockRecord>, StoreError> {
     connection
         .query_row(

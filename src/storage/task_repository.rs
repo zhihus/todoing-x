@@ -1,5 +1,6 @@
 use super::lock::{
     Clock, LockCredential, LockGrant, SystemClock, TaskLockService, check_lock_access,
+    is_task_locked,
 };
 use super::{Store, StoreError};
 use crate::config::ProjectConfig;
@@ -408,7 +409,6 @@ impl TaskRepository {
     pub fn get(&self, id: TaskId) -> Result<Task, StoreError> {
         let mut connection = self.store.connection()?;
         let transaction = connection.transaction()?;
-        self.check_lock(&transaction, id)?;
         let task = load_task(&transaction, id)?;
         transaction.commit()?;
         Ok(task)
@@ -448,11 +448,7 @@ impl TaskRepository {
         for raw_id in ids {
             let id =
                 TaskId::new(raw_id).map_err(|error| StoreError::InvalidTask(error.to_string()))?;
-            match self.check_lock(&transaction, id) {
-                Ok(_) => tasks.push(load_task(&transaction, id)?),
-                Err(StoreError::TaskLocked | StoreError::LockExpired | StoreError::StaleLock) => {}
-                Err(error) => return Err(error),
-            }
+            tasks.push(load_task(&transaction, id)?);
         }
         transaction.commit()?;
         Ok(tasks)
@@ -1319,7 +1315,6 @@ impl TaskRepository {
     ) -> Result<Vec<DependencyState>, StoreError> {
         let mut connection = self.store.connection()?;
         let transaction = connection.transaction()?;
-        self.check_lock(&transaction, task_id)?;
         let ids = {
             let mut statement = transaction.prepare(
                 "SELECT depends_on_task_id FROM task_dependencies
@@ -1332,28 +1327,14 @@ impl TaskRepository {
         for raw_id in ids {
             let dependency_id =
                 TaskId::new(raw_id).map_err(|error| StoreError::InvalidTask(error.to_string()))?;
-            match self.check_lock(&transaction, dependency_id) {
-                Ok(_) => {
-                    let task = load_task(&transaction, dependency_id)?;
-                    states.push(DependencyState {
-                        task_id: dependency_id,
-                        status_id: Some(task.status_id),
-                        outcome: task.outcome,
-                        archived: Some(task.archived_at.is_some()),
-                        locked: false,
-                    });
-                }
-                Err(StoreError::TaskLocked | StoreError::LockExpired | StoreError::StaleLock) => {
-                    states.push(DependencyState {
-                        task_id: dependency_id,
-                        status_id: None,
-                        outcome: None,
-                        archived: None,
-                        locked: true,
-                    });
-                }
-                Err(error) => return Err(error),
-            }
+            let task = load_task(&transaction, dependency_id)?;
+            states.push(DependencyState {
+                task_id: dependency_id,
+                status_id: Some(task.status_id),
+                outcome: task.outcome,
+                archived: Some(task.archived_at.is_some()),
+                locked: is_task_locked(&transaction, dependency_id)?,
+            });
         }
         transaction.commit()?;
         Ok(states)
@@ -1362,7 +1343,6 @@ impl TaskRepository {
     pub fn list_versions(&self, task_id: TaskId) -> Result<Vec<TaskVersion>, StoreError> {
         let mut connection = self.store.connection()?;
         let transaction = connection.transaction()?;
-        self.check_lock(&transaction, task_id)?;
         let versions = {
             let mut statement = transaction.prepare(
                 "SELECT version_id, task_id, version_no, snapshot_json, created_at, actor_id
@@ -1378,7 +1358,6 @@ impl TaskRepository {
     pub fn get_version(&self, task_id: TaskId, version_no: i64) -> Result<TaskVersion, StoreError> {
         let mut connection = self.store.connection()?;
         let transaction = connection.transaction()?;
-        self.check_lock(&transaction, task_id)?;
         let version = transaction
             .query_row(
                 "SELECT version_id, task_id, version_no, snapshot_json, created_at, actor_id
@@ -1398,7 +1377,6 @@ impl TaskRepository {
     pub fn get_history(&self, task_id: TaskId) -> Result<Vec<HistoryEntry>, StoreError> {
         let mut connection = self.store.connection()?;
         let transaction = connection.transaction()?;
-        self.check_lock(&transaction, task_id)?;
         let history = {
             let mut statement = transaction.prepare(
                 "SELECT event_id, task_id, actor_id, occurred_at, operation,
@@ -1427,21 +1405,8 @@ impl TaskRepository {
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
-        let mut visible = Vec::with_capacity(entries.len());
-        for entry in entries {
-            match entry.task_id {
-                None => visible.push(entry),
-                Some(task_id) => match self.check_lock(&transaction, task_id) {
-                    Ok(_) => visible.push(entry),
-                    Err(
-                        StoreError::TaskLocked | StoreError::LockExpired | StoreError::StaleLock,
-                    ) => {}
-                    Err(error) => return Err(error),
-                },
-            }
-        }
         transaction.commit()?;
-        Ok(visible)
+        Ok(entries)
     }
 
     pub fn approve_baseline(
@@ -1543,7 +1508,6 @@ impl TaskRepository {
     pub fn get_baseline(&self, task_id: TaskId) -> Result<Option<TaskBaseline>, StoreError> {
         let mut connection = self.store.connection()?;
         let transaction = connection.transaction()?;
-        self.check_lock(&transaction, task_id)?;
         let baseline = transaction
             .query_row(
                 "SELECT b.task_id, b.version_id, v.version_no, b.approved_at, b.approved_by
@@ -1933,7 +1897,6 @@ impl TaskRepository {
     ) -> Result<Value, StoreError> {
         let mut connection = self.store.connection()?;
         let tx = connection.transaction()?;
-        self.check_lock(&tx, task_id)?;
         let sql = if include_removed {
             "SELECT reference_id, namespace, value, relation, scope, created_at, removed_at, removed_by
              FROM task_external_references WHERE task_id = ?1 ORDER BY created_at, reference_id"
@@ -2130,7 +2093,6 @@ impl TaskRepository {
         }
         let mut connection = self.store.connection()?;
         let tx = connection.transaction()?;
-        self.check_lock(&tx, task_id)?;
         let _task = load_task(&tx, task_id)?;
         let mut statement = tx.prepare(
             "SELECT review_record_id, review_id, version_no, reviewer, outcome, comments_json, actor_id, created_at
@@ -2229,7 +2191,6 @@ impl TaskRepository {
     pub fn extension_metadata(&self, task_id: TaskId) -> Result<Value, StoreError> {
         let mut connection = self.store.connection()?;
         let tx = connection.transaction()?;
-        self.check_lock(&tx, task_id)?;
         let (revision_count, final_commit_sha): (i64, Option<String>) = tx.query_row(
             "SELECT revision_count, final_commit_sha FROM tasks WHERE task_id = ?1",
             params![task_id.get()],

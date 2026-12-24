@@ -196,7 +196,7 @@ fn task_update_cannot_bypass_dependency_operations() {
 }
 
 #[test]
-fn dependency_state_reports_archived_and_locked_references_without_leaking_locked_fields() {
+fn dependency_state_reports_archived_and_locked_references_with_real_fields() {
     let (_root, repository) = repository();
     let dependent = repository.create(new_task("dependent"), &actor()).unwrap();
     let archived_dependency = repository
@@ -235,8 +235,8 @@ fn dependency_state_reports_archived_and_locked_references_without_leaking_locke
         .find(|state| state.task_id == locked_dependency.id)
         .unwrap();
     assert!(locked.locked);
-    assert_eq!(locked.archived, None);
-    assert_eq!(locked.status_id, None);
+    assert_eq!(locked.archived, Some(false));
+    assert_eq!(locked.status_id.as_ref().unwrap().as_str(), "todo");
     assert_eq!(locked.outcome, None);
 
     lock_service.release(&grant, &owner).unwrap();

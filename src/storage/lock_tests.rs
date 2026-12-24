@@ -189,84 +189,214 @@ fn lock_owner_id_must_be_nonempty_and_bounded() {
     );
 }
 
+fn fixture_task(title: &str) -> crate::storage::NewTask {
+    crate::storage::NewTask {
+        title: title.into(),
+        status_id: crate::domain::StatusId::new("todo").unwrap(),
+        outcome: None,
+        body: String::new(),
+        labels: vec![],
+        commit_refs: vec![],
+        cancel_reason: None,
+    }
+}
+
 #[test]
-fn repository_enforces_lock_for_reads_writes_history_and_version_access() {
-    use crate::storage::TaskRepository;
+fn repository_serves_reads_and_blocks_writes_while_task_is_locked() {
+    use crate::storage::{LockGrant, TaskRepository};
 
-    let (_root, store, _service, _clock, task_id) = setup();
-    store
-        .connection()
-        .unwrap()
-        .execute(
-            "INSERT INTO tasks(title, status_id, created_at, updated_at)
-         VALUES ('dependency task', 'todo', '2026-11-21T00:00:00Z', '2026-11-21T00:00:00Z')",
-            [],
-        )
-        .unwrap();
-
-    let config = ProjectConfig::default();
-    let repository = TaskRepository::new(store, config).unwrap();
+    let (_root, store, _service, _clock, _raw_task) = setup();
+    let repository = TaskRepository::new(store, ProjectConfig::default()).unwrap();
     let actor = actor();
-    let original = repository.get(task_id).unwrap();
+    let locked = repository
+        .create(fixture_task("locked task"), &actor)
+        .unwrap();
+    let dependency = repository
+        .create(fixture_task("dependency task"), &actor)
+        .unwrap();
+    repository
+        .add_dependency(locked.id, dependency.id, &actor)
+        .unwrap();
+    let original = repository.get(locked.id).unwrap();
+
     let service = repository.lock_service().unwrap();
-    let grant = service.acquire(task_id, "session-owner", &actor).unwrap();
+    let grant = service.acquire(locked.id, "session-owner", &actor).unwrap();
     let owner_repository = repository.with_lock_grant(&grant);
 
-    assert!(matches!(
-        repository.get(task_id),
-        Err(StoreError::TaskLocked)
-    ));
+    // Owner-side fixture writes keep working under the lock credential.
+    owner_repository
+        .external_reference_add(locked.id, "issue", "locked-1", "tracks", "task", &actor)
+        .unwrap();
+    owner_repository
+        .review_add(
+            locked.id,
+            "locked-review",
+            1,
+            "reviewer",
+            "approved",
+            &[],
+            &actor,
+        )
+        .unwrap();
+    owner_repository
+        .approve_baseline(locked.id, 1, &actor)
+        .unwrap();
+
+    // A foreign repository (no credential) reads everything despite the lock,
+    // matching the owner's view of the task.
+    assert_eq!(
+        repository.get(locked.id).unwrap(),
+        owner_repository.get(locked.id).unwrap()
+    );
     assert!(
         repository
             .list()
             .unwrap()
             .iter()
-            .all(|task| task.id != task_id)
+            .any(|task| task.id == locked.id)
     );
-    assert!(matches!(
-        repository.list_versions(task_id),
-        Err(StoreError::TaskLocked)
-    ));
-    assert!(matches!(
-        repository.get_version(task_id, 1),
-        Err(StoreError::TaskLocked)
-    ));
-    assert!(matches!(
-        repository.get_history(task_id),
-        Err(StoreError::TaskLocked)
-    ));
-    assert!(matches!(
-        repository.get_baseline(task_id),
-        Err(StoreError::TaskLocked)
-    ));
-    assert!(matches!(
-        repository.update(&original, &actor),
-        Err(StoreError::TaskLocked)
-    ));
-    assert!(matches!(
-        repository.complete(task_id, &actor),
-        Err(StoreError::TaskLocked)
-    ));
-    assert!(matches!(
-        repository.add_dependency(task_id, TaskId::new(2).unwrap(), &actor),
-        Err(StoreError::TaskLocked)
-    ));
-    assert!(matches!(
-        repository.approve_baseline(task_id, 1, &actor),
-        Err(StoreError::TaskLocked)
-    ));
+    // create, dependency add, external reference add, review add.
+    assert_eq!(repository.list_versions(locked.id).unwrap().len(), 4);
+    assert!(repository.get_version(locked.id, 1).is_ok());
+    assert!(!repository.get_history(locked.id).unwrap().is_empty());
+    assert!(repository.get_baseline(locked.id).unwrap().is_some());
     assert!(
         repository
             .get_store_history()
             .unwrap()
             .iter()
-            .all(|entry| entry.task_id != Some(task_id))
+            .any(|entry| entry.task_id == Some(locked.id))
     );
+    assert_eq!(
+        repository
+            .external_reference_list(locked.id, false)
+            .unwrap()["references"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        repository.review_list(locked.id, None, None).unwrap()["reviews"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let states = repository.list_dependency_states(locked.id).unwrap();
+    assert_eq!(states.len(), 1);
+    assert_eq!(states[0].task_id, dependency.id);
+    assert!(!states[0].locked);
 
-    let mut changed = owner_repository.get(task_id).unwrap();
+    // A lock credential supplied to a read is ignored: a foreign or stale
+    // credential must not turn reads into stale_lock/lock_expired errors.
+    let stale_repository = repository.with_lock_grant(&LockGrant {
+        task_id: locked.id,
+        owner_id: "stale-owner".into(),
+        token: "stale-token".into(),
+        fencing_generation: 99,
+        acquired_at: 0,
+        heartbeat_at: 0,
+        expires_at: 0,
+    });
+    assert!(stale_repository.get(locked.id).is_ok());
+    assert!(stale_repository.list_dependency_states(locked.id).is_ok());
+    assert!(stale_repository.review_list(locked.id, None, None).is_ok());
+
+    // Writes without the owner credential stay locked.
+    let mut changed = original.clone();
+    changed.title = "changed by foreign client".into();
+    assert!(matches!(
+        repository.update(&changed, &actor),
+        Err(StoreError::TaskLocked)
+    ));
+    assert!(matches!(
+        repository.complete(locked.id, &actor),
+        Err(StoreError::TaskLocked)
+    ));
+    assert!(matches!(
+        repository.add_dependency(locked.id, TaskId::new(2).unwrap(), &actor),
+        Err(StoreError::TaskLocked)
+    ));
+    assert!(matches!(
+        repository.approve_baseline(locked.id, 1, &actor),
+        Err(StoreError::TaskLocked)
+    ));
+    assert!(matches!(
+        repository.review_add(
+            locked.id,
+            "foreign-review",
+            1,
+            "reviewer",
+            "approved",
+            &[],
+            &actor
+        ),
+        Err(StoreError::TaskLocked)
+    ));
+    assert!(matches!(
+        repository.external_reference_add(
+            locked.id,
+            "issue",
+            "foreign-1",
+            "tracks",
+            "task",
+            &actor
+        ),
+        Err(StoreError::TaskLocked)
+    ));
+
+    // The owner path still works.
+    let mut changed = owner_repository.get(locked.id).unwrap();
     changed.title = "changed by owner".into();
     assert_eq!(
         owner_repository.update(&changed, &actor).unwrap().title,
         "changed by owner"
     );
+}
+
+#[test]
+fn dependency_locked_flag_follows_active_lock_row_and_keeps_real_fields() {
+    use crate::storage::TaskRepository;
+
+    let (_root, store, service, clock, _raw_task) = setup();
+    let repository = TaskRepository::new(store, ProjectConfig::default()).unwrap();
+    let actor = actor();
+    let dependent = repository
+        .create(fixture_task("dependent"), &actor)
+        .unwrap();
+    let prerequisite = repository
+        .create(fixture_task("prerequisite"), &actor)
+        .unwrap();
+    repository
+        .add_dependency(dependent.id, prerequisite.id, &actor)
+        .unwrap();
+
+    let owner = ActorContext::new(ActorId::new("agent:lock-owner").unwrap());
+    service
+        .acquire(prerequisite.id, "dependency-owner", &owner)
+        .unwrap();
+
+    // An active foreign lock flags the dependency without hiding its fields.
+    let states = repository.list_dependency_states(dependent.id).unwrap();
+    let state = states
+        .iter()
+        .find(|state| state.task_id == prerequisite.id)
+        .unwrap();
+    assert!(state.locked);
+    assert_eq!(state.status_id.as_ref().unwrap().as_str(), "todo");
+    assert_eq!(state.outcome, None);
+    assert_eq!(state.archived, Some(false));
+
+    // The flag follows the lock row, not its expiry: an expired-but-active
+    // lock still reports locked while every read keeps succeeding.
+    clock.advance(300_001);
+    let states = repository.list_dependency_states(dependent.id).unwrap();
+    let state = states
+        .iter()
+        .find(|state| state.task_id == prerequisite.id)
+        .unwrap();
+    assert!(state.locked);
+    assert_eq!(state.status_id.as_ref().unwrap().as_str(), "todo");
+    assert!(repository.get(prerequisite.id).is_ok());
 }
