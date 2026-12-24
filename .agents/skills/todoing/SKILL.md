@@ -33,7 +33,7 @@ Migration preserves legacy source files and imports task IDs, content, statuses/
 - .todoing/config.toml contains user-controlled status definitions, transitions, and lock settings.
 - Existing config.toml is validated and preserved by init; it is not silently replaced.
 - Status IDs and transitions are project-configurable. Inspect the project configuration rather than assuming a fixed workflow.
-- Physical task deletion is not supported. Use cancel for a terminal outcome or archive to hide a task from the active list. Archive and completion are separate concepts.
+- Physical task deletion is not supported. Use cancel for a terminal outcome or archive to hide a task from the active list. Archive and completion are separate concepts. Cancellation always requires a non-empty `--reason`; without it the operation is rejected.
 - Archived tasks retain history and relationships and can be restored.
 
 ## Common commands
@@ -74,7 +74,7 @@ todoing ls --archived
 todoing restore 5
 ```
 
-Completion/cancellation outcomes are distinct from workflow status. Archiving does not change status or outcome. Physical deletion is rejected.
+Completion/cancellation outcomes are distinct from workflow status. Cancellation requires `--reason` (the policy is configurable in `.todoing/config.toml` under `[policy]`). Archiving does not change status or outcome. Physical deletion is rejected.
 
 ### Dependencies, history, and versions
 

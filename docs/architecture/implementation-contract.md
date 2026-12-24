@@ -101,7 +101,7 @@ This is an example configuration, not a mandatory Todoing workflow. A project ma
 - Status IDs MUST NOT be silently renamed or reused for a different meaning.
 - enabled defaults to true.
 - outcome is omitted for ordinary workflow states; supported values are completed and cancelled.
-- A status with an outcome sets that outcome when a task enters the status. This is useful for completion statuses such as Done; a cancelled outcome can also be set by the explicit cancellation operation without changing the workflow status.
+- A status with an outcome sets that outcome when a task enters the status. This is useful for completion statuses such as Done. A cancelled outcome can only be reached with a non-empty reason: via the explicit cancellation operation or via a transition to a cancelled status, enforced by the [policy] section (require_cancel_reason, default true; max_cancel_reason_len, default 2000).
 - A task with a non-null outcome cannot undergo a normal status transition until explicitly reopened.
 - Transition endpoints MUST refer to configured statuses.
 - A disabled status cannot be a transition target. A task already in a disabled status remains readable and may transition out if that transition is explicitly configured.
@@ -139,7 +139,7 @@ Use SQLite INTEGER PRIMARY KEY AUTOINCREMENT for new IDs. Imported legacy IDs ar
 
 ### Task outcome
 
-Workflow status is configurable; outcome is semantic. A task can be in any configured status, while outcome records whether it ended as completed or cancelled. The outcome is set from the target status configuration when a task enters a mapped status. An explicit task.cancel operation sets cancelled without changing the workflow status and accepts an optional reason. task.complete sets completed without changing the workflow status. task.reopen clears the outcome. If the current status itself maps to an outcome, reopen requires a target_status_id that is enabled, has no terminal outcome, and is reachable through a configured transition. If the current status has no outcome mapping, target_status_id may be omitted and the status is retained. Repeated completion/cancellation or status changes on a terminal task are rejected until reopen. The operation history preserves every previous outcome and cancellation reason.
+Workflow status is configurable; outcome is semantic. A task can be in any configured status, while outcome records whether it ended as completed or cancelled. The outcome is set from the target status configuration when a task enters a mapped status. An explicit task.cancel operation sets cancelled without changing the workflow status and requires a non-empty reason (policy [policy] require_cancel_reason, default true; the reason length limit is policy.max_cancel_reason_len, default 2000). task.complete sets completed without changing the workflow status. task.reopen clears the outcome. If the current status itself maps to an outcome, reopen requires a target_status_id that is enabled, has no terminal outcome, and is reachable through a configured transition. If the current status has no outcome mapping, target_status_id may be omitted and the status is retained. Repeated completion/cancellation or status changes on a terminal task are rejected until reopen. The operation history preserves every previous outcome and cancellation reason.
 
 ### Dependencies
 
@@ -422,7 +422,7 @@ A snapshot is reported successful only after the destination database is reopene
 Keep existing human commands where the semantics still make sense:
 - add, ls, see, body, append, status, label, commit.
 
-Add explicit complete, cancel, and reopen operations. Cancellation reason is optional; it is stored in the operation-history event.
+Add explicit complete, cancel, and reopen operations. Cancellation reason is required (non-empty); it is stored in the operation-history event.
 
 Add:
 - depends, history, version, lock, config, migrate, verify, snapshot, and api.

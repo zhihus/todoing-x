@@ -51,7 +51,7 @@ Manifest may consume Todoing through its public CLI/JSON contract and apply its 
 - Disabling a status prevents its use for new transitions but must not erase historical records that used it.
 - Manifest may publish a recommended status configuration. Todoing remains workflow-agnostic and does not automatically synchronize or impose Manifest statuses.
 - The Manifest workflow currently uses: Backlog, Ready, In Progress, In Review, Reviewed, and Done (display labels may be localized by the project).
-- Completion and cancellation are distinct nullable task outcomes, independent of workflow status. A configured status may map to an outcome; explicit complete/cancel operations can set an outcome without changing status. Reopening clears the outcome under the configured transition rules.
+- Completion and cancellation are distinct nullable task outcomes, independent of workflow status. A configured status may map to an outcome; explicit complete/cancel operations can set an outcome without changing status, and cancellation requires a reason (policy `[policy]`, default on). Reopening clears the outcome under the configured transition rules.
 
 ## 5. Tasks, dependencies, and deletion
 

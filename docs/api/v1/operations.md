@@ -102,7 +102,7 @@ Required:
 - task_id.
 - patch: object containing one or more of title and body.
 
-Optional fields not present in patch are unchanged. Empty patch is rejected. Status, labels, commits, dependencies, and outcome are changed through their dedicated operations.
+Optional fields not present in patch are unchanged. Empty patch is rejected. Status, labels, commits, dependencies, and outcome are changed through their dedicated operations; cancellation is only recorded via task.cancel with a reason, never through this operation.
 
 Result: updated task and new version.
 
@@ -111,8 +111,9 @@ Result: updated task and new version.
 Required:
 - task_id.
 - status_id: enabled configured status.
+- reason: string; required (non-empty) when the target status is mapped to the cancelled outcome, optional otherwise.
 
-The transition must be explicitly permitted by config.toml. A task with a non-null outcome must be reopened before status changes. Entering a status mapped to an outcome sets that outcome.
+The transition must be explicitly permitted by config.toml. A task with a non-null outcome must be reopened before status changes. Entering a status mapped to an outcome sets that outcome. Moving to a cancelled-outcome status without a reason is rejected with cancel_reason_required; the reason is recorded in the operation history. The policy can be relaxed via [policy] require_cancel_reason = false in config.toml.
 
 Result: updated task and new version.
 
@@ -127,11 +128,9 @@ Sets outcome=completed without changing workflow status. Rejects a task that alr
 
 Required:
 - task_id.
+- reason: string; non-empty cancellation reason, at most policy.max_cancel_reason_len characters (default 2000).
 
-Optional:
-- reason: string; optional and may be empty/omitted.
-
-Sets outcome=cancelled without changing workflow status. The reason is recorded in operation-history details. Rejects a task that already has a terminal outcome.
+Sets outcome=cancelled without changing workflow status. A missing or blank reason is rejected with cancel_reason_required, as is an over-limit reason. The reason is recorded in operation-history details. Rejects a task that already has a terminal outcome. With [policy] require_cancel_reason = false the reason becomes optional again.
 
 ### task.reopen
 
