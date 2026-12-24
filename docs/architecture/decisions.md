@@ -37,7 +37,7 @@
 - Manifest checks consistency among Todoing tasks, OpenSpec artifacts, Git branches/commits, and their relationships.
 - Project identity is required at the integration boundary. The project ID is stored in database metadata and required in every Manifest-facing JSON API request; mismatches are rejected.
 - Manifest's recommended workflow statuses are Backlog, Ready, In Progress, In Review, Reviewed, and Done. Projects may localize display labels.
-- Completion and cancellation are distinct nullable task outcomes. A configured status may map to completed or cancelled; explicit cancellation sets cancelled and requires a non-empty reason (policy [policy], default on). A terminal operation also moves the task into the configured status carrying the same outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained. Workflow status remains independently configurable.
+- Completion and cancellation are distinct nullable task outcomes. A configured status may map to completed or cancelled; explicit cancellation sets cancelled and requires a non-empty reason (policy [policy], default on); creating a task directly in a cancelled-outcome status follows the same rule. A terminal operation also moves the task into the configured status carrying the same outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained. Workflow status remains independently configurable.
 - Todoing hooks are optional; Manifest may use them but must not depend on their presence for core correctness.
 
 ## 3. Selected technical decisions

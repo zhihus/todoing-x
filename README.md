@@ -83,7 +83,7 @@ todoing verify
 todoing snapshot .todoing/snapshots/manual.db
 ```
 
-Statuses remain `todo`, `in_progress`, `done`, and `cancelled`. Custom status definitions are stored in `.todoing/config.toml`. A cancellation always requires a non-empty `--reason` (or API `reason`); the policy lives in the `[policy]` section (`require_cancel_reason = true` by default, `max_cancel_reason_len = 2000`).
+Statuses remain `todo`, `in_progress`, `done`, and `cancelled`. Custom status definitions are stored in `.todoing/config.toml`. `add` without `-s` uses the first enabled configured status; an unknown or disabled `-s` value is rejected with `invalid_status`. A cancellation always requires a non-empty `--reason` (or API `reason`) — including when `add` targets a cancelled-outcome status directly; the reason is recorded in the task history. The policy lives in the `[policy]` section (`require_cancel_reason = true` by default, `max_cancel_reason_len = 2000`).
 
 Physical deletion is disabled. The legacy `delete` command remains recognized but always rejects deletion; use `cancel` to record a terminal outcome while retaining task history.
 

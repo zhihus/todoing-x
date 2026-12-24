@@ -74,7 +74,7 @@ todoing ls --archived
 todoing restore 5
 ```
 
-Completion/cancellation outcomes are distinct from workflow status. Cancellation requires `--reason` (the policy is configurable in `.todoing/config.toml` under `[policy]`). Archiving does not change status or outcome. Physical deletion is rejected.
+Completion/cancellation outcomes are distinct from workflow status. Cancellation requires `--reason` (the policy is configurable in `.todoing/config.toml` under `[policy]`). `add` without `-s` uses the first enabled configured status; `add -s <cancelled status>` requires `--reason` and records it in history. Archiving does not change status or outcome. Physical deletion is rejected.
 
 ### Dependencies, history, and versions
 

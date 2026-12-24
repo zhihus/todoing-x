@@ -47,7 +47,7 @@ Manifest may consume Todoing through its public CLI/JSON contract and apply its 
 
 - Statuses are configurable by the user; Todoing must not hard-code a single workflow.
 - The status configuration is stored in the user-editable .todoing/config.toml file, using TOML format version 1.
-- Users control the available statuses and their ordering. Permitted transitions must be representable and validated.
+- Users control the available statuses and their ordering. Permitted transitions must be representable and validated. Task creation targets a configured status: when omitted, the initial status is the first enabled configured status, and an unknown or disabled status is rejected. Creating a task directly in a cancelled-outcome status requires a cancellation reason under the same policy and records it in the task history.
 - Disabling a status prevents its use for new transitions but must not erase historical records that used it.
 - Manifest may publish a recommended status configuration. Todoing remains workflow-agnostic and does not automatically synchronize or impose Manifest statuses.
 - The Manifest workflow currently uses: Backlog, Ready, In Progress, In Review, Reviewed, and Done (display labels may be localized by the project).

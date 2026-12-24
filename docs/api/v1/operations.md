@@ -52,11 +52,14 @@ Required:
 - title: non-empty string.
 
 Optional:
-- status_id: enabled status ID; defaults to the first enabled status in configuration.
+- status_id: enabled status ID; defaults to the first enabled status in configuration. An unknown or disabled status_id is rejected with `invalid_status`.
 - body: string; defaults to empty.
 - labels: array of non-empty strings; defaults to empty.
+- reason: cancellation reason; required when status_id maps to the cancelled outcome, optional otherwise. A missing, blank, or over-limit reason is rejected with `cancel_reason_required`. A non-empty reason is recorded in the `task.create` operation-history details as `{"reason": "<trimmed text>"}`.
 
 Result: the created task, version 1, and event ID. The ID is allocated transactionally and never reused.
+
+Note (2.0.1 behavior, fixed in 2.0.2): on a store without a `todo` status, the CLI `add` sent the hardcoded `todo` default to `task.create`, which rejected the call with `invalid_status_transition` and a misleading message instead of using the first enabled configured status. Verbatim: `Error: Invalid status transition: Status 'todo' is missing or disabled` and the JSON error code `invalid_status_transition`; no task was created, and the rejection was recorded in history under that wrong code. Since 2.0.2 the default resolves to the first enabled configured status, and an explicit unknown or disabled status_id fails with `invalid_status`.
 
 ### task.list
 
@@ -378,7 +381,7 @@ For every operation, tests must cover:
 
 `todoing ui` serves the same operations over HTTP on 127.0.0.1, reusing the in-process JSON API. Error responses map the stable API error code to an HTTP status and keep the human-readable message in `error` alongside the machine code in `code`:
 
-- 400: invalid_request, unsupported_api_version, project_id_mismatch, config_invalid, migration_required, cancel_reason_required.
+- 400: invalid_request, unsupported_api_version, project_id_mismatch, config_invalid, migration_required, cancel_reason_required, invalid_status.
 - 404: task_not_found, version_not_found, dependency_not_found, external_ref_not_found, review_version_not_found.
 - 409: task_terminal, task_archived, task_locked, lock_expired, stale_lock, invalid_status_transition, dependency_cycle, external_ref_conflict, review_id_conflict.
 - 500: any other failure (store, I/O, internal errors).

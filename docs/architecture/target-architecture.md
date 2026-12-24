@@ -250,7 +250,7 @@ Selected model:
 - Status represents the project's current workflow position.
 - Outcome is absent for active tasks and explicitly set to completed or cancelled for terminal results.
 - A configured status may map to completed (for example, Done).
-- The explicit cancellation operation sets cancelled without changing workflow status and requires a non-empty reason (policy `[policy]`, default on).
+- The explicit cancellation operation sets cancelled without changing workflow status and requires a non-empty reason (policy `[policy]`, default on). Creating a task directly in a cancelled-outcome status requires the same reason.
 - Reopen clears the outcome. If the current status maps to an outcome, reopening requires a configured transition to an enabled status without an outcome; otherwise the current status may be retained.
 
 This preserves the distinction between a configurable status label and the semantic result.

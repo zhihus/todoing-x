@@ -361,6 +361,8 @@ Unknown operations and unsupported envelope fields are rejected, not silently ig
 | lock_expired | Lock lease expired. |
 | stale_lock | Owner/token/fencing generation is no longer valid. |
 | invalid_status_transition | Transition is not allowed by project config. |
+| invalid_status | Requested or defaulted status ID is missing from or disabled in the project config. |
+| cancel_reason_required | A cancelled outcome requires a non-empty cancellation reason within the configured length. |
 | dependency_not_found | Referenced dependency does not exist. |
 | dependency_cycle | Change would introduce a cycle. |
 | version_not_found | Requested version does not exist. |

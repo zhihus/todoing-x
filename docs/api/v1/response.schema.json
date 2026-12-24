@@ -70,6 +70,7 @@
                 "lock_expired",
                 "stale_lock",
                 "invalid_status_transition",
+                "invalid_status",
                 "dependency_not_found",
                 "dependency_cycle",
                 "version_not_found",
@@ -85,6 +86,7 @@
                 "review_version_not_found",
                 "store_already_initialized",
                 "migration_required",
+                "cancel_reason_required",
                 "snapshot_checksum_mismatch"
               ]
             },
