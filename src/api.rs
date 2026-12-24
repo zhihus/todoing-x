@@ -629,6 +629,8 @@ fn execute_with_lock_fallback(
         "task.list" => {
             let args: ListArgs =
                 parse_args(request.args).map_err(|error| invalid(error.to_string()))?;
+            // task.list and task.get report the lock state; every other
+            // operation keeps the plain task shape.
             if args.limit == Some(0) {
                 return Err(invalid("limit must be a positive integer".into()));
             }
@@ -691,7 +693,7 @@ fn execute_with_lock_fallback(
             }
             let task_values = tasks
                 .iter()
-                .map(|task| task_value(&repository, task))
+                .map(|task| task_value_with_lock(&repository, task))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({"tasks": task_values}))
         }
@@ -730,7 +732,7 @@ fn execute_with_lock_fallback(
                 .map(|version| version.version_no)
                 .unwrap_or(0);
             let baseline = repository.get_baseline(task.id).map_err(store_error)?;
-            let task = task_value(&repository, &task)?;
+            let task = task_value_with_lock(&repository, &task)?;
             Ok(
                 json!({"task": task, "version_no": version_no, "baseline_version_no": baseline.map(|value| value.version_no)}),
             )
@@ -1207,6 +1209,28 @@ fn task_value(repository: &TaskRepository, task: &Task) -> Result<Value, ApiErro
     object.insert(
         "external_references".into(),
         metadata["external_references"].clone(),
+    );
+    Ok(value)
+}
+
+/// Task object for the read-only operations (`task.get`, `task.list`): the
+/// shared task fields plus a `lock` snapshot. Other operations keep the
+/// plain `task_value` shape without the lock field.
+fn task_value_with_lock(repository: &TaskRepository, task: &Task) -> Result<Value, ApiError> {
+    let mut value = task_value(repository, task)?;
+    let lock = repository.lock_status(task.id).map_err(store_error)?;
+    let object = value.as_object_mut().expect("task serializes as an object");
+    object.insert(
+        "lock".into(),
+        match lock {
+            Some(status) => serde_json::to_value(&status).map_err(|error| ApiError {
+                code: "internal_error",
+                message: format!("Cannot serialize lock status: {error}"),
+                retryable: false,
+                details: json!({}),
+            })?,
+            None => Value::Null,
+        },
     );
     Ok(value)
 }
@@ -1723,6 +1747,223 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(write.code, "task_locked");
+    }
+
+    /// Acquires a lock directly through the storage layer under the given
+    /// owner id, simulating another process that never passes the API.
+    fn acquire_lock_as(root: &tempfile::TempDir, task_id: i64, owner_id: &str) -> String {
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .expect("open store");
+        let service = crate::storage::TaskLockService::new(store, ProjectConfig::default())
+            .expect("lock service");
+        let actor = ActorContext::new(ActorId::new("api-test-agent").unwrap());
+        service
+            .acquire(TaskId::new(task_id).unwrap(), owner_id, &actor)
+            .expect("acquire lock")
+            .token
+    }
+
+    #[test]
+    fn task_reads_report_null_lock_when_unlocked_and_after_release() {
+        let root = setup_project();
+        let created = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title": "Unlocked task"}),
+            ),
+            root.path(),
+        )
+        .expect("create task");
+        let task_id = created["task"]["id"].as_i64().expect("task ID");
+
+        let fetched = execute(
+            request("api-test-project", "task.get", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .expect("task.get");
+        assert!(fetched["task"]["lock"].is_null());
+
+        let listed = execute(
+            request("api-test-project", "task.list", json!({})),
+            root.path(),
+        )
+        .expect("task.list");
+        assert!(listed["tasks"][0]["lock"].is_null());
+
+        // A released lock row must also report no lock.
+        let locked = execute(
+            request(
+                "api-test-project",
+                "task.lock.acquire",
+                json!({"task_id": task_id}),
+            ),
+            root.path(),
+        )
+        .expect("acquire lock");
+        let mut release = request(
+            "api-test-project",
+            "task.lock.release",
+            json!({
+                "task_id": task_id,
+                "owner_id": locked["owner_id"],
+                "fencing_generation": locked["fencing_generation"]
+            }),
+        );
+        release.lock_token = Some(locked["lock_token"].as_str().expect("token").to_owned());
+        execute(release, root.path()).expect("release lock");
+
+        let fetched = execute(
+            request("api-test-project", "task.get", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .expect("task.get");
+        assert!(fetched["task"]["lock"].is_null());
+    }
+
+    #[test]
+    fn task_reads_report_active_lock_held_by_the_local_owner() {
+        let root = setup_project();
+        let created = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title": "Locally locked task"}),
+            ),
+            root.path(),
+        )
+        .expect("create task");
+        let task_id = created["task"]["id"].as_i64().expect("task ID");
+        let locked = execute(
+            request(
+                "api-test-project",
+                "task.lock.acquire",
+                json!({"task_id": task_id}),
+            ),
+            root.path(),
+        )
+        .expect("acquire lock");
+        let token = locked["lock_token"].as_str().expect("token").to_owned();
+
+        let fetched = execute(
+            request("api-test-project", "task.get", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .expect("task.get");
+        let lock = &fetched["task"]["lock"];
+        assert_eq!(lock["state"], "active");
+        assert_eq!(lock["is_me"], true);
+        assert_eq!(lock["owner_id"], locked["owner_id"]);
+        assert_eq!(lock["fencing_generation"], 1);
+        assert!(lock["expires_at"].as_i64().expect("expiry").is_positive());
+        // The lock field never leaks the token or hints at one.
+        let serialized = serde_json::to_string(&fetched).expect("serialize");
+        assert!(!serialized.contains(&token));
+        assert!(!serialized.contains("token"));
+
+        let listed = execute(
+            request("api-test-project", "task.list", json!({})),
+            root.path(),
+        )
+        .expect("task.list");
+        let lock = &listed["tasks"][0]["lock"];
+        assert_eq!(lock["state"], "active");
+        assert_eq!(lock["is_me"], true);
+    }
+
+    #[test]
+    fn task_reads_report_foreign_lock_and_still_succeed() {
+        let root = setup_project();
+        let created = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title": "Foreign-locked task"}),
+            ),
+            root.path(),
+        )
+        .expect("create task");
+        let task_id = created["task"]["id"].as_i64().expect("task ID");
+        acquire_lock_as(&root, task_id, "session-foreign-owner");
+
+        // Reads stay lock-agnostic: the foreign lock changes nothing except
+        // the reported state.
+        let fetched = execute(
+            request("api-test-project", "task.get", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .expect("task.get succeeds under a foreign lock");
+        let lock = &fetched["task"]["lock"];
+        assert_eq!(lock["state"], "active");
+        assert_eq!(lock["is_me"], false);
+        assert_eq!(lock["owner_id"], "session-foreign-owner");
+        assert_eq!(lock["fencing_generation"], 1);
+        assert!(lock["expires_at"].as_i64().expect("expiry").is_positive());
+
+        let listed = execute(
+            request("api-test-project", "task.list", json!({})),
+            root.path(),
+        )
+        .expect("task.list succeeds under a foreign lock");
+        let entry = listed["tasks"]
+            .as_array()
+            .expect("tasks array")
+            .iter()
+            .find(|task| task["id"].as_i64() == Some(task_id))
+            .expect("locked task listed");
+        assert_eq!(entry["lock"]["state"], "active");
+        assert_eq!(entry["lock"]["is_me"], false);
+    }
+
+    #[test]
+    fn task_reads_report_expired_lock_state() {
+        let root = setup_project();
+        let created = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title": "Expired-lock task"}),
+            ),
+            root.path(),
+        )
+        .expect("create task");
+        let task_id = created["task"]["id"].as_i64().expect("task ID");
+        acquire_lock_as(&root, task_id, "session-foreign-owner");
+        // The API path always uses the system clock, so the lapsed lease is
+        // simulated by moving the stored expiry into the past.
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .expect("open store");
+        store
+            .connection()
+            .expect("connection")
+            .execute(
+                "UPDATE task_locks SET expires_at = 1 WHERE task_id = ?1",
+                rusqlite::params![task_id],
+            )
+            .expect("expire the lock");
+
+        let fetched = execute(
+            request("api-test-project", "task.get", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .expect("task.get");
+        let lock = &fetched["task"]["lock"];
+        assert_eq!(lock["state"], "expired");
+        assert_eq!(lock["expires_at"], 1);
+        assert_eq!(lock["is_me"], false);
+
+        let listed = execute(
+            request("api-test-project", "task.list", json!({})),
+            root.path(),
+        )
+        .expect("task.list");
+        assert_eq!(listed["tasks"][0]["lock"]["state"], "expired");
     }
 }
 

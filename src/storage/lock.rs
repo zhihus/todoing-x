@@ -6,6 +6,7 @@ use crate::{
 };
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     fmt,
@@ -55,6 +56,21 @@ impl fmt::Debug for LockGrant {
             .field("expires_at", &self.expires_at)
             .finish()
     }
+}
+
+/// Read-only snapshot of a task lock row for read-only consumers such as
+/// `task.get` and `task.list`. The lock token and its hash are deliberately
+/// absent: reads report state only, never credentials.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LockStatus {
+    /// `active` while the lease is unexpired, `expired` once it has lapsed.
+    pub state: &'static str,
+    pub owner_id: String,
+    /// Convenience flag: the stored owner equals the requester's
+    /// deterministic local identity. Not an authentication result.
+    pub is_me: bool,
+    pub expires_at: Option<i64>,
+    pub fencing_generation: i64,
 }
 
 #[derive(Clone)]
@@ -160,6 +176,46 @@ impl TaskLockService {
             })?,
             expires_at,
         })
+    }
+
+    /// Reports the lock row of a task for read-only consumers. Returns
+    /// `None` when the task was never locked or the row is released; an
+    /// active row is reported as `expired` once its lease has lapsed.
+    /// `requester_owner_id` is the deterministic local identity used to
+    /// fill `is_me`; the token and its hash are never exposed.
+    pub fn status(
+        &self,
+        task_id: TaskId,
+        requester_owner_id: Option<&str>,
+    ) -> Result<Option<LockStatus>, StoreError> {
+        let connection = self.store.connection()?;
+        let Some(record) = load_lock(&connection, task_id)? else {
+            return Ok(None);
+        };
+        if record.state == "released" {
+            return Ok(None);
+        }
+        if record.state != "active" {
+            return Err(StoreError::InvalidMetadata(
+                "unknown task lock state".into(),
+            ));
+        }
+        let now = self.clock.now_millis();
+        let owner_id = record
+            .owner_id
+            .clone()
+            .ok_or_else(|| StoreError::InvalidMetadata("active lock has no owner".into()))?;
+        Ok(Some(LockStatus {
+            state: if record.expires_at.is_some_and(|expiry| expiry <= now) {
+                "expired"
+            } else {
+                "active"
+            },
+            is_me: requester_owner_id.is_some_and(|requester| owner_id == requester),
+            owner_id,
+            expires_at: record.expires_at,
+            fencing_generation: record.fencing_generation,
+        }))
     }
 
     pub fn acquire(

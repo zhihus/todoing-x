@@ -74,16 +74,18 @@ Optional:
 - reverse: boolean; default false. Default order is descending task ID; reverse=true is ascending.
 - archive_state: active (default), archived, or all.
 
-Locks do not gate reads: a locked task is returned in list/search results with its fields and ID, like any other task.
+Locks do not gate reads: a locked task is returned in list/search results with its fields and ID, like any other task. Every listed task object carries the `lock` field described under task.get.
 
 ### task.get
 
 Required:
 - task_id: positive integer.
 
-Result: current task fields, labels, commit references, dependency IDs, active external references, current outcome, current version number, baseline version number if one exists, revision_count, and final_commit_sha.
+Result: current task fields, labels, commit references, dependency IDs, active external references, current outcome, current version number, baseline version number if one exists, revision_count, final_commit_sha, and `lock`.
 
 A locked task is readable by any client; locks do not gate reads, and a lock credential supplied to task.get is ignored. Archived tasks remain readable by ID, but are omitted from the default task.list result.
+
+`lock` reports the task's lock row to every client without needing a credential: `null` when the task was never locked or the row is released, otherwise an object with `state` (`active` while the lease has not lapsed, `expired` once it has), `owner_id`, `is_me`, `expires_at` (epoch milliseconds, or null when absent), and `fencing_generation`. `is_me` is a convenience flag — true only when the stored owner matches the deterministic local identity of the requesting process — not an authentication result. The lock token and its hash are never included. The field appears only in the task objects of task.get and task.list.
 
 ### task.archive
 

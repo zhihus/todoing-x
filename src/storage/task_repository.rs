@@ -1,5 +1,5 @@
 use super::lock::{
-    Clock, LockCredential, LockGrant, SystemClock, TaskLockService, check_lock_access,
+    Clock, LockCredential, LockGrant, LockStatus, SystemClock, TaskLockService, check_lock_access,
     is_task_locked,
 };
 use super::{Store, StoreError};
@@ -207,6 +207,13 @@ impl TaskRepository {
 
     pub fn lock_service(&self) -> Result<TaskLockService, StoreError> {
         TaskLockService::new(self.store.clone(), self.config.clone())
+    }
+
+    /// Read-only lock snapshot for task reads; `is_me` is filled from the
+    /// recorded local owner identity.
+    pub fn lock_status(&self, task_id: TaskId) -> Result<Option<LockStatus>, StoreError> {
+        self.lock_service()?
+            .status(task_id, self.local_owner_id.as_deref())
     }
 
     fn check_lock(
