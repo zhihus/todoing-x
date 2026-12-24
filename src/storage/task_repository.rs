@@ -137,6 +137,7 @@ pub struct TaskRepository {
     store: Store,
     config: ProjectConfig,
     lock_credential: Option<LockCredential>,
+    local_owner_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +175,7 @@ impl TaskRepository {
             store,
             config,
             lock_credential: None,
+            local_owner_id: None,
         })
     }
 
@@ -195,6 +197,14 @@ impl TaskRepository {
         repository
     }
 
+    /// Records the deterministic owner identity of the local client so that a
+    /// lock held by this same client without a credential is reported as a
+    /// missing credential instead of a foreign lock.
+    pub fn with_local_owner_id(mut self, owner_id: impl Into<String>) -> Self {
+        self.local_owner_id = Some(owner_id.into());
+        self
+    }
+
     pub fn lock_service(&self) -> Result<TaskLockService, StoreError> {
         TaskLockService::new(self.store.clone(), self.config.clone())
     }
@@ -208,6 +218,7 @@ impl TaskRepository {
             connection,
             task_id,
             self.lock_credential.as_ref(),
+            self.local_owner_id.as_deref(),
             SystemClock.now_millis(),
         )
     }
@@ -2256,6 +2267,7 @@ fn extension_error_code(error: &StoreError) -> &'static str {
         StoreError::TaskTerminal => "task_terminal",
         StoreError::TaskArchived => "task_archived",
         StoreError::TaskLocked => "task_locked",
+        StoreError::LockCredentialRequired => "task_locked",
         StoreError::LockExpired => "lock_expired",
         StoreError::StaleLock => "stale_lock",
         StoreError::InvalidTask(message) if message == "external_ref_conflict" => {

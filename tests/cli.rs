@@ -3,17 +3,27 @@ use std::io::Write;
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
 
-fn run(root: &Path, args: &[&str]) -> std::process::Output {
+fn todoing_command(root: &Path, args: &[&str]) -> Command {
     let binary = Path::new(env!("CARGO_BIN_EXE_todoing"));
     let mut paths = vec![binary.parent().unwrap().to_path_buf()];
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
     let path = std::env::join_paths(paths).unwrap();
-    Command::new(binary)
-        .current_dir(root)
-        .env("PATH", path)
-        .args(args)
+    let mut command = Command::new(binary);
+    command.current_dir(root).env("PATH", path).args(args);
+    command
+}
+
+fn run(root: &Path, args: &[&str]) -> std::process::Output {
+    todoing_command(root, args)
+        .output()
+        .expect("todoing binary should run")
+}
+
+fn run_without_lock_token(root: &Path, args: &[&str]) -> std::process::Output {
+    todoing_command(root, args)
+        .env_remove("TODOING_LOCK_TOKEN")
         .output()
         .expect("todoing binary should run")
 }
@@ -604,6 +614,28 @@ fn run_with_input(root: &Path, args: &[&str], input: &str) -> std::process::Outp
     let mut child = Command::new(env!("CARGO_BIN_EXE_todoing"))
         .current_dir(root)
         .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("todoing binary should run");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn run_with_input_without_lock_token(
+    root: &Path,
+    args: &[&str],
+    input: &str,
+) -> std::process::Output {
+    use std::process::Stdio;
+    let mut child = todoing_command(root, args)
+        .env_remove("TODOING_LOCK_TOKEN")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2046,4 +2078,100 @@ fn legacy_cancel_reason_is_persisted_in_frontmatter_and_shown_by_see() {
         stdout.contains("cancel_reason: smoke reason"),
         "see must print the stored reason: {stdout}"
     );
+}
+
+#[test]
+fn cli_write_without_lock_token_on_self_held_lock_blames_the_credential() {
+    let dir = tempdir().unwrap();
+    let initialized = run(dir.path(), &["init", "--json"]);
+    assert!(initialized.status.success());
+
+    let added = run(dir.path(), &["add", "locked task", "--json"]);
+    assert!(added.status.success());
+
+    let acquired = run(dir.path(), &["lock", "acquire", "1", "--json"]);
+    assert!(
+        acquired.status.success(),
+        "{}",
+        String::from_utf8_lossy(&acquired.stderr)
+    );
+    let grant: Value = serde_json::from_slice(&acquired.stdout).unwrap();
+    assert!(!grant["data"]["lock_token"].as_str().unwrap().is_empty());
+
+    // Same client, lock held, but the acquisition token is not in the env:
+    // the refusal must name TODOING_LOCK_TOKEN instead of another client.
+    let refused = run_without_lock_token(dir.path(), &["status", "1", "in_progress", "--json"]);
+    assert_eq!(refused.status.code(), Some(4));
+    let response: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "task_locked");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("TODOING_LOCK_TOKEN"),
+        "message must name the env var: {message}"
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("TODOING_LOCK_TOKEN"),
+        "stderr must name the env var: {stderr}"
+    );
+}
+
+#[test]
+fn api_write_without_lock_token_on_self_held_lock_blames_the_credential() {
+    let dir = tempdir().unwrap();
+    let initialized = run(dir.path(), &["init", "--json"]);
+    assert!(initialized.status.success());
+    let init: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+    let project_id = init["data"]["project_id"].clone();
+
+    let added = run(dir.path(), &["add", "locked task", "--json"]);
+    assert!(added.status.success());
+
+    let acquired = run(dir.path(), &["lock", "acquire", "1", "--json"]);
+    assert!(
+        acquired.status.success(),
+        "{}",
+        String::from_utf8_lossy(&acquired.stderr)
+    );
+    let grant: Value = serde_json::from_slice(&acquired.stdout).unwrap();
+    let token = grant["data"]["lock_token"].as_str().unwrap().to_owned();
+
+    // The API derives its project root from the CLI's, so the same user in the
+    // same directory shares the deterministic lock owner identity.
+    let request = serde_json::json!({
+        "api_version": 1,
+        "project_id": project_id,
+        "actor_id": "api-tester",
+        "operation": "task.status.set",
+        "args": {"task_id": 1, "status_id": "in_progress"},
+        "lock_token": null
+    });
+    let refused =
+        run_with_input_without_lock_token(dir.path(), &["--json", "api"], &request.to_string());
+    assert_eq!(refused.status.code(), Some(4));
+    let response: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "task_locked");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("lock_token") && message.contains("TODOING_LOCK_TOKEN"),
+        "message must name both token channels: {message}"
+    );
+
+    // The same write succeeds once the envelope carries the acquisition token.
+    let request = serde_json::json!({
+        "api_version": 1,
+        "project_id": project_id,
+        "actor_id": "api-tester",
+        "operation": "task.status.set",
+        "args": {"task_id": 1, "status_id": "in_progress"},
+        "lock_token": token
+    });
+    let accepted = run_with_input(dir.path(), &["--json", "api"], &request.to_string());
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    let response: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(response["data"]["task"]["status_id"], "in_progress");
 }

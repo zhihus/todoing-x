@@ -14,6 +14,7 @@ use todoing::{
     migration,
     storage::{
         LockGrant, NewTask, Store as SqliteStore, StoreError, Task as SqliteTask, TaskRepository,
+        owner_id_for_root,
     },
 };
 
@@ -1022,7 +1023,7 @@ fn fail_store(json_output: bool, error: StoreError) -> ! {
         StoreError::DependencyNotFound(_) => ("dependency_not_found", 3, false),
         StoreError::TaskTerminal => ("task_terminal", 4, false),
         StoreError::TaskArchived => ("task_archived", 4, false),
-        StoreError::TaskLocked => ("task_locked", 4, true),
+        StoreError::TaskLocked | StoreError::LockCredentialRequired => ("task_locked", 4, true),
         StoreError::LockExpired => ("lock_expired", 4, false),
         StoreError::StaleLock => ("stale_lock", 4, false),
         StoreError::InvalidStatus(_) => ("invalid_status", 2, false),
@@ -1094,7 +1095,8 @@ fn open_sqlite_context(
     let store =
         SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
     let repository = TaskRepository::new(store.clone(), config.clone())
-        .unwrap_or_else(|error| fail_store(json_output, error));
+        .unwrap_or_else(|error| fail_store(json_output, error))
+        .with_local_owner_id(owner_id_for_root(root));
     let lock_service = repository
         .lock_service()
         .unwrap_or_else(|error| fail_store(json_output, error));
@@ -1227,18 +1229,8 @@ fn parse_edited_task(source: &str, original: &SqliteTask, json_output: bool) -> 
     }
 }
 
-fn new_lock_owner_id(json_output: bool) -> String {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).unwrap_or_else(|error| {
-        cli_failure(
-            json_output,
-            "internal_error",
-            70,
-            format!("Cannot generate lock owner ID: {error}"),
-            false,
-        )
-    });
-    format!("session-{}", hex::encode(bytes))
+fn new_lock_owner_id(root: &std::path::Path) -> String {
+    owner_id_for_root(root)
 }
 
 fn lock_grant_data(grant: &LockGrant) -> serde_json::Value {
@@ -1851,7 +1843,7 @@ fn run_sqlite(cli: Cli) {
         Some(Commands::Lock(args)) => match args.command {
             LockCommands::Acquire { id } => {
                 let task_id = parse_cli_task_id(&id, json_output);
-                let owner = new_lock_owner_id(json_output);
+                let owner = new_lock_owner_id(&root);
                 let grant = context
                     .lock_service
                     .acquire(task_id, &owner, &context.actor)
@@ -1867,7 +1859,7 @@ fn run_sqlite(cli: Cli) {
             }
             LockCommands::Recover { id } => {
                 let task_id = parse_cli_task_id(&id, json_output);
-                let owner = new_lock_owner_id(json_output);
+                let owner = new_lock_owner_id(&root);
                 let grant = context
                     .lock_service
                     .recover(task_id, &owner, &context.actor)

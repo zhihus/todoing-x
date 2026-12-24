@@ -17,6 +17,7 @@ pub enum StoreError {
     DependencyNotFound(i64),
     DependencyCycle,
     TaskLocked,
+    LockCredentialRequired,
     LockExpired,
     StaleLock,
     ProjectIdMismatch { expected: String, actual: String },
@@ -69,6 +70,11 @@ impl fmt::Display for StoreError {
             }
             Self::DependencyCycle => formatter.write_str("Dependency would create a cycle"),
             Self::TaskLocked => formatter.write_str("Task is locked by another client"),
+            Self::LockCredentialRequired => formatter.write_str(
+                "Task is locked by this client, but the lock credential is missing. \
+                 Pass the acquisition token via TODOING_LOCK_TOKEN (CLI) or the \
+                 top-level lock_token request field (JSON API).",
+            ),
             Self::LockExpired => formatter.write_str("Task lock lease has expired"),
             Self::StaleLock => formatter.write_str("Task lock ownership is stale or invalid"),
             Self::ProjectIdMismatch { expected, actual } => {

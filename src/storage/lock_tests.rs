@@ -400,3 +400,78 @@ fn dependency_locked_flag_follows_active_lock_row_and_keeps_real_fields() {
     assert_eq!(state.status_id.as_ref().unwrap().as_str(), "todo");
     assert!(repository.get(prerequisite.id).is_ok());
 }
+
+#[test]
+fn check_lock_access_distinguishes_same_client_without_credential() {
+    use super::lock::{LockCredential, check_lock_access};
+
+    let (_root, store, service, _clock, task_id) = setup();
+    let grant = service.acquire(task_id, "session-owner", &actor()).unwrap();
+    let connection = store.connection().unwrap();
+    let now = 1_000_000;
+
+    // Same client without a credential: missing credential, not a foreign lock.
+    assert!(matches!(
+        check_lock_access(&connection, task_id, None, Some("session-owner"), now),
+        Err(StoreError::LockCredentialRequired)
+    ));
+    // A different client (or no requester identity) stays a plain foreign lock.
+    assert!(matches!(
+        check_lock_access(&connection, task_id, None, Some("session-other"), now),
+        Err(StoreError::TaskLocked)
+    ));
+    assert!(matches!(
+        check_lock_access(&connection, task_id, None, None, now),
+        Err(StoreError::TaskLocked)
+    ));
+    // The owner with its credential keeps succeeding.
+    let credential = LockCredential::from(&grant);
+    assert_eq!(
+        check_lock_access(
+            &connection,
+            task_id,
+            Some(&credential),
+            Some("session-owner"),
+            now
+        )
+        .unwrap(),
+        Some(grant.fencing_generation)
+    );
+}
+
+#[test]
+fn repository_local_owner_id_reports_missing_credential_not_foreign_lock() {
+    use crate::storage::TaskRepository;
+
+    let (_root, store, service, _clock, _raw_task) = setup();
+    let repository = TaskRepository::new(store, ProjectConfig::default()).unwrap();
+    let actor = actor();
+    let task = repository
+        .create(fixture_task("locked task"), &actor)
+        .unwrap();
+    service.acquire(task.id, "session-owner", &actor).unwrap();
+
+    // Same client identity without a credential: the write says the credential
+    // is missing instead of blaming another client.
+    let same_client = repository.clone().with_local_owner_id("session-owner");
+    assert!(matches!(
+        same_client.set_status(
+            task.id,
+            crate::domain::StatusId::new("in_progress").unwrap(),
+            None,
+            &actor
+        ),
+        Err(StoreError::LockCredentialRequired)
+    ));
+    // A different identity keeps the plain foreign-lock error.
+    let foreign = repository.clone().with_local_owner_id("session-foreign");
+    assert!(matches!(
+        foreign.set_status(
+            task.id,
+            crate::domain::StatusId::new("in_progress").unwrap(),
+            None,
+            &actor
+        ),
+        Err(StoreError::TaskLocked)
+    ));
+}

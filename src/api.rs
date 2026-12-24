@@ -1,7 +1,7 @@
 use crate::{
     config::ProjectConfig,
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
-    storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository},
+    storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository, owner_id_for_root},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -326,7 +326,7 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::TaskNotFound(_) => ("task_not_found", false),
         StoreError::TaskTerminal => ("task_terminal", false),
         StoreError::TaskArchived => ("task_archived", false),
-        StoreError::TaskLocked => ("task_locked", true),
+        StoreError::TaskLocked | StoreError::LockCredentialRequired => ("task_locked", true),
         StoreError::LockExpired => ("lock_expired", false),
         StoreError::StaleLock => ("stale_lock", false),
         StoreError::InvalidStatus(_) => ("invalid_status", false),
@@ -500,7 +500,9 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         details: json!({}),
     })?;
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
-    let mut repository = TaskRepository::new(store.clone(), config.clone()).map_err(store_error)?;
+    let mut repository = TaskRepository::new(store.clone(), config.clone())
+        .map_err(store_error)?
+        .with_local_owner_id(owner_id_for_root(root));
     let lock_service = repository.lock_service().map_err(store_error)?;
     if let Some(token) = request.lock_token.as_deref() {
         let raw_task_id = request
@@ -1025,7 +1027,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 ));
             }
             let task_id = id(args.task_id).map_err(|error| invalid(error.to_string()))?;
-            let owner_id = new_owner_id()?;
+            let owner_id = new_owner_id(root);
             let grant = lock_service
                 .acquire(task_id, &owner_id, &actor)
                 .map_err(store_error)?;
@@ -1040,7 +1042,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 ));
             }
             let task_id = id(args.task_id).map_err(|error| invalid(error.to_string()))?;
-            let owner_id = new_owner_id()?;
+            let owner_id = new_owner_id(root);
             let grant = lock_service
                 .recover(task_id, &owner_id, &actor)
                 .map_err(store_error)?;
@@ -1130,15 +1132,8 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
     }
 }
 
-fn new_owner_id() -> Result<String, ApiError> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|error| ApiError {
-        code: "internal_error",
-        message: format!("Cannot generate lock owner ID: {error}"),
-        retryable: false,
-        details: json!({}),
-    })?;
-    Ok(format!("session-{}", hex::encode(bytes)))
+fn new_owner_id(root: &Path) -> String {
+    owner_id_for_root(root)
 }
 
 fn lock_grant_json(grant: &LockGrant) -> Value {

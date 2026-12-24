@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use sha2::{Digest, Sha256};
 use std::{
     fmt,
+    path::Path,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -552,10 +553,28 @@ impl TaskLockService {
     }
 }
 
+/// Deterministic per-machine lock owner identity shared by the CLI and the
+/// JSON API: the same OS user working in the same project root always
+/// derives the same owner id, so a lock acquired by one surface is
+/// recognised as held by the other. The digest input is domain-separated
+/// (prefix, OS user, canonicalized project root); when canonicalization
+/// fails the root path is used as given.
+pub fn owner_id_for_root(root: &Path) -> String {
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_else(|_| "user".to_owned());
+    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let digest = Sha256::digest(
+        format!("todoing-lock-owner\0{user}\0{}", canonical_root.display()).as_bytes(),
+    );
+    format!("session-{}", hex::encode(&digest[..16]))
+}
+
 pub(crate) fn check_lock_access(
     connection: &Connection,
     task_id: TaskId,
     credential: Option<&LockCredential>,
+    requester_owner_id: Option<&str>,
     now_millis: i64,
 ) -> Result<Option<i64>, StoreError> {
     let credential = credential.filter(|value| value.task_id == task_id);
@@ -577,7 +596,18 @@ pub(crate) fn check_lock_access(
         }
         "active" => {
             let Some(credential) = credential else {
-                return Err(StoreError::TaskLocked);
+                // The lock may be held by this very client and only the
+                // credential is missing; say so instead of blaming another
+                // client when the deterministic requester identity matches.
+                return Err(
+                    if requester_owner_id
+                        .is_some_and(|requester| record.owner_id.as_deref() == Some(requester))
+                    {
+                        StoreError::LockCredentialRequired
+                    } else {
+                        StoreError::TaskLocked
+                    },
+                );
             };
             let owner_matches = record.owner_id.as_deref() == Some(credential.owner_id.as_str());
             let generation_matches = record.fencing_generation == credential.fencing_generation;

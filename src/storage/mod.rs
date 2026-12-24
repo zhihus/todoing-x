@@ -17,7 +17,7 @@ mod task_repository_tests;
 mod tests;
 
 pub use error::StoreError;
-pub use lock::{Clock, LockGrant, SystemClock, TaskLockService};
+pub use lock::{Clock, LockGrant, SystemClock, TaskLockService, owner_id_for_root};
 pub use store::{
     IntegrityReport, RestoreReport, SnapshotReport, SnapshotVerificationReport, Store,
 };
