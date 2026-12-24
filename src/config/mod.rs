@@ -12,6 +12,14 @@ fn default_enabled() -> bool {
     true
 }
 
+fn default_require_cancel_reason() -> bool {
+    true
+}
+
+fn default_max_cancel_reason_len() -> usize {
+    2000
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectConfig {
@@ -21,6 +29,8 @@ pub struct ProjectConfig {
     pub statuses: Vec<StatusDefinition>,
     #[serde(default)]
     pub transitions: Vec<StatusTransition>,
+    #[serde(default)]
+    pub policy: PolicyConfig,
 }
 
 impl Default for ProjectConfig {
@@ -37,6 +47,7 @@ impl Default for ProjectConfig {
                 StatusTransition::new("todo", "in_progress"),
                 StatusTransition::new("in_progress", "done"),
             ],
+            policy: PolicyConfig::default(),
         }
     }
 }
@@ -61,6 +72,12 @@ impl ProjectConfig {
 
         if self.statuses.is_empty() {
             return Err(ConfigError::NoStatuses);
+        }
+
+        if self.policy.max_cancel_reason_len == 0 {
+            return Err(ConfigError::InvalidPolicySettings(
+                "policy.max_cancel_reason_len must be greater than zero".into(),
+            ));
         }
 
         if self.locking.lease_seconds < 60
@@ -141,6 +158,25 @@ impl ProjectConfig {
 
     pub fn first_enabled_status(&self) -> Option<&StatusDefinition> {
         self.statuses.iter().find(|status| status.enabled)
+    }
+}
+
+/// Cancellation policy enforced by the task repository for every entry point.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyConfig {
+    #[serde(default = "default_require_cancel_reason")]
+    pub require_cancel_reason: bool,
+    #[serde(default = "default_max_cancel_reason_len")]
+    pub max_cancel_reason_len: usize,
+}
+
+impl Default for PolicyConfig {
+    fn default() -> Self {
+        Self {
+            require_cancel_reason: default_require_cancel_reason(),
+            max_cancel_reason_len: default_max_cancel_reason_len(),
+        }
     }
 }
 
@@ -241,6 +277,7 @@ pub enum ConfigError {
     SelfTransition(String),
     DuplicateTransition { from: String, to: String },
     InvalidLockSettings(String),
+    InvalidPolicySettings(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -270,6 +307,9 @@ impl fmt::Display for ConfigError {
             }
             Self::InvalidLockSettings(message) => {
                 write!(formatter, "Invalid lock settings: {message}")
+            }
+            Self::InvalidPolicySettings(message) => {
+                write!(formatter, "Invalid policy settings: {message}")
             }
         }
     }

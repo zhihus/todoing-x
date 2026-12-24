@@ -10,6 +10,7 @@ pub enum StoreError {
     HistoryRecordFailed(String),
     InvalidConfig(String),
     InvalidStatusTransition(String),
+    CancelReason(String),
     TaskTerminal,
     TaskArchived,
     DependencyNotFound(i64),
@@ -55,6 +56,7 @@ impl fmt::Display for StoreError {
             Self::InvalidStatusTransition(message) => {
                 write!(formatter, "Invalid status transition: {message}")
             }
+            Self::CancelReason(message) => formatter.write_str(message),
             Self::TaskTerminal => {
                 formatter.write_str("Task has a terminal outcome and must be reopened first")
             }

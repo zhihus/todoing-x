@@ -139,6 +139,11 @@ struct AddArgs {
         help = "Initial description body"
     )]
     body: String,
+    #[arg(
+        long,
+        help = "Cancellation reason (required when --status cancels the task)"
+    )]
+    reason: Option<String>,
 }
 #[derive(Args)]
 struct ListArgs {
@@ -207,6 +212,11 @@ struct StatusArgs {
     id: String,
     #[arg(help = "New status: todo, in_progress, done, cancelled")]
     new_status: String,
+    #[arg(
+        long,
+        help = "Cancellation reason (required when the target status cancels the task)"
+    )]
+    reason: Option<String>,
 }
 #[derive(Args)]
 struct LabelArgs {
@@ -674,12 +684,30 @@ fn run_internal_hook(name: &str) -> Result<(), String> {
     }
 }
 
+/// The legacy Markdown store cannot record cancellation reasons in a history, so
+/// cancellation is only accepted with an explicit reason and a pointer to the
+/// SQLite workflow that stores it.
+fn require_legacy_cancel_reason(json_output: bool, reason: Option<&str>) {
+    if reason.map(str::trim).unwrap_or("").is_empty() {
+        cli_failure(
+            json_output,
+            "cancel_reason_required",
+            2,
+            "Cancelling a task requires a reason. Pass --reason, or run 'todoing migrate' and use 'todoing cancel <id> --reason <text>' so the reason is recorded in the task history.",
+            false,
+        );
+    }
+}
+
 fn run_legacy(cli: Cli) {
     let json = cli.json;
     let store = Store::current();
     match cli.command {
         Some(Commands::Add(a)) => {
             let status = TaskStatus::parse(&a.status).unwrap_or_else(|e| fail(e));
+            if status == TaskStatus::Cancelled {
+                require_legacy_cancel_reason(json, a.reason.as_deref());
+            }
             let task = LegacyTask::new(store.next_id(), a.title, status, a.labels, a.body);
             task.validate_for_creation().unwrap_or_else(|e| fail(e));
             if task.status == TaskStatus::Done {
@@ -779,6 +807,9 @@ fn run_legacy(cli: Cli) {
         Some(Commands::Status(a)) => {
             let (_, mut task) = task_or_fail(&store, &a.id);
             let next = TaskStatus::parse(&a.new_status).unwrap_or_else(|e| fail(e));
+            if next == TaskStatus::Cancelled {
+                require_legacy_cancel_reason(json, a.reason.as_deref());
+            }
             if next == TaskStatus::Done && task.status != TaskStatus::Done {
                 run_hook("before-done-git", &task).unwrap_or_else(|e| fail(e));
                 run_hook("before-done-openspec", &task).unwrap_or_else(|e| fail(e));
@@ -986,6 +1017,7 @@ fn fail_store(json_output: bool, error: StoreError) -> ! {
         StoreError::LockExpired => ("lock_expired", 4, false),
         StoreError::StaleLock => ("stale_lock", 4, false),
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", 4, false),
+        StoreError::CancelReason(_) => ("cancel_reason_required", 2, false),
         StoreError::DependencyCycle => ("dependency_cycle", 4, false),
         StoreError::InvalidConfig(_) => ("config_invalid", 2, false),
         StoreError::ProjectIdMismatch { .. } => ("project_id_mismatch", 2, false),
@@ -1527,7 +1559,7 @@ fn run_sqlite(cli: Cli) {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
             let updated = repository
-                .set_status(task_id, status_id, &context.actor)
+                .set_status(task_id, status_id, args.reason.as_deref(), &context.actor)
                 .unwrap_or_else(|error| fail_store(json_output, error));
             cli_success(
                 json_output,
@@ -1971,12 +2003,12 @@ fn run_sqlite(cli: Cli) {
         Some(Commands::InternalHook(args)) => run_internal_hook(&args.name)
             .unwrap_or_else(|error| cli_failure(json_output, "invalid_request", 2, error, false)),
         Some(Commands::Api)
-            | Some(Commands::Init(_))
-            | Some(Commands::Migrate(_))
-            | Some(Commands::Ui(_))
-            | None => {
-                unreachable!()
-            }
+        | Some(Commands::Init(_))
+        | Some(Commands::Migrate(_))
+        | Some(Commands::Ui(_))
+        | None => {
+            unreachable!()
+        }
     }
 }
 

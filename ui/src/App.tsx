@@ -72,10 +72,20 @@ function App() {
   async function moveCard(id: number, statusId: string) {
     const task = board.tasks.find((item) => item.id === id);
     if (!task || task.status_id === statusId) return;
+    const target = board.statuses.find((status) => status.id === statusId);
+    let reason: string | undefined;
+    if (target?.outcome === "cancelled") {
+      const answer = window.prompt("Cancellation reason (required):");
+      if (answer === null || answer.trim() === "") {
+        setError("A cancellation reason is required to move a task to a cancelled column.");
+        return;
+      }
+      reason = answer.trim();
+    }
     try {
       await api(`/api/tasks/${id}/status`, {
         method: "PATCH",
-        body: JSON.stringify({ status_id: statusId }),
+        body: JSON.stringify({ status_id: statusId, ...(reason ? { reason } : {}) }),
       });
       await refresh();
     } catch (e) {

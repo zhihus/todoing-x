@@ -114,6 +114,8 @@ struct UpdatePatch {
 struct StatusArgs {
     task_id: i64,
     status_id: String,
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -326,6 +328,7 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::LockExpired => ("lock_expired", false),
         StoreError::StaleLock => ("stale_lock", false),
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", false),
+        StoreError::CancelReason(_) => ("cancel_reason_required", false),
         StoreError::DependencyNotFound(_) => ("dependency_not_found", false),
         StoreError::DependencyCycle => ("dependency_cycle", false),
         StoreError::VersionNotFound { .. } => ("version_not_found", false),
@@ -711,6 +714,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                 .set_status(
                     id(args.task_id).map_err(|error| invalid(error.to_string()))?,
                     status,
+                    args.reason.as_deref(),
                     &actor,
                 )
                 .map_err(store_error)?;
@@ -2705,5 +2709,116 @@ mod contract_tests {
         )
         .unwrap_err();
         assert_eq!(missing_reference.code, "external_ref_not_found");
+    }
+}
+
+#[cfg(test)]
+mod cancel_reason_tests {
+    use super::*;
+    use std::fs;
+
+    fn setup_project() -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("temporary project");
+        let todoing_dir = root.path().join(".todoing");
+        fs::create_dir_all(&todoing_dir).expect("create project metadata");
+        // No [policy] section: legacy configs must keep working with the new defaults.
+        fs::write(
+            todoing_dir.join("config.toml"),
+            r#"format_version = 1
+
+[[statuses]]
+id = "todo"
+label = "To Do"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+
+[[transitions]]
+from = "todo"
+to = "cancelled"
+"#,
+        )
+        .expect("write config");
+        Store::initialize(root.path(), ProjectId::new("api-test-project").unwrap())
+            .expect("initialize store");
+        root
+    }
+
+    fn request(operation: &str, args: Value) -> Request {
+        Request {
+            api_version: 1,
+            request_id: Some("cancel-reason-test".into()),
+            project_id: "api-test-project".into(),
+            actor_id: "cancel-reason-agent".into(),
+            operation: operation.into(),
+            args,
+            lock_token: None,
+        }
+    }
+
+    fn create_task(root: &std::path::Path, title: &str) -> i64 {
+        let created =
+            execute(request("task.create", json!({"title": title})), root).expect("create task");
+        created["task"]["id"].as_i64().expect("task id")
+    }
+
+    #[test]
+    fn task_cancel_requires_non_empty_reason() {
+        let root = setup_project();
+        let task_id = create_task(root.path(), "cancel via api");
+
+        let missing = execute(
+            request("task.cancel", json!({"task_id": task_id})),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(missing.code, "cancel_reason_required");
+
+        let blank = execute(
+            request("task.cancel", json!({"task_id": task_id, "reason": "   "})),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(blank.code, "cancel_reason_required");
+
+        let cancelled = execute(
+            request(
+                "task.cancel",
+                json!({"task_id": task_id, "reason": "obsolete"}),
+            ),
+            root.path(),
+        )
+        .expect("cancel with reason");
+        assert_eq!(cancelled["task"]["outcome"], "cancelled");
+    }
+
+    #[test]
+    fn task_status_set_to_cancelled_status_requires_reason() {
+        let root = setup_project();
+        let task_id = create_task(root.path(), "status path");
+
+        // Mirrors the payload the Kanban UI server sends for a drag without a reason.
+        let missing = execute(
+            request(
+                "task.status.set",
+                json!({"task_id": task_id, "status_id": "cancelled", "reason": null}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(missing.code, "cancel_reason_required");
+
+        let cancelled = execute(
+            request(
+                "task.status.set",
+                json!({"task_id": task_id, "status_id": "cancelled", "reason": "dragged with reason"}),
+            ),
+            root.path(),
+        )
+        .expect("status set with reason");
+        assert_eq!(cancelled["task"]["outcome"], "cancelled");
+        assert_eq!(cancelled["task"]["status_id"], "cancelled");
     }
 }

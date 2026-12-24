@@ -253,6 +253,21 @@ impl TaskRepository {
         }
         new_task.outcome = mapped_outcome;
 
+        if let Err(error) = self.ensure_cancel_reason(
+            mapped_outcome,
+            None,
+            "Create the task in an active status, then cancel it with a reason.",
+        ) {
+            return self.reject_operation(
+                None,
+                actor,
+                "task.create",
+                "cancel_reason_required",
+                serde_json::to_string(&new_task).ok(),
+                error,
+            );
+        }
+
         let mut connection = self.store.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_string();
@@ -631,6 +646,21 @@ impl TaskRepository {
                 );
             }
             updated.outcome = self.config.outcome_for_status(task.status_id.as_str());
+            if let Err(error) = self.ensure_cancel_reason(
+                updated.outcome,
+                None,
+                "Use the cancel operation with a reason instead of moving the task to a cancelled status.",
+            ) {
+                drop(transaction);
+                return self.reject_operation(
+                    Some(task.id),
+                    actor,
+                    "task.update",
+                    "cancel_reason_required",
+                    serde_json::to_string(task).ok(),
+                    error,
+                );
+            }
         }
 
         if same_task_state(&previous, &updated) {
@@ -660,6 +690,7 @@ impl TaskRepository {
         &self,
         task_id: TaskId,
         target: StatusId,
+        reason: Option<&str>,
         actor: &ActorContext,
     ) -> Result<Task, StoreError> {
         let mut connection = self.store.connection()?;
@@ -721,9 +752,27 @@ impl TaskRepository {
             );
         }
 
+        let target_outcome = self.config.outcome_for_status(target.as_str());
+        if let Err(error) = self.ensure_cancel_reason(
+            target_outcome,
+            reason,
+            "Pass --reason (CLI) or reason (API) with a non-empty text.",
+        ) {
+            drop(transaction);
+            return self.reject_operation(
+                Some(task_id),
+                actor,
+                "task.status.set",
+                "cancel_reason_required",
+                Some(serde_json::json!({"status_id": target, "reason": reason}).to_string()),
+                error,
+            );
+        }
+
         let mut updated = previous.clone();
         updated.status_id = target;
-        updated.outcome = self.config.outcome_for_status(updated.status_id.as_str());
+        updated.outcome = target_outcome;
+        let details = reason.map(|reason| serde_json::json!({"reason": reason}).to_string());
         let revision = self.config_revision()?;
         let result = persist_task_change(
             &transaction,
@@ -731,7 +780,7 @@ impl TaskRepository {
             updated,
             actor,
             "task.status.set",
-            None,
+            details.as_deref(),
             Some(&revision),
         )?;
         transaction.commit()?;
@@ -748,6 +797,20 @@ impl TaskRepository {
         reason: Option<&str>,
         actor: &ActorContext,
     ) -> Result<Task, StoreError> {
+        if let Err(error) = self.ensure_cancel_reason(
+            Some(TaskOutcome::Cancelled),
+            reason,
+            "Pass --reason (CLI) or reason (API) with a non-empty text.",
+        ) {
+            return self.reject_operation(
+                Some(task_id),
+                actor,
+                "task.cancel",
+                "cancel_reason_required",
+                None,
+                error,
+            );
+        }
         if reason.is_some_and(|value| value.trim().is_empty()) {
             return self.reject_operation(
                 Some(task_id),
@@ -760,6 +823,33 @@ impl TaskRepository {
         }
         let details = reason.map(|reason| serde_json::json!({"reason": reason}).to_string());
         self.set_terminal_outcome(task_id, TaskOutcome::Cancelled, details.as_deref(), actor)
+    }
+
+    /// Single enforcement point for the cancellation-reason policy: whenever the
+    /// targeted state produces a cancelled outcome, a non-empty reason within the
+    /// configured limit is required. Returns Ok when the policy is disabled or the
+    /// outcome is not a cancellation.
+    fn ensure_cancel_reason(
+        &self,
+        outcome: Option<TaskOutcome>,
+        reason: Option<&str>,
+        guidance: &str,
+    ) -> Result<(), StoreError> {
+        if outcome != Some(TaskOutcome::Cancelled) || !self.config.policy.require_cancel_reason {
+            return Ok(());
+        }
+        match reason.map(str::trim) {
+            None | Some("") => Err(StoreError::CancelReason(format!(
+                "A cancellation reason is required. {guidance}"
+            ))),
+            Some(value) if value.chars().count() > self.config.policy.max_cancel_reason_len => {
+                Err(StoreError::CancelReason(format!(
+                    "Cancellation reason exceeds the configured limit of {} characters.",
+                    self.config.policy.max_cancel_reason_len
+                )))
+            }
+            Some(_) => Ok(()),
+        }
     }
 
     pub fn reopen(

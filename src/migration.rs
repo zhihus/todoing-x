@@ -1,7 +1,7 @@
 use crate::{
     Store as LegacyStore, TODOING_DIR, Task as LegacyTask, TaskDateTime,
     TaskStatus as LegacyStatus,
-    config::{LockConfig, ProjectConfig, StatusDefinition, StatusTransition},
+    config::{LockConfig, PolicyConfig, ProjectConfig, StatusDefinition, StatusTransition},
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskOutcome},
     storage::{Store as SqliteStore, StoreError, TaskRepository},
 };
@@ -190,6 +190,7 @@ fn legacy_compatibility_config() -> ProjectConfig {
         locking: LockConfig::default(),
         statuses,
         transitions,
+        policy: PolicyConfig::default(),
     }
 }
 

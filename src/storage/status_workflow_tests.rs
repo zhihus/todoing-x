@@ -32,7 +32,12 @@ fn configured_transition_changes_status_and_records_config_revision() {
     let task = repository.create(new_task("workflow"), &actor()).unwrap();
 
     let updated = repository
-        .set_status(task.id, StatusId::new("in_progress").unwrap(), &actor())
+        .set_status(
+            task.id,
+            StatusId::new("in_progress").unwrap(),
+            None,
+            &actor(),
+        )
         .unwrap();
 
     assert_eq!(updated.status_id.as_str(), "in_progress");
@@ -48,7 +53,7 @@ fn forbidden_transition_is_rejected_and_recorded_without_mutation() {
     let task = repository.create(new_task("workflow"), &actor()).unwrap();
 
     assert!(matches!(
-        repository.set_status(task.id, StatusId::new("done").unwrap(), &actor()),
+        repository.set_status(task.id, StatusId::new("done").unwrap(), None, &actor()),
         Err(StoreError::InvalidStatusTransition(_))
     ));
 
@@ -64,11 +69,21 @@ fn entering_a_status_with_completed_outcome_sets_task_outcome() {
     let (_root, repository) = repository(ProjectConfig::default());
     let task = repository.create(new_task("workflow"), &actor()).unwrap();
     let in_progress = repository
-        .set_status(task.id, StatusId::new("in_progress").unwrap(), &actor())
+        .set_status(
+            task.id,
+            StatusId::new("in_progress").unwrap(),
+            None,
+            &actor(),
+        )
         .unwrap();
 
     let completed = repository
-        .set_status(in_progress.id, StatusId::new("done").unwrap(), &actor())
+        .set_status(
+            in_progress.id,
+            StatusId::new("done").unwrap(),
+            None,
+            &actor(),
+        )
         .unwrap();
 
     assert_eq!(completed.status_id.as_str(), "done");
@@ -82,7 +97,12 @@ fn terminal_task_cannot_use_normal_status_transition_or_update() {
     repository.complete(task.id, &actor()).unwrap();
 
     assert!(matches!(
-        repository.set_status(task.id, StatusId::new("in_progress").unwrap(), &actor()),
+        repository.set_status(
+            task.id,
+            StatusId::new("in_progress").unwrap(),
+            None,
+            &actor()
+        ),
         Err(StoreError::TaskTerminal)
     ));
 
@@ -133,10 +153,15 @@ fn reopening_a_terminal_status_requires_a_valid_nonterminal_target() {
         .create(new_task("reopen mapped status"), &actor())
         .unwrap();
     let active = repository
-        .set_status(task.id, StatusId::new("in_progress").unwrap(), &actor())
+        .set_status(
+            task.id,
+            StatusId::new("in_progress").unwrap(),
+            None,
+            &actor(),
+        )
         .unwrap();
     let done = repository
-        .set_status(active.id, StatusId::new("done").unwrap(), &actor())
+        .set_status(active.id, StatusId::new("done").unwrap(), None, &actor())
         .unwrap();
 
     assert!(matches!(
@@ -168,7 +193,7 @@ fn disabled_status_cannot_be_assigned_to_a_task() {
     let task = repository.create(new_task("disabled"), &actor()).unwrap();
 
     assert!(matches!(
-        repository.set_status(task.id, StatusId::new("paused").unwrap(), &actor()),
+        repository.set_status(task.id, StatusId::new("paused").unwrap(), None, &actor()),
         Err(StoreError::InvalidStatusTransition(_))
     ));
 }

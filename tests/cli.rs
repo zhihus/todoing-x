@@ -142,7 +142,10 @@ fn status_arguments_are_case_insensitive_like_python() {
         String::from_utf8_lossy(&added.stderr)
     );
 
-    let changed = run(dir.path(), &["status", "1", "CANCELLED"]);
+    let changed = run(
+        dir.path(),
+        &["status", "1", "CANCELLED", "--reason", "case test"],
+    );
     assert!(
         changed.status.success(),
         "{}",
@@ -1272,7 +1275,11 @@ fn legacy_cli_accepts_every_original_status_value() {
     assert!(added.status.success());
 
     for status in ["todo", "in_progress", "cancelled"] {
-        let changed = run(dir.path(), &["status", "1", status]);
+        let mut args = vec!["status", "1", status];
+        if status == "cancelled" {
+            args.extend(["--reason", "legacy compatibility"]);
+        }
+        let changed = run(dir.path(), &args);
         assert!(
             changed.status.success(),
             "status {status} rejected: {}",
@@ -1726,4 +1733,132 @@ fn sqlite_cli_archive_restore_is_explicit_non_destructive_and_versioned() {
     assert!(dependencies.status.success());
     let dependencies: Value = serde_json::from_slice(&dependencies.stdout).unwrap();
     assert_eq!(dependencies["data"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn cancellation_reason_is_enforced_in_sqlite_mode() {
+    let dir = tempdir().unwrap();
+    let initialized = run(dir.path(), &["init", "--json"]);
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+    // Legacy config without [policy]: defaults must apply (reason required).
+    fs::write(
+        dir.path().join(".todoing").join("config.toml"),
+        r#"format_version = 1
+
+[[statuses]]
+id = "todo"
+label = "To Do"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+
+[[transitions]]
+from = "todo"
+to = "cancelled"
+"#,
+    )
+    .unwrap();
+
+    let added = run(dir.path(), &["add", "reason check", "--json"]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+
+    let missing = run(dir.path(), &["cancel", "1", "--json"]);
+    assert!(!missing.status.success());
+    let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(missing["ok"], false);
+    assert_eq!(missing["error"]["code"], "cancel_reason_required");
+    assert!(
+        missing["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("cancellation reason"),
+        "error message must mention the cancellation reason: {missing}"
+    );
+
+    let history = run(dir.path(), &["history", "1", "--json"]);
+    assert!(
+        history.status.success(),
+        "{}",
+        String::from_utf8_lossy(&history.stderr)
+    );
+    let history: Value = serde_json::from_slice(&history.stdout).unwrap();
+    assert!(history["data"].as_array().unwrap().iter().any(|entry| {
+        entry["operation"] == "task.cancel"
+            && entry["outcome"] == "rejected"
+            && entry["error_code"] == "cancel_reason_required"
+    }));
+
+    let cancelled = run(dir.path(), &["cancel", "1", "--reason", "smoke", "--json"]);
+    assert!(
+        cancelled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cancelled.stderr)
+    );
+    let cancelled: Value = serde_json::from_slice(&cancelled.stdout).unwrap();
+    assert_eq!(cancelled["data"]["outcome"], "cancelled");
+
+    let added = run(dir.path(), &["add", "status path", "--json"]);
+    assert!(added.status.success());
+    let no_reason = run(dir.path(), &["status", "2", "cancelled", "--json"]);
+    assert!(!no_reason.status.success());
+    let no_reason: Value = serde_json::from_slice(&no_reason.stdout).unwrap();
+    assert_eq!(no_reason["error"]["code"], "cancel_reason_required");
+
+    let with_reason = run(
+        dir.path(),
+        &[
+            "status",
+            "2",
+            "cancelled",
+            "--reason",
+            "via status",
+            "--json",
+        ],
+    );
+    assert!(
+        with_reason.status.success(),
+        "{}",
+        String::from_utf8_lossy(&with_reason.stderr)
+    );
+    let with_reason: Value = serde_json::from_slice(&with_reason.stdout).unwrap();
+    assert_eq!(with_reason["data"]["status_id"], "cancelled");
+    assert_eq!(with_reason["data"]["outcome"], "cancelled");
+}
+
+#[test]
+fn legacy_status_cancelled_requires_reason() {
+    let dir = tempdir().unwrap();
+    let added = run(dir.path(), &["add", "legacy cancel"]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+
+    let missing = run(dir.path(), &["status", "1", "cancelled"]);
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("requires a reason"),
+        "stderr must explain the missing reason"
+    );
+
+    let with_reason = run(
+        dir.path(),
+        &["status", "1", "cancelled", "--reason", "legacy note"],
+    );
+    assert!(
+        with_reason.status.success(),
+        "{}",
+        String::from_utf8_lossy(&with_reason.stderr)
+    );
 }

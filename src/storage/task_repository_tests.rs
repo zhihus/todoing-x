@@ -1,5 +1,5 @@
-use super::{NewTask, Store, TaskRepository};
-use crate::config::ProjectConfig;
+use super::{HistoryOutcome, NewTask, Store, StoreError, Task, TaskRepository};
+use crate::config::{PolicyConfig, ProjectConfig, StatusDefinition, StatusTransition};
 use crate::domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId, TaskOutcome};
 use tempfile::tempdir;
 
@@ -816,4 +816,200 @@ fn review_list_supports_bounded_cursor_pagination() {
     assert_eq!(second["reviews"].as_array().unwrap().len(), 1);
     assert_ne!(records[0]["record_id"], second["reviews"][0]["record_id"]);
     assert!(repository.review_list(task.id, None, Some(0)).is_err());
+}
+
+fn repository_with_policy(policy: PolicyConfig) -> (tempfile::TempDir, TaskRepository) {
+    let root = tempdir().unwrap();
+    let store =
+        Store::initialize(root.path(), ProjectId::new("cancel-reason-tests").unwrap()).unwrap();
+    let config = ProjectConfig {
+        statuses: vec![
+            StatusDefinition::new("todo", "To Do"),
+            StatusDefinition::new("in_progress", "In Progress"),
+            StatusDefinition::with_outcome("done", "Done", TaskOutcome::Completed),
+            StatusDefinition::with_outcome("cancelled", "Cancelled", TaskOutcome::Cancelled),
+        ],
+        transitions: vec![
+            StatusTransition::new("todo", "in_progress"),
+            StatusTransition::new("in_progress", "done"),
+            StatusTransition::new("todo", "cancelled"),
+            StatusTransition::new("in_progress", "cancelled"),
+        ],
+        policy,
+        ..ProjectConfig::default()
+    };
+    let repository = TaskRepository::new(store, config).unwrap();
+    (root, repository)
+}
+
+fn cancel_repository() -> (tempfile::TempDir, TaskRepository) {
+    repository_with_policy(PolicyConfig::default())
+}
+
+fn active_task(repository: &TaskRepository, title: &str) -> Task {
+    repository
+        .create(
+            NewTask {
+                title: title.into(),
+                ..new_task(title)
+            },
+            &actor(),
+        )
+        .unwrap()
+}
+
+#[test]
+fn cancel_without_reason_is_rejected_and_recorded_in_history() {
+    let (_root, repository) = cancel_repository();
+    let task = active_task(&repository, "needs reason");
+
+    let error = repository.cancel(task.id, None, &actor()).unwrap_err();
+    assert!(matches!(error, StoreError::CancelReason(_)));
+
+    let history = repository.get_history(task.id).unwrap();
+    let rejection = history
+        .iter()
+        .find(|entry| entry.operation == "task.cancel")
+        .expect("rejection must be recorded");
+    assert_eq!(rejection.outcome, HistoryOutcome::Rejected);
+    assert_eq!(
+        rejection.error_code.as_deref(),
+        Some("cancel_reason_required")
+    );
+    assert_eq!(repository.get(task.id).unwrap().outcome, None);
+}
+
+#[test]
+fn cancel_with_blank_reason_is_rejected() {
+    let (_root, repository) = cancel_repository();
+    let task = active_task(&repository, "blank reason");
+
+    let error = repository
+        .cancel(task.id, Some("   "), &actor())
+        .unwrap_err();
+    assert!(matches!(error, StoreError::CancelReason(_)));
+}
+
+#[test]
+fn cancel_with_overlong_reason_is_rejected() {
+    let (_root, repository) = cancel_repository();
+    let task = active_task(&repository, "long reason");
+    let reason = "x".repeat(2001);
+
+    let error = repository
+        .cancel(task.id, Some(&reason), &actor())
+        .unwrap_err();
+    assert!(matches!(error, StoreError::CancelReason(_)));
+}
+
+#[test]
+fn cancel_with_reason_succeeds_and_stores_reason_in_history() {
+    let (_root, repository) = cancel_repository();
+    let task = active_task(&repository, "keep reason");
+
+    let cancelled = repository
+        .cancel(task.id, Some("superseded by another task"), &actor())
+        .unwrap();
+    assert_eq!(cancelled.outcome, Some(TaskOutcome::Cancelled));
+
+    let history = repository.get_history(task.id).unwrap();
+    let entry = history
+        .iter()
+        .find(|entry| entry.operation == "task.cancel")
+        .expect("cancellation must be recorded");
+    assert_eq!(entry.outcome, HistoryOutcome::Succeeded);
+    let details: serde_json::Value =
+        serde_json::from_str(entry.details_json.as_deref().unwrap()).unwrap();
+    assert_eq!(details["reason"], "superseded by another task");
+}
+
+#[test]
+fn set_status_to_cancelled_requires_reason() {
+    let (_root, repository) = cancel_repository();
+    let task = active_task(&repository, "status path");
+
+    let error = repository
+        .set_status(task.id, StatusId::new("cancelled").unwrap(), None, &actor())
+        .unwrap_err();
+    assert!(matches!(error, StoreError::CancelReason(_)));
+    let history = repository.get_history(task.id).unwrap();
+    assert!(history.iter().any(|entry| {
+        entry.operation == "task.status.set"
+            && entry.outcome == HistoryOutcome::Rejected
+            && entry.error_code.as_deref() == Some("cancel_reason_required")
+    }));
+
+    let cancelled = repository
+        .set_status(
+            task.id,
+            StatusId::new("cancelled").unwrap(),
+            Some("no longer relevant"),
+            &actor(),
+        )
+        .unwrap();
+    assert_eq!(cancelled.outcome, Some(TaskOutcome::Cancelled));
+}
+
+#[test]
+fn update_to_cancelled_status_is_rejected_without_reason() {
+    let (_root, repository) = cancel_repository();
+    let mut task = active_task(&repository, "update path");
+
+    task.status_id = StatusId::new("cancelled").unwrap();
+    let error = repository.update(&task, &actor()).unwrap_err();
+    assert!(matches!(error, StoreError::CancelReason(_)));
+    assert_eq!(repository.get(task.id).unwrap().status_id.as_str(), "todo");
+}
+
+#[test]
+fn create_with_cancelled_status_is_rejected_without_reason() {
+    let (_root, repository) = cancel_repository();
+
+    let error = repository
+        .create(
+            NewTask {
+                title: "born cancelled".into(),
+                status_id: StatusId::new("cancelled").unwrap(),
+                outcome: None,
+                body: "body".into(),
+                labels: vec![],
+                commit_refs: vec![],
+            },
+            &actor(),
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::CancelReason(_)));
+}
+
+#[test]
+fn policy_disabled_restores_optional_cancel_reason() {
+    let (_root, repository) = repository_with_policy(PolicyConfig {
+        require_cancel_reason: false,
+        max_cancel_reason_len: 2000,
+    });
+    let task = active_task(&repository, "legacy behavior");
+
+    let cancelled = repository.cancel(task.id, None, &actor()).unwrap();
+    assert_eq!(cancelled.outcome, Some(TaskOutcome::Cancelled));
+    let history = repository.get_history(task.id).unwrap();
+    assert!(history.iter().any(|entry| entry.operation == "task.cancel"
+        && entry.outcome == HistoryOutcome::Succeeded
+        && entry.details_json.is_none()));
+
+    let reopened = repository.reopen(task.id, None, &actor()).unwrap();
+    assert_eq!(reopened.outcome, None);
+    let born_cancelled = repository
+        .create(
+            NewTask {
+                title: "born cancelled again".into(),
+                status_id: StatusId::new("cancelled").unwrap(),
+                outcome: None,
+                body: "body".into(),
+                labels: vec![],
+                commit_refs: vec![],
+            },
+            &actor(),
+        )
+        .unwrap();
+    assert_eq!(born_cancelled.outcome, Some(TaskOutcome::Cancelled));
 }

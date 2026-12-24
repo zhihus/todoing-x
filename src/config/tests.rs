@@ -1,4 +1,4 @@
-use super::{ConfigError, ProjectConfig, StatusDefinition, StatusTransition};
+use super::{ConfigError, PolicyConfig, ProjectConfig, StatusDefinition, StatusTransition};
 use crate::domain::TaskOutcome;
 
 fn sample() -> ProjectConfig {
@@ -14,6 +14,7 @@ fn sample() -> ProjectConfig {
             StatusTransition::new("todo", "in_progress"),
             StatusTransition::new("in_progress", "done"),
         ],
+        policy: PolicyConfig::default(),
     }
 }
 
