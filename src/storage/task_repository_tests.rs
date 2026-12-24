@@ -834,6 +834,7 @@ fn repository_with_policy(policy: PolicyConfig) -> (tempfile::TempDir, TaskRepos
             StatusTransition::new("in_progress", "done"),
             StatusTransition::new("todo", "cancelled"),
             StatusTransition::new("in_progress", "cancelled"),
+            StatusTransition::new("cancelled", "todo"),
         ],
         policy,
         ..ProjectConfig::default()
@@ -996,7 +997,11 @@ fn policy_disabled_restores_optional_cancel_reason() {
         && entry.outcome == HistoryOutcome::Succeeded
         && entry.details_json.is_none()));
 
-    let reopened = repository.reopen(task.id, None, &actor()).unwrap();
+    // Cancel now lands on the configured cancelled status, so reopening needs
+    // an explicit nonterminal target with a configured transition.
+    let reopened = repository
+        .reopen(task.id, Some(StatusId::new("todo").unwrap()), &actor())
+        .unwrap();
     assert_eq!(reopened.outcome, None);
     let born_cancelled = repository
         .create(

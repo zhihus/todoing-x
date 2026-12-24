@@ -1025,6 +1025,22 @@ impl TaskRepository {
 
         let mut updated = previous.clone();
         updated.outcome = Some(outcome);
+        // A terminal operation also moves the task into the configured status
+        // that carries the same outcome, when such a status is enabled and the
+        // transition is allowed. Without a reachable match the status is kept.
+        let target = self
+            .config
+            .statuses
+            .iter()
+            .filter(|status| status.enabled && status.outcome == Some(outcome))
+            .find(|status| {
+                self.config
+                    .is_transition_allowed(previous.status_id.as_str(), &status.id)
+            });
+        if let Some(target) = target {
+            updated.status_id =
+                StatusId::new(target.id.clone()).expect("configured status ids are valid");
+        }
         let result = persist_task_change(
             &transaction,
             &previous,

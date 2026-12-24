@@ -1,6 +1,6 @@
 use super::{NewTask, Store, StoreError, TaskRepository};
 use crate::{
-    config::{ProjectConfig, StatusTransition},
+    config::{ProjectConfig, StatusDefinition, StatusTransition},
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskOutcome},
 };
 use tempfile::tempdir;
@@ -178,6 +178,64 @@ fn reopening_a_terminal_status_requires_a_valid_nonterminal_target() {
         .unwrap();
     assert_eq!(reopened.status_id.as_str(), "in_progress");
     assert_eq!(reopened.outcome, None);
+}
+
+#[test]
+fn terminal_operation_moves_task_into_configured_outcome_status() {
+    let config = ProjectConfig {
+        statuses: vec![
+            StatusDefinition::new("todo", "To Do"),
+            StatusDefinition::new("in_progress", "In Progress"),
+            StatusDefinition::with_outcome("done", "Done", TaskOutcome::Completed),
+            StatusDefinition::with_outcome("cancelled", "Cancelled", TaskOutcome::Cancelled),
+        ],
+        transitions: vec![
+            StatusTransition::new("todo", "in_progress"),
+            StatusTransition::new("in_progress", "done"),
+            StatusTransition::new("todo", "cancelled"),
+            StatusTransition::new("in_progress", "cancelled"),
+        ],
+        ..ProjectConfig::default()
+    };
+    let (_root, repository) = repository(config);
+    let task = repository
+        .create(new_task("terminal column"), &actor())
+        .unwrap();
+
+    let cancelled = repository
+        .cancel(task.id, Some("no longer needed"), &actor())
+        .unwrap();
+    assert_eq!(cancelled.status_id.as_str(), "cancelled");
+    assert_eq!(cancelled.outcome, Some(TaskOutcome::Cancelled));
+
+    let other = repository
+        .create(new_task("terminal column two"), &actor())
+        .unwrap();
+    let in_progress = repository
+        .set_status(
+            other.id,
+            StatusId::new("in_progress").unwrap(),
+            None,
+            &actor(),
+        )
+        .unwrap();
+    let completed = repository.complete(in_progress.id, &actor()).unwrap();
+    assert_eq!(completed.status_id.as_str(), "done");
+    assert_eq!(completed.outcome, Some(TaskOutcome::Completed));
+}
+
+#[test]
+fn terminal_operation_keeps_status_without_a_matching_outcome_status() {
+    let (_root, repository) = repository(ProjectConfig::default());
+    let task = repository
+        .create(new_task("no cancelled status"), &actor())
+        .unwrap();
+
+    let cancelled = repository
+        .cancel(task.id, Some("still cancelled"), &actor())
+        .unwrap();
+    assert_eq!(cancelled.status_id.as_str(), "todo");
+    assert_eq!(cancelled.outcome, Some(TaskOutcome::Cancelled));
 }
 
 #[test]
