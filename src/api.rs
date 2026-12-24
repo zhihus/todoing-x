@@ -283,7 +283,17 @@ struct LockOwnerArgs {
 }
 
 fn parse_args<T: DeserializeOwned>(value: Value) -> Result<T, String> {
-    serde_json::from_value(value).map_err(|error| format!("Invalid operation arguments: {error}"))
+    serde_json::from_value(value).map_err(|error| {
+        let message = error.to_string();
+        if message.contains("unknown field `lock_token`") {
+            "Invalid operation arguments: `lock_token` is a top-level request field \
+             (or the TODOING_LOCK_TOKEN environment variable) and is not accepted \
+             inside `args`"
+                .to_string()
+        } else {
+            format!("Invalid operation arguments: {message}")
+        }
+    })
 }
 
 fn id(raw: i64) -> Result<TaskId, String> {
@@ -377,7 +387,21 @@ fn store_error(error: StoreError) -> ApiError {
     }
 }
 
+/// Execute a request without any fallback lock credential. This is the
+/// entry point for the embedded UI server and the unit tests: a server
+/// process environment must never leak the owner credential to requests.
 fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
+    execute_with_lock_fallback(request, root, None)
+}
+
+/// Execute a request; when the envelope carries no `lock_token`, fall back
+/// to `fallback` (the `TODOING_LOCK_TOKEN` environment variable read by the
+/// CLI stdin transport). The explicit envelope field always wins.
+fn execute_with_lock_fallback(
+    request: Request,
+    root: &Path,
+    fallback: Option<&str>,
+) -> Result<Value, ApiError> {
     if request.api_version != 1 {
         return Err(ApiError {
             code: "unsupported_api_version",
@@ -504,7 +528,16 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         .map_err(store_error)?
         .with_local_owner_id(owner_id_for_root(root));
     let lock_service = repository.lock_service().map_err(store_error)?;
-    if let Some(token) = request.lock_token.as_deref() {
+    // The explicit envelope field wins; the fallback is the environment
+    // credential read by the CLI transport only.
+    let credential = request.lock_token.as_deref().or(fallback);
+    // Acquisition and recovery must work even when the environment carries a
+    // token, so they only honour the explicit envelope field here.
+    let grant_credential = match request.operation.as_str() {
+        "task.lock.acquire" | "task.lock.recover" => request.lock_token.as_deref(),
+        _ => credential,
+    };
+    if let Some(token) = grant_credential {
         let raw_task_id = request
             .args
             .get("task_id")
@@ -1051,7 +1084,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
         "task.lock.heartbeat" | "task.lock.release" => {
             let args: LockOwnerArgs =
                 parse_args(request.args).map_err(|error| invalid(error.to_string()))?;
-            let token = request.lock_token.as_deref().ok_or_else(|| {
+            let token = credential.ok_or_else(|| {
                 invalid("lock_token is required for heartbeat and release".into())
             })?;
             let task_id = id(args.task_id).map_err(|error| invalid(error.to_string()))?;
@@ -1223,7 +1256,10 @@ pub fn run() {
     let (request_id, response) = match result {
         Ok(request) => {
             let request_id = request.request_id.clone();
-            let response = execute(request, Path::new("."));
+            // The CLI stdin transport may supply the lock credential through
+            // the environment; the envelope field still takes precedence.
+            let fallback = std::env::var("TODOING_LOCK_TOKEN").ok();
+            let response = execute_with_lock_fallback(request, Path::new("."), fallback.as_deref());
             (request_id, response)
         }
         Err(error) => (None, Err(error)),

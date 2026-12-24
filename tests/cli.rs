@@ -2175,3 +2175,339 @@ fn api_write_without_lock_token_on_self_held_lock_blames_the_credential() {
     let response: Value = serde_json::from_slice(&accepted.stdout).unwrap();
     assert_eq!(response["data"]["task"]["status_id"], "in_progress");
 }
+fn run_with_input_and_env(
+    root: &Path,
+    args: &[&str],
+    input: &str,
+    env: &[(&str, &str)],
+) -> std::process::Output {
+    use std::process::Stdio;
+    let mut command = todoing_command(root, args);
+    command.env_remove("TODOING_LOCK_TOKEN");
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("todoing binary should run");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn api_request(project_id: &str, operation: &str, args: Value) -> Value {
+    serde_json::json!({
+        "api_version": 1,
+        "project_id": project_id,
+        "actor_id": "api-tester",
+        "operation": operation,
+        "args": args
+    })
+}
+
+const LOCK_CYCLE_CONFIG: &str = r#"format_version = 1
+
+[[statuses]]
+id = "backlog"
+label = "Backlog"
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+
+[[statuses]]
+id = "completed"
+label = "Completed"
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+
+[[transitions]]
+from = "backlog"
+to = "in_progress"
+
+[[transitions]]
+from = "in_progress"
+to = "backlog"
+
+[[transitions]]
+from = "in_progress"
+to = "completed"
+
+[[transitions]]
+from = "completed"
+to = "in_progress"
+
+[[transitions]]
+from = "backlog"
+to = "cancelled"
+
+[[transitions]]
+from = "in_progress"
+to = "cancelled"
+
+[[transitions]]
+from = "completed"
+to = "cancelled"
+"#;
+
+fn assert_api_ok(output: &std::process::Output, step: &str) -> Value {
+    assert!(
+        output.status.success(),
+        "{step} failed with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["ok"], true, "{step} returned: {response}");
+    assert_ne!(
+        response
+            .get("error")
+            .and_then(|error| error["code"].as_str()),
+        Some("task_locked"),
+        "{step} must not report task_locked: {response}"
+    );
+    response
+}
+
+#[test]
+fn api_lock_cycle_accepts_env_lock_token_without_envelope_field() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(
+        root,
+        &["config", "user.email", "todoing-test@example.invalid"],
+    );
+    git(root, &["config", "user.name", "Todoing Test"]);
+    fs::write(root.join("tracked.txt"), "initial").unwrap();
+    git(root, &["add", "tracked.txt"]);
+    git(root, &["commit", "-m", "initial"]);
+    let head = Command::new("git")
+        .current_dir(root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let revision = String::from_utf8(head.stdout).unwrap().trim().to_string();
+
+    let initialized = run(root, &["init", "--json"]);
+    assert!(initialized.status.success());
+    let project_id = {
+        let response: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+        response["data"]["project_id"].as_str().unwrap().to_string()
+    };
+    fs::write(root.join(".todoing").join("config.toml"), LOCK_CYCLE_CONFIG).unwrap();
+
+    let added = run(root, &["add", "api lock cycle", "--json"]);
+    assert!(added.status.success());
+
+    // Acquisition happens without any credential channel.
+    let acquired = run_with_input_and_env(
+        root,
+        &["--json", "api"],
+        &api_request(
+            &project_id,
+            "task.lock.acquire",
+            serde_json::json!({"task_id": 1}),
+        )
+        .to_string(),
+        &[],
+    );
+    let grant = assert_api_ok(&acquired, "task.lock.acquire");
+    let token = grant["data"]["lock_token"].as_str().unwrap().to_string();
+    let owner_id = grant["data"]["owner_id"].as_str().unwrap().to_string();
+    let fencing_generation = grant["data"]["fencing_generation"].as_i64().unwrap();
+
+    // Every guarded write below carries the credential only via the
+    // TODOING_LOCK_TOKEN environment variable of the child process.
+    let env = [("TODOING_LOCK_TOKEN", token.as_str())];
+    let steps: [(&str, &str, Value); 4] = [
+        (
+            "status backlog->in_progress",
+            "task.status.set",
+            serde_json::json!({"task_id": 1, "status_id": "in_progress"}),
+        ),
+        (
+            "commit.add",
+            "task.commit.add",
+            serde_json::json!({"task_id": 1, "revision": revision}),
+        ),
+        (
+            "status in_progress->completed",
+            "task.status.set",
+            serde_json::json!({"task_id": 1, "status_id": "completed"}),
+        ),
+        (
+            "release",
+            "task.lock.release",
+            serde_json::json!({
+                "task_id": 1,
+                "owner_id": owner_id,
+                "fencing_generation": fencing_generation
+            }),
+        ),
+    ];
+    for (step, operation, args) in steps {
+        let output = run_with_input_and_env(
+            root,
+            &["--json", "api"],
+            &api_request(&project_id, operation, args).to_string(),
+            &env,
+        );
+        assert_api_ok(&output, step);
+    }
+
+    let final_task = run_with_input_and_env(
+        root,
+        &["--json", "api"],
+        &api_request(&project_id, "task.get", serde_json::json!({"task_id": 1})).to_string(),
+        &[],
+    );
+    let response = assert_api_ok(&final_task, "task.get");
+    assert_eq!(response["data"]["task"]["status_id"], "completed");
+}
+
+#[test]
+fn api_envelope_lock_token_wins_over_env_lock_token() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let initialized = run(root, &["init", "--json"]);
+    assert!(initialized.status.success());
+    let project_id = {
+        let response: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+        response["data"]["project_id"].as_str().unwrap().to_string()
+    };
+    let added = run(root, &["add", "precedence task", "--json"]);
+    assert!(added.status.success());
+
+    let acquired = run_with_input_and_env(
+        root,
+        &["--json", "api"],
+        &api_request(
+            &project_id,
+            "task.lock.acquire",
+            serde_json::json!({"task_id": 1}),
+        )
+        .to_string(),
+        &[],
+    );
+    let token = assert_api_ok(&acquired, "task.lock.acquire")["data"]["lock_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mut request = api_request(
+        &project_id,
+        "task.status.set",
+        serde_json::json!({"task_id": 1, "status_id": "in_progress"}),
+    );
+    request["lock_token"] = serde_json::Value::String(token);
+    let output = run_with_input_and_env(
+        root,
+        &["--json", "api"],
+        &request.to_string(),
+        &[("TODOING_LOCK_TOKEN", "bogus")],
+    );
+    assert_api_ok(&output, "status.set with envelope token over bogus env");
+}
+
+#[test]
+fn api_args_lock_token_gets_top_level_field_guidance() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let initialized = run(root, &["init", "--json"]);
+    assert!(initialized.status.success());
+    let project_id = {
+        let response: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+        response["data"]["project_id"].as_str().unwrap().to_string()
+    };
+
+    let request = api_request(
+        &project_id,
+        "task.lock.heartbeat",
+        serde_json::json!({
+            "task_id": 1,
+            "owner_id": "owner",
+            "fencing_generation": 1,
+            "lock_token": "secret"
+        }),
+    );
+    let output = run_with_input_and_env(root, &["--json", "api"], &request.to_string(), &[]);
+    assert_eq!(output.status.code(), Some(2));
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "invalid_request");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("lock_token")
+            && message.contains("top-level")
+            && message.contains("TODOING_LOCK_TOKEN"),
+        "message must guide the caller to the top-level field or env: {message}"
+    );
+}
+
+#[test]
+fn api_acquire_and_init_ignore_env_lock_token() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let initialized = run(root, &["init", "--json"]);
+    assert!(initialized.status.success());
+    let project_id = {
+        let response: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+        response["data"]["project_id"].as_str().unwrap().to_string()
+    };
+    let added = run(root, &["add", "first task", "--json"]);
+    assert!(added.status.success());
+    let added = run(root, &["add", "second task", "--json"]);
+    assert!(added.status.success());
+
+    let acquired = run_with_input_and_env(
+        root,
+        &["--json", "api"],
+        &api_request(
+            &project_id,
+            "task.lock.acquire",
+            serde_json::json!({"task_id": 1}),
+        )
+        .to_string(),
+        &[],
+    );
+    let token = assert_api_ok(&acquired, "task.lock.acquire")["data"]["lock_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A valid token in the environment must not block acquiring a second lock.
+    let second = run_with_input_and_env(
+        root,
+        &["--json", "api"],
+        &api_request(
+            &project_id,
+            "task.lock.acquire",
+            serde_json::json!({"task_id": 2}),
+        )
+        .to_string(),
+        &[("TODOING_LOCK_TOKEN", token.as_str())],
+    );
+    assert_api_ok(&second, "second task.lock.acquire with env token set");
+
+    // store.init must also ignore the environment credential.
+    let fresh = tempdir().unwrap();
+    let init = run_with_input_and_env(
+        fresh.path(),
+        &["--json", "api"],
+        &api_request("env-project", "store.init", serde_json::json!({})).to_string(),
+        &[("TODOING_LOCK_TOKEN", token.as_str())],
+    );
+    assert_api_ok(&init, "store.init with env token set");
+}
