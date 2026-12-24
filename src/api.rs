@@ -1261,8 +1261,10 @@ pub fn run() {
 /// stdin) and return the HTTP status code plus the response body.
 ///
 /// On success the body is the `data` field of the API response; on failure it
-/// is `{"error": message}`. This lets the embedded UI server reuse the exact
-/// same business logic as the CLI without spawning a subprocess.
+/// is `{"error": message, "code": code}`. This lets the embedded UI server
+/// reuse the exact same business logic as the CLI without spawning a
+/// subprocess. Client errors (bad request, missing resource, state conflict)
+/// map to 4xx; store, IO, and internal failures stay 500.
 pub fn handle(input: &str, root: &Path) -> (u16, Value) {
     let parsed: Result<Request, _> = serde_json::from_str(input);
     let (request_id, result) = match parsed {
@@ -1276,8 +1278,10 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
             let status = match error.code {
                 "invalid_request"
                 | "unsupported_api_version"
+                | "project_id_mismatch"
                 | "config_invalid"
-                | "migration_required" => 400,
+                | "migration_required"
+                | "cancel_reason_required" => 400,
                 "task_not_found"
                 | "version_not_found"
                 | "dependency_not_found"
@@ -1294,7 +1298,10 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
                 | "review_id_conflict" => 409,
                 _ => 500,
             };
-            (status, json!({ "error": error.message }))
+            (
+                status,
+                json!({ "error": error.message, "code": error.code }),
+            )
         }
     }
 }
@@ -1418,7 +1425,12 @@ mod contract_tests {
         let root = tempfile::tempdir().expect("temporary project");
         let todoing_dir = root.path().join(".todoing");
         fs::create_dir_all(&todoing_dir).expect("create project metadata");
-        let config = ProjectConfig::default();
+        let mut config = ProjectConfig::default();
+        // Allow reopening a completed task so the lifecycle test can complete
+        // and reopen the same task.
+        config
+            .transitions
+            .push(crate::config::StatusTransition::new("done", "in_progress"));
         fs::write(
             todoing_dir.join("config.toml"),
             config.to_toml().expect("serialize config"),
@@ -1811,18 +1823,22 @@ mod contract_tests {
         )
         .unwrap();
         assert_eq!(completed["task"]["outcome"], "completed");
+        // The configured done status carries the completed outcome, so the
+        // terminal operation also moves the task into that column.
+        assert_eq!(completed["task"]["status_id"], "done");
         let reopened = execute(
             request(
                 "api-test-project",
                 "task.reopen",
                 json!({
-                    "task_id": first_id
+                    "task_id": first_id, "target_status_id": "in_progress"
                 }),
             ),
             root.path(),
         )
         .unwrap();
         assert!(reopened["task"]["outcome"].is_null());
+        assert_eq!(reopened["task"]["status_id"], "in_progress");
 
         let cancelled = execute(
             request(

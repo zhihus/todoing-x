@@ -1415,8 +1415,14 @@ fn explicit_migration_switches_human_cli_to_sqlite_lifecycle() {
     );
     let completed: Value = serde_json::from_slice(&completed.stdout).unwrap();
     assert_eq!(completed["data"]["outcome"], "completed");
+    // The migrated config keeps a done status with the completed outcome and
+    // allows every transition, so completing also moves the task to done.
+    assert_eq!(completed["data"]["status_id"], "done");
 
-    let reopened = run(dir.path(), &["reopen", "1", "--json"]);
+    let reopened = run(
+        dir.path(),
+        &["reopen", "1", "--status", "in_progress", "--json"],
+    );
     assert!(
         reopened.status.success(),
         "{}",
@@ -1424,6 +1430,7 @@ fn explicit_migration_switches_human_cli_to_sqlite_lifecycle() {
     );
     let reopened: Value = serde_json::from_slice(&reopened.stdout).unwrap();
     assert_eq!(reopened["data"]["outcome"], Value::Null);
+    assert_eq!(reopened["data"]["status_id"], "in_progress");
 
     let cancelled = run(
         dir.path(),
@@ -1860,5 +1867,50 @@ fn legacy_status_cancelled_requires_reason() {
         with_reason.status.success(),
         "{}",
         String::from_utf8_lossy(&with_reason.stderr)
+    );
+}
+
+#[test]
+fn legacy_cancel_reason_is_persisted_in_frontmatter_and_shown_by_see() {
+    let dir = tempdir().unwrap();
+    let added = run(dir.path(), &["add", "legacy reason"]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let task_path = dir.path().join(".todoing").join("tasks").join("1.md");
+    let plain = fs::read_to_string(&task_path).unwrap();
+    assert!(
+        !plain.contains("cancel_reason"),
+        "non-cancelled tasks must not carry the field: {plain}"
+    );
+
+    let cancelled = run(
+        dir.path(),
+        &["status", "1", "cancelled", "--reason", "  smoke reason  "],
+    );
+    assert!(
+        cancelled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cancelled.stderr)
+    );
+    let stored = fs::read_to_string(&task_path).unwrap();
+    assert!(
+        stored.contains("cancel_reason: smoke reason"),
+        "reason must be persisted in the frontmatter: {stored}"
+    );
+
+    // Every CLI invocation reopens the store; a fresh process must read it back.
+    let see = run(dir.path(), &["see", "1"]);
+    assert!(
+        see.status.success(),
+        "{}",
+        String::from_utf8_lossy(&see.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&see.stdout);
+    assert!(
+        stdout.contains("cancel_reason: smoke reason"),
+        "see must print the stored reason: {stdout}"
     );
 }

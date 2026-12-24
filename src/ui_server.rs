@@ -216,12 +216,13 @@ fn board(query: &str, ctx: &Ctx) -> (u16, String, String) {
     let args = json!({ "archive_state": archive_state });
     let (status, data) = call(ctx, "task.list", args, None);
     if status != 200 {
-        return err(
+        return err_with_code(
             status,
             data.get("error")
                 .and_then(Value::as_str)
                 .unwrap_or("Task list failed")
                 .to_string(),
+            data.get("code").and_then(Value::as_str),
         );
     }
     let tasks = data
@@ -360,9 +361,77 @@ fn json_ok(value: Value) -> (u16, String, String) {
 }
 
 fn err(status: u16, message: String) -> (u16, String, String) {
+    err_with_code(status, message, None)
+}
+
+fn err_with_code(status: u16, message: String, code: Option<&str>) -> (u16, String, String) {
+    let mut body = serde_json::Map::new();
+    body.insert("error".into(), json!(message));
+    if let Some(code) = code {
+        body.insert("code".into(), json!(code));
+    }
     (
         status,
         json_content_type().into(),
-        json!({ "error": message }).to_string(),
+        Value::Object(body).to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ProjectId;
+
+    fn test_context() -> (tempfile::TempDir, Ctx) {
+        let root = tempfile::tempdir().expect("temporary project");
+        let todoing_dir = root.path().join(".todoing");
+        std::fs::create_dir_all(&todoing_dir).expect("create project metadata");
+        std::fs::write(
+            todoing_dir.join("config.toml"),
+            r#"format_version = 1
+
+[[statuses]]
+id = "todo"
+label = "To Do"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+
+[[transitions]]
+from = "todo"
+to = "cancelled"
+"#,
+        )
+        .expect("write config");
+        let store = Store::initialize(root.path(), ProjectId::new("ui-server-tests").unwrap())
+            .expect("initialize store");
+        let ctx = Ctx {
+            root: root.path().to_path_buf(),
+            project_id: store.project_id().as_str().to_string(),
+        };
+        (root, ctx)
+    }
+
+    #[test]
+    fn status_route_maps_cancel_reason_required_to_http_400() {
+        let (_root, ctx) = test_context();
+        let create_body = json!({ "title": "ui smoke", "status_id": "todo" }).to_string();
+        let create = route("POST", "/api/tasks", &create_body, &ctx);
+        assert_eq!(create.0, 200, "task create failed: {}", create.2);
+
+        let status_body = json!({ "status_id": "cancelled" }).to_string();
+        let (status, _, payload) = route("PATCH", "/api/tasks/1/status", &status_body, &ctx);
+        assert_eq!(status, 400, "client error must not be a server error");
+        let body: Value = serde_json::from_str(&payload).expect("error JSON");
+        assert_eq!(body["code"], "cancel_reason_required");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("cancellation reason"),
+            "error text must survive next to the code: {body}"
+        );
+    }
 }
