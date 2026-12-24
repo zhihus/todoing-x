@@ -2,6 +2,88 @@
 
 **Scope:** Generic contract for external orchestrators. Todoing stays consumer-agnostic.
 
+## 0. Getting a verified build
+
+Consumers that pin a version must install a build whose behaviour matches this contract. Build from the repository root (`--locked` is not required here):
+
+```bash
+cargo build --release
+```
+
+Install the binary to `~/.local/bin` (ensure it is on PATH). Keep the previous binary for rollback **before** you overwrite it.
+
+Linux:
+
+```bash
+mkdir -p ~/.local/bin
+[ -f ~/.local/bin/todoing ] && cp ~/.local/bin/todoing ~/.local/bin/todoing.bak-$(date +%Y%m%d-%H%M%S)
+cp target/release/todoing ~/.local/bin/todoing
+chmod +x ~/.local/bin/todoing
+~/.local/bin/todoing --version
+```
+
+Windows (Git Bash):
+
+```bash
+mkdir -p ~/.local/bin
+[ -f ~/.local/bin/todoing.exe ] && cp ~/.local/bin/todoing.exe ~/.local/bin/todoing.exe.bak-$(date +%Y%m%d-%H%M%S)
+cp target/release/todoing.exe ~/.local/bin/todoing.exe
+~/.local/bin/todoing.exe --version
+```
+
+Rollback: `mv ~/.local/bin/todoing.bak-<timestamp> ~/.local/bin/todoing` on Linux, or the same with `todoing.exe` on Windows.
+
+`todoing --version` must report `todoing 2.0.3`. Anything still reporting `todoing 2.0.2` is the pre-fix build: it refuses read-only operations under a foreign lock, prints the `todo, in_progress, done, cancelled` status help and rejects the mandatory cancellation reason, so do not trust it for lock or status behaviour.
+
+Smoke check against a throwaway store with the four-status configuration:
+
+```bash
+tmp=$(mktemp -d) && cd "$tmp"
+todoing init --project-id smoke
+cat > .todoing/config.toml <<'EOF'
+format_version = 1
+
+[[statuses]]
+id = "backlog"
+label = "Backlog"
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+
+[[statuses]]
+id = "completed"
+label = "Completed"
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+
+[[transitions]]
+from = "backlog"
+to = "in_progress"
+
+[[transitions]]
+from = "in_progress"
+to = "completed"
+
+[[transitions]]
+from = "backlog"
+to = "cancelled"
+
+[[transitions]]
+from = "in_progress"
+to = "cancelled"
+EOF
+todoing add "smoke"
+todoing status --help | grep "New status"
+# expected: New status: backlog, in_progress, completed, cancelled
+printf '%s\n' '{"api_version":1,"project_id":"smoke","actor_id":"probe","operation":"task.get","args":{"task_id":1}}' | todoing --json api
+# expected: response contains "ok": true — reads are never refused by a foreign lock (section 5)
+```
+
 ## 1. Responsibility
 **Todoing:** per-project SQLite store; configurable statuses/transitions; tasks, dependencies, immutable versions and append-only history; lease/fencing locks; CLI and JSON API v1; generic external refs, append-only Reviews, revision counters, final Git commit marker; verified snapshots.
 

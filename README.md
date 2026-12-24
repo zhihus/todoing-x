@@ -14,6 +14,8 @@ cargo install --git https://github.com/zhihus/todoing-x
 
 Verify with `todoing --help` and `todoing version`.
 
+Consumers that pin a version should follow the install, rollback and smoke-check procedure in [the external consumer integration contract](docs/integrations/consumer-contract.md#0-getting-a-verified-build) instead of relying on whatever `todoing` is already on PATH.
+
 ## Build
 
 ```bash
