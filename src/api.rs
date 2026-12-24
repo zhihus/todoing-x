@@ -560,8 +560,16 @@ fn execute_with_lock_fallback(
                 .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
                 .map_err(|error| store_error(StoreError::from(error)))?;
             let schema_version = store.verify().map_err(store_error)?.schema_version;
+            // Reuse the CLI's serialization of the project config so `todoing
+            // config --json` and `store.info` cannot drift apart.
+            let config_json = serde_json::to_value(&config).map_err(|error| ApiError {
+                code: "internal_error",
+                message: format!("Cannot serialize project config: {error}"),
+                retryable: false,
+                details: json!({}),
+            })?;
             Ok(
-                json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count}),
+                json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count, "todoing_version": crate::VERSION, "config": config_json}),
             )
         }
         "store.verify" => {
@@ -1386,6 +1394,99 @@ mod tests {
             "unexpected": true
         }));
         assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn store_info_reports_binary_version_and_project_config() {
+        let root = tempfile::tempdir().expect("temporary project");
+        let todoing_dir = root.path().join(".todoing");
+        fs::create_dir_all(&todoing_dir).expect("create project metadata");
+        let config = ProjectConfig {
+            format_version: 1,
+            locking: crate::config::LockConfig {
+                lease_seconds: 600,
+                heartbeat_seconds: 90,
+                recovery_grace_seconds: 30,
+            },
+            statuses: vec![
+                crate::config::StatusDefinition::new("backlog", "Backlog"),
+                crate::config::StatusDefinition::new("in_progress", "In Progress"),
+                crate::config::StatusDefinition::with_outcome(
+                    "completed",
+                    "Completed",
+                    crate::domain::TaskOutcome::Completed,
+                ),
+                crate::config::StatusDefinition::with_outcome(
+                    "cancelled",
+                    "Cancelled",
+                    crate::domain::TaskOutcome::Cancelled,
+                ),
+            ],
+            transitions: vec![
+                crate::config::StatusTransition::new("backlog", "in_progress"),
+                crate::config::StatusTransition::new("in_progress", "completed"),
+                crate::config::StatusTransition::new("in_progress", "cancelled"),
+                crate::config::StatusTransition::new("backlog", "cancelled"),
+            ],
+            policy: crate::config::PolicyConfig {
+                require_cancel_reason: false,
+                max_cancel_reason_len: 500,
+            },
+        };
+        fs::write(
+            todoing_dir.join("config.toml"),
+            config.to_toml().expect("serialize config"),
+        )
+        .expect("write config");
+        Store::initialize(
+            root.path(),
+            ProjectId::new("custom-config-project").unwrap(),
+        )
+        .expect("initialize store");
+
+        let info = execute(
+            request("custom-config-project", "store.info", json!({})),
+            root.path(),
+        )
+        .expect("store.info");
+        assert_eq!(info["todoing_version"], env!("CARGO_PKG_VERSION"));
+        // The pre-existing fields keep working unchanged.
+        assert_eq!(info["project_id"], "custom-config-project");
+        assert_eq!(info["api_version"], 1);
+        assert_eq!(info["task_count"], 0);
+        assert!(info["schema_version"].is_number());
+
+        let reported = &info["config"];
+        assert_eq!(reported["format_version"], 1);
+        let statuses = reported["statuses"].as_array().expect("statuses array");
+        assert_eq!(statuses.len(), 4);
+        assert_eq!(statuses[0]["id"], "backlog");
+        assert_eq!(statuses[0]["label"], "Backlog");
+        assert_eq!(statuses[0]["enabled"], true);
+        assert!(statuses[0].get("outcome").is_none());
+        assert_eq!(statuses[1]["id"], "in_progress");
+        assert_eq!(statuses[1]["label"], "In Progress");
+        assert_eq!(statuses[2]["id"], "completed");
+        assert_eq!(statuses[2]["outcome"], "completed");
+        assert_eq!(statuses[3]["id"], "cancelled");
+        assert_eq!(statuses[3]["outcome"], "cancelled");
+        let transitions = reported["transitions"]
+            .as_array()
+            .expect("transitions array");
+        assert_eq!(transitions.len(), 4);
+        assert_eq!(transitions[0]["from"], "backlog");
+        assert_eq!(transitions[0]["to"], "in_progress");
+        assert_eq!(transitions[1]["from"], "in_progress");
+        assert_eq!(transitions[1]["to"], "completed");
+        assert_eq!(transitions[2]["from"], "in_progress");
+        assert_eq!(transitions[2]["to"], "cancelled");
+        assert_eq!(transitions[3]["from"], "backlog");
+        assert_eq!(transitions[3]["to"], "cancelled");
+        assert_eq!(reported["policy"]["require_cancel_reason"], false);
+        assert_eq!(reported["policy"]["max_cancel_reason_len"], 500);
+        assert_eq!(reported["locking"]["lease_seconds"], 600);
+        assert_eq!(reported["locking"]["heartbeat_seconds"], 90);
+        assert_eq!(reported["locking"]["recovery_grace_seconds"], 30);
     }
 
     #[test]

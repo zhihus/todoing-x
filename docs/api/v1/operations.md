@@ -25,7 +25,7 @@
 | Operation | Required args | Optional args | Result |
 |---|---|---|---|
 | store.init | none | none | project_id, schema_version, API version; initializes a new store using the envelope project_id. |
-| store.info | none | none | project_id, schema_version, API version, task count. |
+| store.info | none | none | project_id, schema_version, API version, task count, todoing_version, config. |
 | store.verify | none | deep (boolean, default true) | integrity status and structured diagnostics. |
 | store.migrate | none | dry_run (boolean, default false) | migration report, imported count, warnings; requires legacy store and no active target DB. |
 | store.snapshot | output_path (non-empty string) | overwrite (boolean, default false) | verified snapshot path, byte size, checksum. |
@@ -35,6 +35,8 @@
 `store.snapshot` requires `output_path` as a non-empty string identifying the destination file. `overwrite` is a boolean and defaults to false; an existing destination is preserved unless it is explicitly set to true.
 
 store.init creates a new project-local store only when no database exists. It validates and preserves an existing config.toml, or creates the generic default configuration when absent. It refuses to initialize over legacy Markdown task files or index.json; use store.migrate for those projects. A repeated or concurrent initialization that loses the no-clobber database activation returns store_already_initialized. The CLI may generate a project ID when --project-id is omitted; JSON API callers must supply project_id in the request envelope.
+
+store.info additionally reports todoing_version, the version of the binary that serves the request, and config, the effective project configuration. The config object has the same shape as the `todoing config --json` result: format_version, statuses (id, label, enabled, and outcome when set), transitions, policy, and locking. Both fields are additive; an older consumer that ignores unknown response fields keeps working unchanged.
 
 store.migrate is non-destructive. It refuses to overwrite an existing database. A dry run validates sources and reports expected actions without activating a database.
 

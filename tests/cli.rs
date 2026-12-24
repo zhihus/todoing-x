@@ -745,6 +745,104 @@ fn json_api_store_init_creates_a_project_store() {
 }
 
 #[test]
+fn store_info_config_matches_cli_config_json() {
+    let dir = tempdir().unwrap();
+    let config_dir = dir.path().join(".todoing");
+    fs::create_dir_all(&config_dir).unwrap();
+    let source = r#"format_version = 1
+
+[locking]
+lease_seconds = 600
+heartbeat_seconds = 90
+recovery_grace_seconds = 30
+
+[[statuses]]
+id = "backlog"
+label = "Backlog"
+enabled = true
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+enabled = true
+
+[[statuses]]
+id = "completed"
+label = "Completed"
+enabled = true
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+enabled = true
+outcome = "cancelled"
+
+[[transitions]]
+from = "backlog"
+to = "in_progress"
+
+[[transitions]]
+from = "in_progress"
+to = "completed"
+
+[[transitions]]
+from = "in_progress"
+to = "cancelled"
+
+[[transitions]]
+from = "backlog"
+to = "cancelled"
+
+[policy]
+require_cancel_reason = false
+max_cancel_reason_len = 500
+"#;
+    fs::write(config_dir.join("config.toml"), source).unwrap();
+    let initialized = run(
+        dir.path(),
+        &["init", "--project-id", "config-parity-project"],
+    );
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+
+    let info = serde_json::json!({
+        "api_version": 1,
+        "request_id": "parity-1",
+        "project_id": "config-parity-project",
+        "actor_id": "parity-agent",
+        "operation": "store.info",
+        "args": {}
+    });
+    let output = run_with_input(dir.path(), &["api"], &info.to_string());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        response["data"]["todoing_version"],
+        env!("CARGO_PKG_VERSION")
+    );
+
+    let cli = run(dir.path(), &["config", "--json"]);
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let cli_response: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(
+        response["data"]["config"], cli_response["data"],
+        "store.info config must not drift from todoing config --json"
+    );
+}
+
+#[test]
 fn init_refuses_legacy_task_data_without_creating_a_database() {
     let dir = tempdir().unwrap();
     let tasks = dir.path().join(".todoing/tasks");
