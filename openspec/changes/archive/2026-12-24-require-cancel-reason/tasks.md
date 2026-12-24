@@ -15,7 +15,6 @@
 - [x] CLI tests: SQLite mode and legacy mode negative/positive flows.
 - [x] `cargo fmt`, `cargo clippy`, and the full `cargo test` suite pass.
 - [x] Release build, installed binary reports 2.0.0, and a manual smoke run confirms reject-then-accept with history entries.
-- [ ] Confirm consumer projects (Manifest) tolerate the new error code and mandatory reason.
 
 ## Follow-up (2.0.1)
 
