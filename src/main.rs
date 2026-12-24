@@ -128,10 +128,9 @@ struct AddArgs {
     #[arg(
         short = 's',
         long = "status",
-        default_value = "todo",
-        help = "Initial status"
+        help = "Initial status (default: the first enabled configured status)"
     )]
-    status: String,
+    status: Option<String>,
     #[arg(
         short = 'b',
         long = "body",
@@ -704,7 +703,11 @@ fn run_legacy(cli: Cli) {
     let store = Store::current();
     match cli.command {
         Some(Commands::Add(a)) => {
-            let status = TaskStatus::parse(&a.status).unwrap_or_else(|e| fail(e));
+            // The legacy backend has no status configuration; todo is the default.
+            let status = match &a.status {
+                Some(value) => TaskStatus::parse(value).unwrap_or_else(|e| fail(e)),
+                None => TaskStatus::Todo,
+            };
             if status == TaskStatus::Cancelled {
                 require_legacy_cancel_reason(json, a.reason.as_deref());
             }
@@ -1022,6 +1025,7 @@ fn fail_store(json_output: bool, error: StoreError) -> ! {
         StoreError::TaskLocked => ("task_locked", 4, true),
         StoreError::LockExpired => ("lock_expired", 4, false),
         StoreError::StaleLock => ("stale_lock", 4, false),
+        StoreError::InvalidStatus(_) => ("invalid_status", 2, false),
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", 4, false),
         StoreError::CancelReason(_) => ("cancel_reason_required", 2, false),
         StoreError::DependencyCycle => ("dependency_cycle", 4, false),
@@ -1385,7 +1389,23 @@ fn run_sqlite(cli: Cli) {
     let context = open_sqlite_context(&root, &actor_raw, json_output);
     match cli.command {
         Some(Commands::Add(args)) => {
-            let status_id = StatusId::new(args.status).unwrap_or_else(|error| {
+            let status_input = match args.status {
+                Some(status) => status,
+                None => context
+                    .config
+                    .first_enabled_status()
+                    .map(|status| status.id.clone())
+                    .unwrap_or_else(|| {
+                        cli_failure(
+                            json_output,
+                            "config_invalid",
+                            2,
+                            "No enabled statuses are configured",
+                            false,
+                        )
+                    }),
+            };
+            let status_id = StatusId::new(status_input).unwrap_or_else(|error| {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
             let task = context
@@ -1398,6 +1418,7 @@ fn run_sqlite(cli: Cli) {
                         body: args.body,
                         labels: args.labels,
                         commit_refs: vec![],
+                        cancel_reason: args.reason,
                     },
                     &context.actor,
                 )

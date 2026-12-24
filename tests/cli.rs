@@ -1843,6 +1843,139 @@ to = "cancelled"
 }
 
 #[test]
+fn add_default_status_and_cancelled_create_follow_project_config() {
+    let dir = tempdir().unwrap();
+    let initialized = run(dir.path(), &["init", "--json"]);
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+    fs::write(
+        dir.path().join(".todoing").join("config.toml"),
+        r#"format_version = 1
+
+[[statuses]]
+id = "backlog"
+label = "Backlog"
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+
+[[statuses]]
+id = "completed"
+label = "Completed"
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+
+[[transitions]]
+from = "backlog"
+to = "in_progress"
+
+[[transitions]]
+from = "in_progress"
+to = "completed"
+
+[[transitions]]
+from = "in_progress"
+to = "cancelled"
+"#,
+    )
+    .unwrap();
+
+    // Without -s the task lands on the first enabled configured status.
+    let added = run(dir.path(), &["add", "default status", "--json"]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let added: Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert_eq!(added["data"]["status_id"], "backlog");
+
+    let unknown = run(dir.path(), &["add", "unknown", "-s", "nope", "--json"]);
+    assert!(!unknown.status.success());
+    let unknown: Value = serde_json::from_slice(&unknown.stdout).unwrap();
+    assert_eq!(unknown["error"]["code"], "invalid_status");
+
+    let no_reason = run(
+        dir.path(),
+        &["add", "born cancelled", "-s", "cancelled", "--json"],
+    );
+    assert!(!no_reason.status.success());
+    let no_reason: Value = serde_json::from_slice(&no_reason.stdout).unwrap();
+    assert_eq!(no_reason["error"]["code"], "cancel_reason_required");
+
+    let cancelled = run(
+        dir.path(),
+        &[
+            "add",
+            "born cancelled",
+            "-s",
+            "cancelled",
+            "--reason",
+            "obsolete",
+            "--json",
+        ],
+    );
+    assert!(
+        cancelled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cancelled.stderr)
+    );
+    let cancelled: Value = serde_json::from_slice(&cancelled.stdout).unwrap();
+    assert_eq!(cancelled["data"]["status_id"], "cancelled");
+    assert_eq!(cancelled["data"]["outcome"], "cancelled");
+    let task_id = cancelled["data"]["id"].as_i64().unwrap().to_string();
+
+    let history = run(dir.path(), &["history", &task_id, "--json"]);
+    assert!(
+        history.status.success(),
+        "{}",
+        String::from_utf8_lossy(&history.stderr)
+    );
+    let history: Value = serde_json::from_slice(&history.stdout).unwrap();
+    let entry = history["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["operation"] == "task.create")
+        .expect("creation event");
+    let details: Value = serde_json::from_str(entry["details_json"].as_str().unwrap()).unwrap();
+    assert_eq!(details["reason"], "obsolete");
+
+    // Failed attempts must not create tasks.
+    let listed = run(dir.path(), &["ls", "--json"]);
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["data"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn add_without_status_uses_todo_from_the_default_config() {
+    let dir = tempdir().unwrap();
+    let initialized = run(dir.path(), &["init", "--json"]);
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+
+    let added = run(dir.path(), &["add", "default config", "--json"]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let added: Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert_eq!(added["data"]["status_id"], "todo");
+}
+
+#[test]
 fn legacy_status_cancelled_requires_reason() {
     let dir = tempdir().unwrap();
     let added = run(dir.path(), &["add", "legacy cancel"]);

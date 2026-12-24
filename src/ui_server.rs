@@ -434,4 +434,14 @@ to = "cancelled"
             "error text must survive next to the code: {body}"
         );
     }
+
+    #[test]
+    fn create_route_maps_invalid_status_to_http_400() {
+        let (_root, ctx) = test_context();
+        let body = json!({ "title": "unknown status", "status_id": "nope" }).to_string();
+        let (status, _, payload) = route("POST", "/api/tasks", &body, &ctx);
+        assert_eq!(status, 400, "client error must not be a server error");
+        let body: Value = serde_json::from_str(&payload).expect("error JSON");
+        assert_eq!(body["code"], "invalid_status");
+    }
 }

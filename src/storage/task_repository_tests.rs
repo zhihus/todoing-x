@@ -26,6 +26,7 @@ fn new_task(title: &str) -> NewTask {
         body: format!("body for {title}"),
         labels: vec!["Rust".into(), "MVP".into()],
         commit_refs: vec!["0123456789abcdef0123456789abcdef01234567".into()],
+        cancel_reason: None,
     }
 }
 
@@ -975,6 +976,7 @@ fn create_with_cancelled_status_is_rejected_without_reason() {
                 body: "body".into(),
                 labels: vec![],
                 commit_refs: vec![],
+                cancel_reason: None,
             },
             &actor(),
         )
@@ -1012,9 +1014,137 @@ fn policy_disabled_restores_optional_cancel_reason() {
                 body: "body".into(),
                 labels: vec![],
                 commit_refs: vec![],
+                cancel_reason: None,
             },
             &actor(),
         )
         .unwrap();
     assert_eq!(born_cancelled.outcome, Some(TaskOutcome::Cancelled));
+}
+
+#[test]
+fn create_with_missing_status_is_rejected_with_invalid_status() {
+    let (_root, repository) = repository();
+
+    let error = repository
+        .create(
+            NewTask {
+                title: "unknown status".into(),
+                status_id: StatusId::new("nope").unwrap(),
+                outcome: None,
+                body: "body".into(),
+                labels: vec![],
+                commit_refs: vec![],
+                cancel_reason: None,
+            },
+            &actor(),
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidStatus(_)));
+    assert!(repository.list().unwrap().is_empty());
+}
+
+#[test]
+fn create_with_disabled_status_is_rejected_with_invalid_status() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(
+        root.path(),
+        ProjectId::new("disabled-status-tests").unwrap(),
+    )
+    .unwrap();
+    let config = ProjectConfig {
+        statuses: vec![
+            StatusDefinition::new("todo", "To Do"),
+            StatusDefinition {
+                id: "blocked".into(),
+                label: "Blocked".into(),
+                enabled: false,
+                outcome: None,
+            },
+        ],
+        transitions: vec![],
+        ..ProjectConfig::default()
+    };
+    let repository = TaskRepository::new(store, config).unwrap();
+
+    let error = repository
+        .create(
+            NewTask {
+                title: "disabled status".into(),
+                status_id: StatusId::new("blocked").unwrap(),
+                outcome: None,
+                body: "body".into(),
+                labels: vec![],
+                commit_refs: vec![],
+                cancel_reason: None,
+            },
+            &actor(),
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidStatus(_)));
+    assert!(repository.list().unwrap().is_empty());
+}
+
+#[test]
+fn create_in_cancelled_status_requires_reason_and_records_trimmed_reason() {
+    let (_root, repository) = cancel_repository();
+    let cancelled_status = || NewTask {
+        title: "born cancelled".into(),
+        status_id: StatusId::new("cancelled").unwrap(),
+        outcome: None,
+        body: "body".into(),
+        labels: vec![],
+        commit_refs: vec![],
+        cancel_reason: None,
+    };
+
+    let missing = repository.create(cancelled_status(), &actor()).unwrap_err();
+    assert!(matches!(missing, StoreError::CancelReason(_)));
+    assert!(repository.list().unwrap().is_empty());
+
+    let blank = repository
+        .create(
+            NewTask {
+                cancel_reason: Some("   ".into()),
+                ..cancelled_status()
+            },
+            &actor(),
+        )
+        .unwrap_err();
+    assert!(matches!(blank, StoreError::CancelReason(_)));
+    assert!(repository.list().unwrap().is_empty());
+
+    let overlong = repository
+        .create(
+            NewTask {
+                cancel_reason: Some("x".repeat(2001)),
+                ..cancelled_status()
+            },
+            &actor(),
+        )
+        .unwrap_err();
+    assert!(matches!(overlong, StoreError::CancelReason(_)));
+    assert!(repository.list().unwrap().is_empty());
+
+    let created = repository
+        .create(
+            NewTask {
+                cancel_reason: Some("  obsolete  ".into()),
+                ..cancelled_status()
+            },
+            &actor(),
+        )
+        .unwrap();
+    assert_eq!(created.outcome, Some(TaskOutcome::Cancelled));
+    assert_eq!(created.status_id.as_str(), "cancelled");
+
+    let history = repository.get_history(created.id).unwrap();
+    let entry = history
+        .iter()
+        .find(|entry| entry.operation == "task.create")
+        .expect("creation must be recorded");
+    assert_eq!(entry.outcome, HistoryOutcome::Succeeded);
+    let details: serde_json::Value =
+        serde_json::from_str(entry.details_json.as_deref().unwrap()).unwrap();
+    assert_eq!(details["reason"], "obsolete");
 }

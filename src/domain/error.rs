@@ -13,6 +13,7 @@ pub enum ErrorCode {
     TaskLocked,
     LockExpired,
     StaleLock,
+    InvalidStatus,
     InvalidStatusTransition,
     DependencyNotFound,
     DependencyCycle,
@@ -37,6 +38,7 @@ impl ErrorCode {
             Self::TaskLocked => "task_locked",
             Self::LockExpired => "lock_expired",
             Self::StaleLock => "stale_lock",
+            Self::InvalidStatus => "invalid_status",
             Self::InvalidStatusTransition => "invalid_status_transition",
             Self::DependencyNotFound => "dependency_not_found",
             Self::DependencyCycle => "dependency_cycle",
@@ -55,7 +57,8 @@ impl ErrorCode {
             Self::InvalidRequest
             | Self::UnsupportedApiVersion
             | Self::ProjectIdMismatch
-            | Self::ConfigInvalid => 2,
+            | Self::ConfigInvalid
+            | Self::InvalidStatus => 2,
             Self::TaskNotFound | Self::DependencyNotFound | Self::VersionNotFound => 3,
             Self::TaskTerminal
             | Self::TaskLocked

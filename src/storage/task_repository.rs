@@ -35,6 +35,9 @@ pub struct NewTask {
     pub body: String,
     pub labels: Vec<String>,
     pub commit_refs: Vec<String>,
+    /// Cancellation reason, required when the target status maps to the
+    /// cancelled outcome under the configured policy.
+    pub cancel_reason: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,10 +235,10 @@ impl TaskRepository {
                 None,
                 actor,
                 "task.create",
-                "invalid_status_transition",
+                "invalid_status",
                 serde_json::to_string(&new_task).ok(),
-                StoreError::InvalidStatusTransition(format!(
-                    "Status '{}' is missing or disabled",
+                StoreError::InvalidStatus(format!(
+                    "'{}' is missing or disabled",
                     new_task.status_id
                 )),
             );
@@ -255,8 +258,8 @@ impl TaskRepository {
 
         if let Err(error) = self.ensure_cancel_reason(
             mapped_outcome,
-            None,
-            "Create the task in an active status, then cancel it with a reason.",
+            new_task.cancel_reason.as_deref(),
+            "Pass --reason (CLI) or reason (API) with a non-empty text.",
         ) {
             return self.reject_operation(
                 None,
@@ -298,6 +301,11 @@ impl TaskRepository {
             &now,
             actor.actor_id().as_str(),
         )?;
+        let details = (new_task.outcome == Some(TaskOutcome::Cancelled))
+            .then(|| new_task.cancel_reason.as_deref().map(str::trim))
+            .flatten()
+            .filter(|reason| !reason.is_empty())
+            .map(|reason| serde_json::json!({"reason": reason}).to_string());
         insert_history(
             &transaction,
             Some(id),
@@ -308,7 +316,7 @@ impl TaskRepository {
             Some(&snapshot),
             HistoryOutcome::Succeeded,
             None,
-            None,
+            details.as_deref(),
             None,
         )?;
         transaction.commit()?;

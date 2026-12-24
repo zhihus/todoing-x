@@ -23,6 +23,7 @@ fn new_task(title: &str) -> NewTask {
         body: String::new(),
         labels: vec![],
         commit_refs: vec![],
+        cancel_reason: None,
     }
 }
 

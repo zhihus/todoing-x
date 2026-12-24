@@ -9,6 +9,7 @@ pub enum StoreError {
     InvalidTask(String),
     HistoryRecordFailed(String),
     InvalidConfig(String),
+    InvalidStatus(String),
     InvalidStatusTransition(String),
     CancelReason(String),
     TaskTerminal,
@@ -53,6 +54,7 @@ impl fmt::Display for StoreError {
             Self::InvalidConfig(message) => {
                 write!(formatter, "Invalid project configuration: {message}")
             }
+            Self::InvalidStatus(message) => write!(formatter, "Invalid status: {message}"),
             Self::InvalidStatusTransition(message) => {
                 write!(formatter, "Invalid status transition: {message}")
             }

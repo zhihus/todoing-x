@@ -66,6 +66,8 @@ struct CreateArgs {
     body: String,
     #[serde(default)]
     labels: Vec<String>,
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,6 +329,7 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::TaskLocked => ("task_locked", true),
         StoreError::LockExpired => ("lock_expired", false),
         StoreError::StaleLock => ("stale_lock", false),
+        StoreError::InvalidStatus(_) => ("invalid_status", false),
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", false),
         StoreError::CancelReason(_) => ("cancel_reason_required", false),
         StoreError::DependencyNotFound(_) => ("dependency_not_found", false),
@@ -566,6 +569,7 @@ fn execute(request: Request, root: &Path) -> Result<Value, ApiError> {
                         body: args.body,
                         labels: args.labels,
                         commit_refs: vec![],
+                        cancel_reason: args.reason,
                     },
                     &actor,
                 )
@@ -1186,6 +1190,7 @@ fn api_exit_code(code: &str) -> i32 {
         | "unsupported_api_version"
         | "project_id_mismatch"
         | "config_invalid"
+        | "invalid_status"
         | "migration_required" => 2,
         "task_not_found"
         | "version_not_found"
@@ -1280,6 +1285,7 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
                 | "unsupported_api_version"
                 | "project_id_mismatch"
                 | "config_invalid"
+                | "invalid_status"
                 | "migration_required"
                 | "cancel_reason_required" => 400,
                 "task_not_found"
@@ -2751,6 +2757,11 @@ id = "cancelled"
 label = "Cancelled"
 outcome = "cancelled"
 
+[[statuses]]
+id = "blocked"
+label = "Blocked"
+enabled = false
+
 [[transitions]]
 from = "todo"
 to = "cancelled"
@@ -2836,5 +2847,73 @@ to = "cancelled"
         .expect("status set with reason");
         assert_eq!(cancelled["task"]["outcome"], "cancelled");
         assert_eq!(cancelled["task"]["status_id"], "cancelled");
+    }
+
+    #[test]
+    fn task_create_defaults_to_the_first_enabled_status() {
+        let root = setup_project();
+        let created = execute(
+            request("task.create", json!({"title": "default status"})),
+            root.path(),
+        )
+        .expect("create without status_id");
+        assert_eq!(created["task"]["status_id"], "todo");
+    }
+
+    #[test]
+    fn task_create_with_unknown_or_disabled_status_is_invalid_status() {
+        let root = setup_project();
+        for status in ["nope", "blocked"] {
+            let error = execute(
+                request(
+                    "task.create",
+                    json!({"title": "bad status", "status_id": status}),
+                ),
+                root.path(),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "invalid_status", "status {status}");
+        }
+    }
+
+    #[test]
+    fn task_create_in_cancelled_status_requires_and_records_reason() {
+        let root = setup_project();
+        let missing = execute(
+            request(
+                "task.create",
+                json!({"title": "born cancelled", "status_id": "cancelled"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(missing.code, "cancel_reason_required");
+
+        let created = execute(
+            request(
+                "task.create",
+                json!({"title": "born cancelled", "status_id": "cancelled", "reason": "obsolete"}),
+            ),
+            root.path(),
+        )
+        .expect("create cancelled task with reason");
+        assert_eq!(created["task"]["outcome"], "cancelled");
+
+        let history = execute(
+            request(
+                "task.history.list",
+                json!({"task_id": created["task"]["id"]}),
+            ),
+            root.path(),
+        )
+        .expect("history");
+        let entry = history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["operation"] == "task.create")
+            .expect("creation event");
+        let details: Value = serde_json::from_str(entry["details_json"].as_str().unwrap()).unwrap();
+        assert_eq!(details["reason"], "obsolete");
     }
 }

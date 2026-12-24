@@ -25,6 +25,7 @@ fn new_task(title: &str) -> NewTask {
         body: format!("body for {title}"),
         labels: vec!["Rust".into(), "MVP".into()],
         commit_refs: vec!["0123456789abcdef0123456789abcdef01234567".into()],
+        cancel_reason: None,
     }
 }
 
