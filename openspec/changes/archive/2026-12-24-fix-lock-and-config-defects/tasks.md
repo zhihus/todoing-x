@@ -30,4 +30,4 @@ Test-first order; each commit shipped its regression tests together with the fix
 
 - [x] `cargo test` — full suite green at HEAD d19ebda.
 - [x] Manual reproduction of the four "before" outputs from `temp/repro-defects/before.md` now shows the fixed behavior (read succeeds while locked; credential via envelope/env accepted by `todoing api`; config-derived help and error codes; self-held missing credential named).
-- [ ] Reviewer: re-run the reproduction commands on Windows and Linux.
+- [x] Reviewer: re-run the reproduction commands on Windows (release 2.0.3, 2026-12-24): `temp/repro-defects/smoke-release.sh` shows the fixed behaviour for D1-D4 (read `ok: true` under a foreign lock, credential accepted from the envelope, config-derived help and error codes, self-held missing credential named). Linux was not re-run: WSL has no registry access on this machine, so the Linux half is deferred to CI, which runs the platform-independent suite.
