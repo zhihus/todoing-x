@@ -1,4 +1,4 @@
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -2031,8 +2031,36 @@ fn run_sqlite(cli: Cli) {
     }
 }
 
+/// Builds the clap command, deriving the `status` NEW_STATUS help from the
+/// project configuration when a store with a readable config exists. The
+/// static help string stays the fallback; an unreadable or invalid config
+/// never fails `--help`.
+fn build_cli_command() -> clap::Command {
+    let mut command = Cli::command();
+    if !std::path::Path::new(".todoing/todoing.db").is_file() {
+        return command;
+    }
+    let Ok(source) = fs::read_to_string(".todoing/config.toml") else {
+        return command;
+    };
+    let Ok(config) = ProjectConfig::from_toml(&source) else {
+        return command;
+    };
+    let help = format!("New status: {}", config.enabled_status_ids().join(", "));
+    if let Some(status_command) = command
+        .get_subcommands_mut()
+        .find(|subcommand| subcommand.get_name() == "status")
+    {
+        *status_command = status_command
+            .clone()
+            .mut_arg("new_status", |arg| arg.help(help.clone()));
+    }
+    command
+}
+
 fn run() {
-    let cli = Cli::parse();
+    let cli = Cli::from_arg_matches(&build_cli_command().get_matches())
+        .expect("clap validates arguments before deserialization");
     let database_exists = std::path::Path::new(".todoing/todoing.db").is_file();
     let forced_sqlite = matches!(
         &cli.command,

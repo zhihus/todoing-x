@@ -166,3 +166,78 @@ label = "Open"
     assert_eq!(config.locking.heartbeat_seconds, 60);
     assert_eq!(config.locking.recovery_grace_seconds, 60);
 }
+
+#[test]
+fn enabled_ids_and_transition_targets_follow_custom_configuration() {
+    let config = ProjectConfig::from_toml(
+        r#"format_version = 1
+
+[[statuses]]
+id = "backlog"
+label = "Backlog"
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+
+[[statuses]]
+id = "completed"
+label = "Completed"
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+
+[[statuses]]
+id = "archived"
+label = "Archived"
+enabled = false
+
+[[transitions]]
+from = "backlog"
+to = "in_progress"
+
+[[transitions]]
+from = "in_progress"
+to = "backlog"
+
+[[transitions]]
+from = "in_progress"
+to = "completed"
+
+[[transitions]]
+from = "completed"
+to = "in_progress"
+
+[[transitions]]
+from = "backlog"
+to = "cancelled"
+
+[[transitions]]
+from = "in_progress"
+to = "cancelled"
+
+[[transitions]]
+from = "completed"
+to = "cancelled"
+"#,
+    )
+    .unwrap();
+
+    // Disabled ids stay out of the enabled list, configuration order is kept.
+    assert_eq!(
+        config.enabled_status_ids(),
+        vec!["backlog", "in_progress", "completed", "cancelled"]
+    );
+    assert_eq!(
+        config.allowed_transition_targets("backlog"),
+        vec!["in_progress", "cancelled"]
+    );
+    assert_eq!(
+        config.allowed_transition_targets("in_progress"),
+        vec!["backlog", "completed", "cancelled"]
+    );
+    assert!(config.allowed_transition_targets("done").is_empty());
+}

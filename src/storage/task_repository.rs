@@ -250,8 +250,9 @@ impl TaskRepository {
                 "invalid_status",
                 serde_json::to_string(&new_task).ok(),
                 StoreError::InvalidStatus(format!(
-                    "'{}' is missing or disabled",
-                    new_task.status_id
+                    "'{}' is missing or disabled. Configured statuses: {}",
+                    new_task.status_id,
+                    self.configured_status_list()
                 )),
             );
         }
@@ -643,6 +644,28 @@ impl TaskRepository {
         updated.created_at = previous.created_at.clone();
         updated.updated_at = previous.updated_at.clone();
         if status_changed {
+            let target_configured = self
+                .config
+                .statuses
+                .iter()
+                .any(|status| status.id == task.status_id.as_str() && status.enabled);
+            if !target_configured {
+                drop(transaction);
+                return self.reject_operation(
+                    Some(task.id),
+                    actor,
+                    "task.update",
+                    "invalid_status",
+                    serde_json::to_string(task).ok(),
+                    StoreError::InvalidStatus(format!(
+                        "'{}' is not a configured status. Configured statuses: {}. Allowed transitions from '{}': {}",
+                        task.status_id,
+                        self.configured_status_list(),
+                        previous.status_id,
+                        self.allowed_transition_list(previous.status_id.as_str())
+                    )),
+                );
+            }
             if !self
                 .config
                 .is_transition_allowed(previous.status_id.as_str(), task.status_id.as_str())
@@ -655,8 +678,11 @@ impl TaskRepository {
                     "invalid_status_transition",
                     serde_json::to_string(task).ok(),
                     StoreError::InvalidStatusTransition(format!(
-                        "{} -> {}",
-                        previous.status_id, task.status_id
+                        "'{}' -> '{}'. Allowed transitions from '{}': {}",
+                        previous.status_id,
+                        task.status_id,
+                        previous.status_id,
+                        self.allowed_transition_list(previous.status_id.as_str())
                     )),
                 );
             }
@@ -699,6 +725,23 @@ impl TaskRepository {
         )?;
         transaction.commit()?;
         Ok(result)
+    }
+
+    /// Configured status ids a task may target, in configuration order, for
+    /// error messages.
+    fn configured_status_list(&self) -> String {
+        self.config.enabled_status_ids().join(", ")
+    }
+
+    /// Transition targets allowed from `from`, or `none` when the task cannot
+    /// move anywhere, for error messages.
+    fn allowed_transition_list(&self, from: &str) -> String {
+        let targets = self.config.allowed_transition_targets(from);
+        if targets.is_empty() {
+            "none".to_string()
+        } else {
+            targets.join(", ")
+        }
     }
 
     pub fn set_status(
@@ -749,6 +792,28 @@ impl TaskRepository {
                 StoreError::TaskTerminal,
             );
         }
+        let target_configured = self
+            .config
+            .statuses
+            .iter()
+            .any(|status| status.id == target.as_str() && status.enabled);
+        if !target_configured {
+            drop(transaction);
+            return self.reject_operation(
+                Some(task_id),
+                actor,
+                "task.status.set",
+                "invalid_status",
+                Some(serde_json::json!({"status_id": target}).to_string()),
+                StoreError::InvalidStatus(format!(
+                    "'{}' is not a configured status. Configured statuses: {}. Allowed transitions from '{}': {}",
+                    target,
+                    self.configured_status_list(),
+                    previous.status_id,
+                    self.allowed_transition_list(previous.status_id.as_str())
+                )),
+            );
+        }
         if !self
             .config
             .is_transition_allowed(previous.status_id.as_str(), target.as_str())
@@ -761,8 +826,11 @@ impl TaskRepository {
                 "invalid_status_transition",
                 Some(serde_json::json!({"status_id": target}).to_string()),
                 StoreError::InvalidStatusTransition(format!(
-                    "{} -> {}",
-                    previous.status_id, target
+                    "'{}' -> '{}'. Allowed transitions from '{}': {}",
+                    previous.status_id,
+                    target,
+                    previous.status_id,
+                    self.allowed_transition_list(previous.status_id.as_str())
                 )),
             );
         }

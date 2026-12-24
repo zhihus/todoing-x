@@ -251,8 +251,20 @@ fn disabled_status_cannot_be_assigned_to_a_task() {
     let (_root, repository) = repository(config);
     let task = repository.create(new_task("disabled"), &actor()).unwrap();
 
-    assert!(matches!(
-        repository.set_status(task.id, StatusId::new("paused").unwrap(), None, &actor()),
-        Err(StoreError::InvalidStatusTransition(_))
-    ));
+    let error = repository
+        .set_status(task.id, StatusId::new("paused").unwrap(), None, &actor())
+        .unwrap_err();
+    assert!(
+        matches!(error, StoreError::InvalidStatus(_)),
+        "a disabled status must be rejected as invalid_status, got {error:?}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("Configured statuses: todo, in_progress, done"),
+        "message must list the configured statuses: {message}"
+    );
+    assert!(
+        message.contains("Allowed transitions from 'todo': in_progress"),
+        "message must list the allowed transitions: {message}"
+    );
 }

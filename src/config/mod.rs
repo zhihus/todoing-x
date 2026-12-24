@@ -159,6 +159,35 @@ impl ProjectConfig {
     pub fn first_enabled_status(&self) -> Option<&StatusDefinition> {
         self.statuses.iter().find(|status| status.enabled)
     }
+
+    /// Ids of every enabled status in configuration order.
+    pub fn enabled_status_ids(&self) -> Vec<&str> {
+        self.statuses
+            .iter()
+            .filter(|status| status.enabled)
+            .map(|status| status.id.as_str())
+            .collect()
+    }
+
+    /// Enabled transition targets for `from` in configuration order, without
+    /// duplicates.
+    pub fn allowed_transition_targets(&self, from: &str) -> Vec<&str> {
+        let mut targets: Vec<&str> = Vec::new();
+        for transition in &self.transitions {
+            if transition.from != from {
+                continue;
+            }
+            let target = transition.to.as_str();
+            let enabled = self
+                .statuses
+                .iter()
+                .any(|status| status.id == target && status.enabled);
+            if enabled && !targets.contains(&target) {
+                targets.push(target);
+            }
+        }
+        targets
+    }
 }
 
 /// Cancellation policy enforced by the task repository for every entry point.

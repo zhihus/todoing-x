@@ -2008,6 +2008,142 @@ fn add_without_status_uses_todo_from_the_default_config() {
 }
 
 #[test]
+fn status_help_and_status_errors_follow_custom_project_config() {
+    let dir = tempdir().unwrap();
+    let initialized = run(dir.path(), &["init", "--json"]);
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+    fs::write(
+        dir.path().join(".todoing").join("config.toml"),
+        r#"format_version = 1
+
+[[statuses]]
+id = "backlog"
+label = "Backlog"
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+
+[[statuses]]
+id = "completed"
+label = "Completed"
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+
+[[transitions]]
+from = "backlog"
+to = "in_progress"
+
+[[transitions]]
+from = "in_progress"
+to = "backlog"
+
+[[transitions]]
+from = "in_progress"
+to = "completed"
+
+[[transitions]]
+from = "completed"
+to = "in_progress"
+
+[[transitions]]
+from = "backlog"
+to = "cancelled"
+
+[[transitions]]
+from = "in_progress"
+to = "cancelled"
+
+[[transitions]]
+from = "completed"
+to = "cancelled"
+"#,
+    )
+    .unwrap();
+
+    let configured_ids = ["backlog", "in_progress", "completed", "cancelled"];
+
+    // The status help reflects the configured ids, not the built-in defaults.
+    let help = run(dir.path(), &["status", "--help"]);
+    assert!(
+        help.status.success(),
+        "{}",
+        String::from_utf8_lossy(&help.stderr)
+    );
+    let help = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help.contains("New status: backlog, in_progress, completed, cancelled"),
+        "status help must list the configured statuses: {help}"
+    );
+    assert!(
+        !help.contains("todo, in_progress, done"),
+        "status help must not mention the built-in defaults: {help}"
+    );
+
+    // Without -s the task lands on the first enabled configured status.
+    let added = run(dir.path(), &["add", "custom default", "--json"]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let added: Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert_eq!(added["data"]["status_id"], "backlog");
+
+    let unknown = run(dir.path(), &["add", "unknown", "-s", "nope", "--json"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    let unknown: Value = serde_json::from_slice(&unknown.stdout).unwrap();
+    assert_eq!(unknown["ok"], false);
+    assert_eq!(unknown["error"]["code"], "invalid_status");
+    let message = unknown["error"]["message"].as_str().unwrap();
+    for id in configured_ids {
+        assert!(message.contains(id), "message must mention {id}: {message}");
+    }
+
+    let unknown_status = run(dir.path(), &["status", "1", "nope", "--json"]);
+    assert_eq!(unknown_status.status.code(), Some(2));
+    let unknown_status: Value = serde_json::from_slice(&unknown_status.stdout).unwrap();
+    assert_eq!(unknown_status["ok"], false);
+    assert_eq!(unknown_status["error"]["code"], "invalid_status");
+    let message = unknown_status["error"]["message"].as_str().unwrap();
+    for id in configured_ids {
+        assert!(message.contains(id), "message must mention {id}: {message}");
+    }
+    assert!(
+        message.contains("Allowed transitions from 'backlog': in_progress, cancelled"),
+        "message must list the allowed transitions: {message}"
+    );
+
+    let disallowed = run(dir.path(), &["status", "1", "completed", "--json"]);
+    assert_eq!(disallowed.status.code(), Some(4));
+    let disallowed: Value = serde_json::from_slice(&disallowed.stdout).unwrap();
+    assert_eq!(disallowed["ok"], false);
+    assert_eq!(disallowed["error"]["code"], "invalid_status_transition");
+    let message = disallowed["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("Allowed transitions from 'backlog': in_progress, cancelled"),
+        "message must list the allowed transitions: {message}"
+    );
+
+    let allowed = run(dir.path(), &["status", "1", "in_progress", "--json"]);
+    assert!(
+        allowed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+    let allowed: Value = serde_json::from_slice(&allowed.stdout).unwrap();
+    assert_eq!(allowed["data"]["status_id"], "in_progress");
+}
+
+#[test]
 fn legacy_status_cancelled_requires_reason() {
     let dir = tempdir().unwrap();
     let added = run(dir.path(), &["add", "legacy cancel"]);
