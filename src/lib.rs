@@ -327,6 +327,8 @@ pub struct Task {
     pub added_at: TaskDateTime,
     #[serde(default)]
     pub status: TaskStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_reason: Option<String>,
     #[serde(default)]
     pub labels: Vec<String>,
     #[serde(default)]
@@ -361,6 +363,7 @@ impl Task {
             title,
             added_at: TaskDateTime::Naive(added_at),
             status,
+            cancel_reason: None,
             labels,
             body,
             commits: Vec::new(),
@@ -417,9 +420,13 @@ impl Task {
                     .join(", ")
             )
         };
+        let cancel_reason = match &self.cancel_reason {
+            Some(reason) => format!("cancel_reason: {}\n", yaml_scalar(reason)),
+            None => String::new(),
+        };
         let mut out = format!(
-            "---\nadded_at: '{}'\n{}id: {}\nlabels: [{}]\n",
-            dt, commits, self.id, labels
+            "---\nadded_at: '{}'\n{}{}id: {}\nlabels: [{}]\n",
+            dt, cancel_reason, commits, self.id, labels
         );
         out.push_str(&format!(
             "status: {}\ntitle: {}\n---\n",
@@ -1072,11 +1079,15 @@ impl Store {
             }
             Some(_) => return Err(format!("Invalid task added_at in {}", path.display())),
         };
+        let cancel_reason = get("cancel_reason")
+            .and_then(serde_yaml::Value::as_str)
+            .map(str::to_owned);
         Ok(Some(Task {
             id,
             title,
             added_at,
             status,
+            cancel_reason,
             labels,
             body: python_strip(parts[2]).to_string(),
             commits,
@@ -1098,6 +1109,7 @@ mod tests {
                 NaiveDateTime::parse_from_str("2026-05-01T10:00:00", "%Y-%m-%dT%H:%M:%S").unwrap(),
             ),
             status: TaskStatus::Todo,
+            cancel_reason: None,
             labels: vec!["p1".into()],
             body: "details".into(),
         }

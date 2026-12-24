@@ -684,9 +684,9 @@ fn run_internal_hook(name: &str) -> Result<(), String> {
     }
 }
 
-/// The legacy Markdown store cannot record cancellation reasons in a history, so
-/// cancellation is only accepted with an explicit reason and a pointer to the
-/// SQLite workflow that stores it.
+/// The legacy Markdown store has no operation history, so cancellation is only
+/// accepted with an explicit reason; the reason is persisted in the task's
+/// frontmatter (`cancel_reason`) and shown by `todoing see`.
 fn require_legacy_cancel_reason(json_output: bool, reason: Option<&str>) {
     if reason.map(str::trim).unwrap_or("").is_empty() {
         cli_failure(
@@ -708,7 +708,10 @@ fn run_legacy(cli: Cli) {
             if status == TaskStatus::Cancelled {
                 require_legacy_cancel_reason(json, a.reason.as_deref());
             }
-            let task = LegacyTask::new(store.next_id(), a.title, status, a.labels, a.body);
+            let mut task = LegacyTask::new(store.next_id(), a.title, status, a.labels, a.body);
+            if status == TaskStatus::Cancelled {
+                task.cancel_reason = a.reason.map(|reason| reason.trim().to_owned());
+            }
             task.validate_for_creation().unwrap_or_else(|e| fail(e));
             if task.status == TaskStatus::Done {
                 run_hook("before-done-git", &task).unwrap_or_else(|e| fail(e));
@@ -816,6 +819,9 @@ fn run_legacy(cli: Cli) {
                 run_hook("before-done", &task).unwrap_or_else(|e| fail(e));
             }
             task.status = next;
+            if next == TaskStatus::Cancelled {
+                task.cancel_reason = a.reason.map(|reason| reason.trim().to_owned());
+            }
             store.write_task(&task).unwrap_or_else(|e| fail(e));
             store.sync_mutation(&task).unwrap_or_else(|e| fail(e));
             emit_task(

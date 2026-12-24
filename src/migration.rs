@@ -343,6 +343,7 @@ mod tests {
                 NaiveDateTime::parse_from_str("2026-10-31T12:30:00", "%Y-%m-%dT%H:%M:%S").unwrap(),
             ),
             status,
+            cancel_reason: None,
             labels: vec!["migration".into()],
             body: "original body".into(),
             commits: vec![],
