@@ -29,6 +29,14 @@ GitHub Actions:
 Publish only after explicit approval and review of every platform artifact,
 manifest and checksum. Publish the draft manually; never distribute an unverified build.
 
+## Local install cadence
+Working copies on this machine track the repository binary separately from published
+artifacts. Rebuild it and install it over `~/.local/bin/todoing.exe` after every
+second version bump: the first bump of a pair is built and tested, the second also
+replaces the installed binary (keeping the previous one as a timestamped `.bak`, as
+described in `docs/integrations/consumer-contract.md`). This keeps the installed
+binary distinguishable by `todoing --version` from any other build in the tree.
+
 ## Recovery and cache
 For recovery, check out the manifest's `source_commit`, rebuild on the matching host,
 then verify the downloaded artifact against its manifest. Builds are not byte-reproducible;
