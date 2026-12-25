@@ -1,5 +1,7 @@
 # Store-scoped CLI execution capacity
 
+Status: parked (2026-12-25) — brought into the line for visibility, not scheduled; conflicts with nothing but predates the ACL model in src/security.rs.
+
 ## Why
 
 Todoing needs a hard limit on concurrent task execution through its CLI. A capacity query alone cannot enforce this because concurrent clients can observe the same free slot. Admission must be atomic and enforced by Todoing.
