@@ -24,8 +24,9 @@ fn default_configuration_is_generic_and_valid() {
     config.validate().unwrap();
     assert_eq!(config.statuses[0].id, "todo");
     assert_eq!(config.statuses[2].outcome, Some(TaskOutcome::Completed));
-    assert!(config.is_transition_allowed("todo", "in_progress"));
-    assert!(!config.is_transition_allowed("todo", "done"));
+    // The deprecated [[transitions]] key stays parseable but no longer gates
+    // movement, so the default configuration simply keeps its entries.
+    assert_eq!(config.transitions.len(), 2);
 }
 
 #[test]
@@ -81,37 +82,51 @@ fn rejects_empty_status_labels() {
 }
 
 #[test]
-fn rejects_unknown_transition_endpoints() {
+fn loads_config_with_unknown_transition_endpoints() {
     let mut config = sample();
     config
         .transitions
         .push(StatusTransition::new("missing", "done"));
-    assert!(matches!(
-        config.validate(),
-        Err(ConfigError::UnknownTransitionEndpoint { .. })
-    ));
+    assert!(config.validate().is_ok());
+    let raw = config.to_toml().unwrap();
+    let parsed = ProjectConfig::from_toml(&raw).unwrap();
+    assert_eq!(parsed.transitions, config.transitions);
 }
 
 #[test]
-fn rejects_transitions_into_disabled_statuses() {
+fn loads_config_with_transitions_into_disabled_statuses() {
     let mut config = sample();
     config.statuses[1].enabled = false;
-    assert!(matches!(
-        config.validate(),
-        Err(ConfigError::DisabledTransitionTarget(_))
-    ));
+    assert!(config.validate().is_ok());
 }
 
 #[test]
-fn rejects_duplicate_transitions() {
+fn loads_config_with_self_and_duplicate_transitions() {
     let mut config = sample();
     config
         .transitions
+        .push(StatusTransition::new("todo", "todo"));
+    config
+        .transitions
         .push(StatusTransition::new("todo", "in_progress"));
-    assert!(matches!(
-        config.validate(),
-        Err(ConfigError::DuplicateTransition { .. })
-    ));
+    assert!(config.validate().is_ok());
+}
+
+#[test]
+fn config_serialization_keeps_deprecated_transitions_key() {
+    let mut config = sample();
+    // A stale duplicate must not block serialization: the deprecated key is
+    // written back unchanged.
+    config
+        .transitions
+        .push(StatusTransition::new("todo", "in_progress"));
+    let raw = config.to_toml().unwrap();
+    assert!(raw.contains("[[transitions]]"));
+    assert!(raw.contains("from = \"todo\""));
+    let value = serde_json::to_value(&config).unwrap();
+    assert_eq!(value["transitions"].as_array().unwrap().len(), 3);
+    assert_eq!(value["transitions"][2]["from"], "todo");
+    assert_eq!(value["transitions"][2]["to"], "in_progress");
 }
 
 #[test]
@@ -168,7 +183,7 @@ label = "Open"
 }
 
 #[test]
-fn enabled_ids_and_transition_targets_follow_custom_configuration() {
+fn enabled_ids_and_declaration_order_follow_custom_configuration() {
     let config = ProjectConfig::from_toml(
         r#"format_version = 1
 
@@ -231,13 +246,13 @@ to = "cancelled"
         config.enabled_status_ids(),
         vec!["backlog", "in_progress", "completed", "cancelled"]
     );
+    // Disabled entries keep their declared board position.
+    assert_eq!(config.statuses.len(), 5);
     assert_eq!(
-        config.allowed_transition_targets("backlog"),
-        vec!["in_progress", "cancelled"]
+        config
+            .statuses
+            .iter()
+            .position(|status| status.id == "archived"),
+        Some(4)
     );
-    assert_eq!(
-        config.allowed_transition_targets("in_progress"),
-        vec!["backlog", "completed", "cancelled"]
-    );
-    assert!(config.allowed_transition_targets("done").is_empty());
 }

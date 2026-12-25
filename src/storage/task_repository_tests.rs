@@ -706,7 +706,9 @@ fn final_commit_replacement_requires_reopen_and_keeps_prior_snapshot() {
             .is_err()
     );
     repository.complete(task.id, &actor()).unwrap();
-    repository.reopen(task.id, None, &actor()).unwrap();
+    repository
+        .reopen(task.id, None, Some("replaced the final commit"), &actor())
+        .unwrap();
     assert_eq!(
         repository
             .set_final_commit(task.id, second, &actor())
@@ -866,18 +868,15 @@ fn cancel_without_reason_is_rejected_and_recorded_in_history() {
     let task = active_task(&repository, "needs reason");
 
     let error = repository.cancel(task.id, None, &actor()).unwrap_err();
-    assert!(matches!(error, StoreError::CancelReason(_)));
+    assert!(matches!(error, StoreError::ReasonRequired(_)));
 
     let history = repository.get_history(task.id).unwrap();
     let rejection = history
         .iter()
-        .find(|entry| entry.operation == "task.cancel")
+        .find(|entry| entry.operation == "task.status.set")
         .expect("rejection must be recorded");
     assert_eq!(rejection.outcome, HistoryOutcome::Rejected);
-    assert_eq!(
-        rejection.error_code.as_deref(),
-        Some("cancel_reason_required")
-    );
+    assert_eq!(rejection.error_code.as_deref(), Some("reason_required"));
     assert_eq!(repository.get(task.id).unwrap().outcome, None);
 }
 
@@ -889,7 +888,7 @@ fn cancel_with_blank_reason_is_rejected() {
     let error = repository
         .cancel(task.id, Some("   "), &actor())
         .unwrap_err();
-    assert!(matches!(error, StoreError::CancelReason(_)));
+    assert!(matches!(error, StoreError::ReasonRequired(_)));
 }
 
 #[test]
@@ -901,7 +900,7 @@ fn cancel_with_overlong_reason_is_rejected() {
     let error = repository
         .cancel(task.id, Some(&reason), &actor())
         .unwrap_err();
-    assert!(matches!(error, StoreError::CancelReason(_)));
+    assert!(matches!(error, StoreError::ReasonRequired(_)));
 }
 
 #[test]
@@ -917,7 +916,7 @@ fn cancel_with_reason_succeeds_and_stores_reason_in_history() {
     let history = repository.get_history(task.id).unwrap();
     let entry = history
         .iter()
-        .find(|entry| entry.operation == "task.cancel")
+        .find(|entry| entry.operation == "task.status.set")
         .expect("cancellation must be recorded");
     assert_eq!(entry.outcome, HistoryOutcome::Succeeded);
     let details: serde_json::Value =
@@ -933,12 +932,12 @@ fn set_status_to_cancelled_requires_reason() {
     let error = repository
         .set_status(task.id, StatusId::new("cancelled").unwrap(), None, &actor())
         .unwrap_err();
-    assert!(matches!(error, StoreError::CancelReason(_)));
+    assert!(matches!(error, StoreError::ReasonRequired(_)));
     let history = repository.get_history(task.id).unwrap();
     assert!(history.iter().any(|entry| {
         entry.operation == "task.status.set"
             && entry.outcome == HistoryOutcome::Rejected
-            && entry.error_code.as_deref() == Some("cancel_reason_required")
+            && entry.error_code.as_deref() == Some("reason_required")
     }));
 
     let cancelled = repository
@@ -959,7 +958,7 @@ fn update_to_cancelled_status_is_rejected_without_reason() {
 
     task.status_id = StatusId::new("cancelled").unwrap();
     let error = repository.update(&task, &actor()).unwrap_err();
-    assert!(matches!(error, StoreError::CancelReason(_)));
+    assert!(matches!(error, StoreError::ReasonRequired(_)));
     assert_eq!(repository.get(task.id).unwrap().status_id.as_str(), "todo");
 }
 
@@ -981,7 +980,7 @@ fn create_with_cancelled_status_is_rejected_without_reason() {
             &actor(),
         )
         .unwrap_err();
-    assert!(matches!(error, StoreError::CancelReason(_)));
+    assert!(matches!(error, StoreError::ReasonRequired(_)));
 }
 
 #[test]
@@ -995,14 +994,24 @@ fn policy_disabled_restores_optional_cancel_reason() {
     let cancelled = repository.cancel(task.id, None, &actor()).unwrap();
     assert_eq!(cancelled.outcome, Some(TaskOutcome::Cancelled));
     let history = repository.get_history(task.id).unwrap();
-    assert!(history.iter().any(|entry| entry.operation == "task.cancel"
-        && entry.outcome == HistoryOutcome::Succeeded
-        && entry.details_json.is_none()));
+    assert!(history.iter().any(|entry| {
+        entry.operation == "task.status.set"
+            && entry.outcome == HistoryOutcome::Succeeded
+            && entry.details_json.as_deref().is_some_and(|details| {
+                serde_json::from_str::<serde_json::Value>(details)
+                    .is_ok_and(|parsed| parsed.get("reason").is_none())
+            })
+    }));
 
     // Cancel now lands on the configured cancelled status, so reopening needs
     // an explicit nonterminal target with a configured transition.
     let reopened = repository
-        .reopen(task.id, Some(StatusId::new("todo").unwrap()), &actor())
+        .reopen(
+            task.id,
+            Some(StatusId::new("todo").unwrap()),
+            Some("back to the board"),
+            &actor(),
+        )
         .unwrap();
     assert_eq!(reopened.outcome, None);
     let born_cancelled = repository
@@ -1099,7 +1108,7 @@ fn create_in_cancelled_status_requires_reason_and_records_trimmed_reason() {
     };
 
     let missing = repository.create(cancelled_status(), &actor()).unwrap_err();
-    assert!(matches!(missing, StoreError::CancelReason(_)));
+    assert!(matches!(missing, StoreError::ReasonRequired(_)));
     assert!(repository.list().unwrap().is_empty());
 
     let blank = repository
@@ -1111,7 +1120,7 @@ fn create_in_cancelled_status_requires_reason_and_records_trimmed_reason() {
             &actor(),
         )
         .unwrap_err();
-    assert!(matches!(blank, StoreError::CancelReason(_)));
+    assert!(matches!(blank, StoreError::ReasonRequired(_)));
     assert!(repository.list().unwrap().is_empty());
 
     let overlong = repository
@@ -1123,7 +1132,7 @@ fn create_in_cancelled_status_requires_reason_and_records_trimmed_reason() {
             &actor(),
         )
         .unwrap_err();
-    assert!(matches!(overlong, StoreError::CancelReason(_)));
+    assert!(matches!(overlong, StoreError::ReasonRequired(_)));
     assert!(repository.list().unwrap().is_empty());
 
     let created = repository

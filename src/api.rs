@@ -137,6 +137,8 @@ struct ReopenArgs {
     task_id: i64,
     #[serde(default)]
     target_status_id: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -421,7 +423,9 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::StaleLock => ("stale_lock", false),
         StoreError::InvalidStatus(_) => ("invalid_status", false),
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", false),
-        StoreError::CancelReason(_) => ("cancel_reason_required", false),
+        StoreError::ReasonRequired(_) => ("reason_required", false),
+        StoreError::TargetStatusUnavailable(_) => ("target_status_unavailable", false),
+        StoreError::StateMismatch(_) => ("state_mismatch", false),
         StoreError::DependencyNotFound(_) => ("dependency_not_found", false),
         StoreError::DependencyCycle => ("dependency_cycle", false),
         StoreError::GroupNotFound(_) => ("group_not_found", false),
@@ -941,6 +945,7 @@ fn execute_with_lock_fallback(
                 .reopen(
                     id(args.task_id).map_err(|error| invalid(error.to_string()))?,
                     target,
+                    args.reason.as_deref(),
                     &actor,
                 )
                 .map_err(store_error)?;
@@ -1514,6 +1519,8 @@ fn api_exit_code(code: &str) -> i32 {
         | "config_invalid"
         | "invalid_status"
         | "migration_required"
+        | "reason_required"
+        | "target_status_unavailable"
         | "group_reason_required" => 2,
         "task_not_found"
         | "version_not_found"
@@ -1619,7 +1626,8 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
                 | "config_invalid"
                 | "invalid_status"
                 | "migration_required"
-                | "cancel_reason_required"
+                | "reason_required"
+                | "target_status_unavailable"
                 | "group_reason_required" => 400,
                 "task_not_found"
                 | "version_not_found"
@@ -2258,6 +2266,14 @@ mod contract_tests {
         config
             .transitions
             .push(crate::config::StatusTransition::new("done", "in_progress"));
+        // The cancel synonym needs a cancelled-outcome status to land in (D4).
+        config
+            .statuses
+            .push(crate::config::StatusDefinition::with_outcome(
+                "cancelled",
+                "Cancelled",
+                crate::domain::TaskOutcome::Cancelled,
+            ));
         fs::write(
             todoing_dir.join("config.toml"),
             config.to_toml().expect("serialize config"),
@@ -2658,7 +2674,8 @@ mod contract_tests {
                 "api-test-project",
                 "task.reopen",
                 json!({
-                    "task_id": first_id, "target_status_id": "in_progress"
+                    "task_id": first_id, "target_status_id": "in_progress",
+                    "reason": "rework needed"
                 }),
             ),
             root.path(),
@@ -2684,7 +2701,8 @@ mod contract_tests {
                 "api-test-project",
                 "task.reopen",
                 json!({
-                    "task_id": second_id
+                    "task_id": second_id,
+                    "reason": "back in play"
                 }),
             ),
             root.path(),
@@ -3961,14 +3979,14 @@ to = "cancelled"
             root.path(),
         )
         .unwrap_err();
-        assert_eq!(missing.code, "cancel_reason_required");
+        assert_eq!(missing.code, "reason_required");
 
         let blank = execute(
             request("task.cancel", json!({"task_id": task_id, "reason": "   "})),
             root.path(),
         )
         .unwrap_err();
-        assert_eq!(blank.code, "cancel_reason_required");
+        assert_eq!(blank.code, "reason_required");
 
         let cancelled = execute(
             request(
@@ -3995,7 +4013,7 @@ to = "cancelled"
             root.path(),
         )
         .unwrap_err();
-        assert_eq!(missing.code, "cancel_reason_required");
+        assert_eq!(missing.code, "reason_required");
 
         let cancelled = execute(
             request(
@@ -4047,7 +4065,7 @@ to = "cancelled"
             root.path(),
         )
         .unwrap_err();
-        assert_eq!(missing.code, "cancel_reason_required");
+        assert_eq!(missing.code, "reason_required");
 
         let created = execute(
             request(

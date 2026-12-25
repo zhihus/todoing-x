@@ -102,6 +102,15 @@ pub struct TaskArchiveResult {
     pub no_op: bool,
 }
 
+/// How a status change was requested; every entry point resolves through
+/// `apply_status_change` to the single `task.status.set` operation (D1).
+#[derive(Clone, Debug)]
+enum StatusIntent {
+    Explicit(StatusId),
+    Synonym(TaskOutcome),
+    Reopen { target: Option<StatusId> },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DependencyState {
     pub task_id: TaskId,
@@ -288,7 +297,7 @@ impl TaskRepository {
                 None,
                 actor,
                 "task.create",
-                "cancel_reason_required",
+                "reason_required",
                 serde_json::to_string(&new_task).ok(),
                 error,
             );
@@ -653,65 +662,49 @@ impl TaskRepository {
         let mut updated = task.clone();
         updated.created_at = previous.created_at.clone();
         updated.updated_at = previous.updated_at.clone();
+        let mut details = None;
         if status_changed {
-            let target_configured = self
-                .config
-                .statuses
-                .iter()
-                .any(|status| status.id == task.status_id.as_str() && status.enabled);
-            if !target_configured {
+            // A status-changing update runs the base operation's gates (D1) and
+            // writes its history under `task.status.set`; update carries no
+            // reason, so every mandatory-reason move is refused here.
+            if !self.status_enabled(&task.status_id) {
                 drop(transaction);
                 return self.reject_operation(
                     Some(task.id),
                     actor,
-                    "task.update",
+                    "task.status.set",
                     "invalid_status",
                     serde_json::to_string(task).ok(),
                     StoreError::InvalidStatus(format!(
-                        "'{}' is not a configured status. Configured statuses: {}. Allowed transitions from '{}': {}",
+                        "'{}' is missing or disabled. Configured statuses: {}",
                         task.status_id,
-                        self.configured_status_list(),
-                        previous.status_id,
-                        self.allowed_transition_list(previous.status_id.as_str())
+                        self.configured_status_list()
                     )),
                 );
             }
-            if !self
-                .config
-                .is_transition_allowed(previous.status_id.as_str(), task.status_id.as_str())
+            updated.outcome = self.config.outcome_for_status(task.status_id.as_str());
+            let retry = format!(
+                "todoing status {} {} --reason \"...\"",
+                task.id.get(),
+                task.status_id
+            );
+            if let Err(error) =
+                self.check_status_reason(&previous, &task.status_id, updated.outcome, None, &retry)
             {
                 drop(transaction);
                 return self.reject_operation(
                     Some(task.id),
                     actor,
-                    "task.update",
-                    "invalid_status_transition",
-                    serde_json::to_string(task).ok(),
-                    StoreError::InvalidStatusTransition(format!(
-                        "'{}' -> '{}'. Allowed transitions from '{}': {}",
-                        previous.status_id,
-                        task.status_id,
-                        previous.status_id,
-                        self.allowed_transition_list(previous.status_id.as_str())
-                    )),
-                );
-            }
-            updated.outcome = self.config.outcome_for_status(task.status_id.as_str());
-            if let Err(error) = self.ensure_cancel_reason(
-                updated.outcome,
-                None,
-                "Use the cancel operation with a reason instead of moving the task to a cancelled status.",
-            ) {
-                drop(transaction);
-                return self.reject_operation(
-                    Some(task.id),
-                    actor,
-                    "task.update",
-                    "cancel_reason_required",
+                    "task.status.set",
+                    "reason_required",
                     serde_json::to_string(task).ok(),
                     error,
                 );
             }
+            let mut row = serde_json::Map::new();
+            row.insert("from_status".into(), json!(previous.status_id.as_str()));
+            row.insert("to_status".into(), json!(task.status_id.as_str()));
+            details = Some(Value::Object(row).to_string());
         }
 
         if same_task_state(&previous, &updated) {
@@ -724,15 +717,30 @@ impl TaskRepository {
         } else {
             None
         };
+        let (intended_status, intended_outcome) = (updated.status_id.clone(), updated.outcome);
         let result = persist_task_change(
             &transaction,
             &previous,
             updated,
             actor,
-            "task.update",
-            None,
+            if status_changed {
+                "task.status.set"
+            } else {
+                "task.update"
+            },
+            details.as_deref(),
             revision.as_deref(),
         )?;
+        if status_changed
+            && (result.status_id != intended_status || result.outcome != intended_outcome)
+        {
+            // D7: the re-read diverges from the intent; roll the write back.
+            drop(transaction);
+            return Err(StoreError::StateMismatch(format!(
+                "stored status '{}' (outcome {:?}), intended '{}' (outcome {:?})",
+                result.status_id, result.outcome, intended_status, intended_outcome
+            )));
+        }
         transaction.commit()?;
         Ok(result)
     }
@@ -743,17 +751,15 @@ impl TaskRepository {
         self.config.enabled_status_ids().join(", ")
     }
 
-    /// Transition targets allowed from `from`, or `none` when the task cannot
-    /// move anywhere, for error messages.
-    fn allowed_transition_list(&self, from: &str) -> String {
-        let targets = self.config.allowed_transition_targets(from);
-        if targets.is_empty() {
-            "none".to_string()
-        } else {
-            targets.join(", ")
-        }
+    fn status_enabled(&self, status_id: &StatusId) -> bool {
+        self.config
+            .statuses
+            .iter()
+            .any(|status| status.id == status_id.as_str() && status.enabled)
     }
 
+    /// The single base status operation (D1): `set_status` and every synonym
+    /// resolve through this path.
     pub fn set_status(
         &self,
         task_id: TaskId,
@@ -761,6 +767,129 @@ impl TaskRepository {
         reason: Option<&str>,
         actor: &ActorContext,
     ) -> Result<Task, StoreError> {
+        self.apply_status_change(task_id, StatusIntent::Explicit(target), reason, actor)
+    }
+
+    /// Synonym of `set_status`: lands in the first enabled status carrying the
+    /// `completed` outcome.
+    pub fn complete(&self, task_id: TaskId, actor: &ActorContext) -> Result<Task, StoreError> {
+        self.apply_status_change(
+            task_id,
+            StatusIntent::Synonym(TaskOutcome::Completed),
+            None,
+            actor,
+        )
+    }
+
+    /// Synonym of `set_status`: lands in the first enabled status carrying the
+    /// `cancelled` outcome.
+    pub fn cancel(
+        &self,
+        task_id: TaskId,
+        reason: Option<&str>,
+        actor: &ActorContext,
+    ) -> Result<Task, StoreError> {
+        self.apply_status_change(
+            task_id,
+            StatusIntent::Synonym(TaskOutcome::Cancelled),
+            reason,
+            actor,
+        )
+    }
+
+    /// Reverse synonym of `set_status`: clears the terminal outcome and lands
+    /// in the first enabled status without an outcome, or in `target_status`
+    /// when given (it must be enabled and carry no outcome; never ignored).
+    pub fn reopen(
+        &self,
+        task_id: TaskId,
+        target_status: Option<StatusId>,
+        reason: Option<&str>,
+        actor: &ActorContext,
+    ) -> Result<Task, StoreError> {
+        self.apply_status_change(
+            task_id,
+            StatusIntent::Reopen {
+                target: target_status,
+            },
+            reason,
+            actor,
+        )
+    }
+
+    /// Number of successful status changes whose target is earlier than the
+    /// source under the current declared board order (D5/D8). Rows that cannot
+    /// be interpreted — missing from/to details, unknown status ids, legacy
+    /// operation names — are skipped silently; no column or backfill exists.
+    pub fn returns_count(&self, task_id: TaskId) -> Result<u64, StoreError> {
+        let mut connection = self.store.connection()?;
+        let transaction = connection.transaction()?;
+        let mut returns = 0u64;
+        {
+            let mut statement = transaction.prepare(
+                "SELECT operation, outcome, details_json FROM operation_history \
+                 WHERE task_id = ?1 ORDER BY event_id ASC",
+            )?;
+            let rows = statement.query_map([task_id.get()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (operation, outcome, details) = row?;
+                if operation != "task.status.set" || outcome != HistoryOutcome::Succeeded.as_str() {
+                    continue;
+                }
+                let Some(details) = details else { continue };
+                let Ok(parsed) = serde_json::from_str::<Value>(&details) else {
+                    continue;
+                };
+                let (Some(from), Some(to)) = (
+                    parsed.get("from_status").and_then(Value::as_str),
+                    parsed.get("to_status").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let (Ok(from), Ok(to)) = (StatusId::new(from), StatusId::new(to)) else {
+                    continue;
+                };
+                match (
+                    self.config.status_position(&from),
+                    self.config.status_position(&to),
+                ) {
+                    (Some(from_pos), Some(to_pos)) if to_pos < from_pos => returns += 1,
+                    _ => {}
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(returns)
+    }
+
+    fn apply_status_change(
+        &self,
+        task_id: TaskId,
+        intent: StatusIntent,
+        reason: Option<&str>,
+        actor: &ActorContext,
+    ) -> Result<Task, StoreError> {
+        let requested = match &intent {
+            StatusIntent::Explicit(target) => {
+                Some(json!({"status_id": target.as_str(), "reason": reason}).to_string())
+            }
+            StatusIntent::Synonym(outcome) => Some(
+                json!({"outcome": outcome_as_str(Some(*outcome)), "reason": reason}).to_string(),
+            ),
+            StatusIntent::Reopen { target } => Some(
+                json!({
+                    "target_status_id": target.as_ref().map(StatusId::as_str).unwrap_or("auto"),
+                    "reason": reason,
+                })
+                .to_string(),
+            ),
+        };
         let mut connection = self.store.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         self.check_lock(&transaction, task_id)?;
@@ -773,7 +902,7 @@ impl TaskRepository {
                     actor,
                     "task.status.set",
                     "task_not_found",
-                    Some(serde_json::json!({"status_id": target}).to_string()),
+                    requested,
                     error,
                 );
             }
@@ -787,85 +916,141 @@ impl TaskRepository {
                 actor,
                 "task.status.set",
                 "task_archived",
-                Some(serde_json::json!({"status_id": target}).to_string()),
+                requested,
                 StoreError::TaskArchived,
             );
         }
-        if previous.outcome.is_some() {
+        if !matches!(intent, StatusIntent::Reopen { .. }) && previous.outcome.is_some() {
             drop(transaction);
             return self.reject_operation(
                 Some(task_id),
                 actor,
                 "task.status.set",
                 "task_terminal",
-                Some(serde_json::json!({"status_id": target}).to_string()),
+                requested,
                 StoreError::TaskTerminal,
             );
         }
-        let target_configured = self
-            .config
-            .statuses
-            .iter()
-            .any(|status| status.id == target.as_str() && status.enabled);
-        if !target_configured {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.status.set",
-                "invalid_status",
-                Some(serde_json::json!({"status_id": target}).to_string()),
-                StoreError::InvalidStatus(format!(
-                    "'{}' is not a configured status. Configured statuses: {}. Allowed transitions from '{}': {}",
-                    target,
-                    self.configured_status_list(),
-                    previous.status_id,
-                    self.allowed_transition_list(previous.status_id.as_str())
-                )),
-            );
-        }
-        if !self
-            .config
-            .is_transition_allowed(previous.status_id.as_str(), target.as_str())
-        {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.status.set",
-                "invalid_status_transition",
-                Some(serde_json::json!({"status_id": target}).to_string()),
-                StoreError::InvalidStatusTransition(format!(
-                    "'{}' -> '{}'. Allowed transitions from '{}': {}",
-                    previous.status_id,
-                    target,
-                    previous.status_id,
-                    self.allowed_transition_list(previous.status_id.as_str())
-                )),
-            );
-        }
 
-        let target_outcome = self.config.outcome_for_status(target.as_str());
-        if let Err(error) = self.ensure_cancel_reason(
-            target_outcome,
-            reason,
-            "Pass --reason (CLI) or reason (API) with a non-empty text.",
-        ) {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.status.set",
-                "cancel_reason_required",
-                Some(serde_json::json!({"status_id": target, "reason": reason}).to_string()),
-                error,
-            );
-        }
+        // Resolve the concrete target (D1 synonym resolution, D4 landing rule).
+        let target = match &intent {
+            StatusIntent::Explicit(target)
+            | StatusIntent::Reopen {
+                target: Some(target),
+            } => {
+                if !self.status_enabled(target) {
+                    drop(transaction);
+                    return self.reject_operation(
+                        Some(task_id),
+                        actor,
+                        "task.status.set",
+                        "invalid_status",
+                        requested,
+                        StoreError::InvalidStatus(format!(
+                            "'{}' is missing or disabled. Configured statuses: {}",
+                            target,
+                            self.configured_status_list()
+                        )),
+                    );
+                }
+                if matches!(intent, StatusIntent::Reopen { .. })
+                    && self.config.outcome_for_status(target.as_str()).is_some()
+                {
+                    drop(transaction);
+                    return self.reject_operation(
+                        Some(task_id),
+                        actor,
+                        "task.status.set",
+                        "target_status_unavailable",
+                        requested,
+                        StoreError::TargetStatusUnavailable(format!(
+                            "The reopen target '{}' carries a terminal outcome. Enabled statuses: {}. \
+                             Reopen targets must carry none; add one, e.g. \
+                             [[statuses]] id = \"backlog\" label = \"Backlog\"",
+                            target,
+                            self.configured_status_list()
+                        )),
+                    );
+                }
+                target.clone()
+            }
+            StatusIntent::Synonym(outcome) => {
+                match self.config.first_enabled_status_with_outcome(*outcome) {
+                    Some(target) => target,
+                    None => {
+                        drop(transaction);
+                        return self.reject_operation(
+                            Some(task_id),
+                            actor,
+                            "task.status.set",
+                            "target_status_unavailable",
+                            requested,
+                            StoreError::TargetStatusUnavailable(
+                                self.unavailable_target_message(Some(*outcome)),
+                            ),
+                        );
+                    }
+                }
+            }
+            StatusIntent::Reopen { target: None } => {
+                match self.config.first_enabled_status_without_outcome() {
+                    Some(target) => target,
+                    None => {
+                        drop(transaction);
+                        return self.reject_operation(
+                            Some(task_id),
+                            actor,
+                            "task.status.set",
+                            "target_status_unavailable",
+                            requested,
+                            StoreError::TargetStatusUnavailable(
+                                self.unavailable_target_message(None),
+                            ),
+                        );
+                    }
+                }
+            }
+        };
+
+        let outcome_after = match &intent {
+            StatusIntent::Reopen { .. } => None,
+            _ => self.config.outcome_for_status(target.as_str()),
+        };
+        let retry = match &intent {
+            StatusIntent::Reopen { .. } => {
+                format!("todoing reopen {} --reason \"...\"", task_id.get())
+            }
+            _ => format!(
+                "todoing status {} {} --reason \"...\"",
+                task_id.get(),
+                target
+            ),
+        };
+        let trimmed_reason =
+            match self.check_status_reason(&previous, &target, outcome_after, reason, &retry) {
+                Ok(trimmed) => trimmed,
+                Err(error) => {
+                    drop(transaction);
+                    return self.reject_operation(
+                        Some(task_id),
+                        actor,
+                        "task.status.set",
+                        "reason_required",
+                        requested,
+                        error,
+                    );
+                }
+            };
 
         let mut updated = previous.clone();
-        updated.status_id = target;
-        updated.outcome = target_outcome;
-        let details = reason.map(|reason| serde_json::json!({"reason": reason}).to_string());
+        updated.status_id = target.clone();
+        updated.outcome = outcome_after;
+        let mut row = serde_json::Map::new();
+        row.insert("from_status".into(), json!(previous.status_id.as_str()));
+        row.insert("to_status".into(), json!(target.as_str()));
+        if let Some(reason) = trimmed_reason.as_deref() {
+            row.insert("reason".into(), json!(reason));
+        }
         let revision = self.config_revision()?;
         let result = persist_task_change(
             &transaction,
@@ -873,55 +1058,106 @@ impl TaskRepository {
             updated,
             actor,
             "task.status.set",
-            details.as_deref(),
+            Some(&Value::Object(row).to_string()),
             Some(&revision),
         )?;
+        // D7: persist_task_change re-read the row inside this transaction; a
+        // divergence from the intent rolls the write back.
+        if result.status_id != target || result.outcome != outcome_after {
+            drop(transaction);
+            return Err(StoreError::StateMismatch(format!(
+                "stored status '{}' (outcome {:?}), intended '{}' (outcome {:?})",
+                result.status_id, result.outcome, target, outcome_after
+            )));
+        }
         transaction.commit()?;
         Ok(result)
     }
 
-    pub fn complete(&self, task_id: TaskId, actor: &ActorContext) -> Result<Task, StoreError> {
-        self.set_terminal_outcome(task_id, TaskOutcome::Completed, None, actor)
-    }
-
-    pub fn cancel(
+    /// The single reason rule (D3): mandatory for backward moves (a), for moves
+    /// that remove or change a terminal outcome (b, reopen only in practice),
+    /// and for cancelled-outcome targets while `require_cancel_reason` is
+    /// enabled (c). The policy never waives (a) or (b). Returns the trimmed
+    /// reason, or `None` when no reason was given and none is required.
+    fn check_status_reason(
         &self,
-        task_id: TaskId,
+        previous: &Task,
+        target: &StatusId,
+        outcome_after: Option<TaskOutcome>,
         reason: Option<&str>,
-        actor: &ActorContext,
-    ) -> Result<Task, StoreError> {
-        if let Err(error) = self.ensure_cancel_reason(
-            Some(TaskOutcome::Cancelled),
-            reason,
-            "Pass --reason (CLI) or reason (API) with a non-empty text.",
-        ) {
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.cancel",
-                "cancel_reason_required",
-                None,
-                error,
-            );
+        retry: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let mut causes: Vec<String> = Vec::new();
+        if let (Some(from_pos), Some(to_pos)) = (
+            self.config.status_position(&previous.status_id),
+            self.config.status_position(target),
+        ) && to_pos < from_pos
+        {
+            causes.push(format!("moving backward from '{}'", previous.status_id));
         }
-        if reason.is_some_and(|value| value.trim().is_empty()) {
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.cancel",
-                "invalid_request",
-                None,
-                StoreError::InvalidTask("Cancellation reason cannot be empty".into()),
-            );
+        if let Some(before) = previous.outcome
+            && outcome_after != Some(before)
+        {
+            causes.push(format!(
+                "clearing the '{}' outcome",
+                outcome_as_str(Some(before)).unwrap_or("unknown")
+            ));
         }
-        let details = reason.map(|reason| serde_json::json!({"reason": reason}).to_string());
-        self.set_terminal_outcome(task_id, TaskOutcome::Cancelled, details.as_deref(), actor)
+        if outcome_after == Some(TaskOutcome::Cancelled) && self.config.policy.require_cancel_reason
+        {
+            causes.push(format!(
+                "'{}' carries the cancelled outcome and require_cancel_reason is enabled",
+                target
+            ));
+        }
+        if causes.is_empty() {
+            return Ok(reason
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned));
+        }
+        match reason.map(str::trim).filter(|value| !value.is_empty()) {
+            None => Err(StoreError::ReasonRequired(format!(
+                "A reason is required ({}). Pass --reason (CLI) or reason (API) with a \
+                 non-empty text. Next: {retry}",
+                causes.join("; ")
+            ))),
+            Some(value) if value.chars().count() > self.config.policy.max_cancel_reason_len => {
+                Err(StoreError::ReasonRequired(format!(
+                    "The reason exceeds the configured limit of {} characters. Shorten it \
+                     and retry: {retry}",
+                    self.config.policy.max_cancel_reason_len
+                )))
+            }
+            Some(value) => Ok(Some(value.to_owned())),
+        }
     }
 
-    /// Single enforcement point for the cancellation-reason policy: whenever the
-    /// targeted state produces a cancelled outcome, a non-empty reason within the
-    /// configured limit is required. Returns Ok when the policy is disabled or the
-    /// outcome is not a cancellation.
+    /// `target_status_unavailable` message (D4): names the enabled statuses and
+    /// the exact `[[statuses]]` entry that would make the operation succeed.
+    fn unavailable_target_message(&self, outcome: Option<TaskOutcome>) -> String {
+        let enabled = self.configured_status_list();
+        match outcome {
+            Some(TaskOutcome::Completed) => format!(
+                "No enabled status carries the 'completed' outcome. Enabled statuses: {enabled}. \
+                 Add one to .todoing/config.toml: \
+                 [[statuses]] id = \"done\" label = \"Done\" outcome = \"completed\""
+            ),
+            Some(TaskOutcome::Cancelled) => format!(
+                "No enabled status carries the 'cancelled' outcome. Enabled statuses: {enabled}. \
+                 Add one to .todoing/config.toml: \
+                 [[statuses]] id = \"cancelled\" label = \"Cancelled\" outcome = \"cancelled\""
+            ),
+            None => format!(
+                "No enabled status is free of a terminal outcome. Enabled statuses: {enabled}. \
+                 Add one to .todoing/config.toml: [[statuses]] id = \"backlog\" label = \"Backlog\""
+            ),
+        }
+    }
+
+    /// Single enforcement point for the cancellation-reason policy on task
+    /// creation: whenever the created task carries a cancelled outcome, a
+    /// non-empty reason within the configured limit is required.
     fn ensure_cancel_reason(
         &self,
         outcome: Option<TaskOutcome>,
@@ -932,219 +1168,17 @@ impl TaskRepository {
             return Ok(());
         }
         match reason.map(str::trim) {
-            None | Some("") => Err(StoreError::CancelReason(format!(
+            None | Some("") => Err(StoreError::ReasonRequired(format!(
                 "A cancellation reason is required. {guidance}"
             ))),
             Some(value) if value.chars().count() > self.config.policy.max_cancel_reason_len => {
-                Err(StoreError::CancelReason(format!(
+                Err(StoreError::ReasonRequired(format!(
                     "Cancellation reason exceeds the configured limit of {} characters.",
                     self.config.policy.max_cancel_reason_len
                 )))
             }
             Some(_) => Ok(()),
         }
-    }
-
-    pub fn reopen(
-        &self,
-        task_id: TaskId,
-        target_status: Option<StatusId>,
-        actor: &ActorContext,
-    ) -> Result<Task, StoreError> {
-        let mut connection = self.store.connection()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        self.check_lock(&transaction, task_id)?;
-        let previous = match load_task(&transaction, task_id) {
-            Ok(task) => task,
-            Err(error @ StoreError::TaskNotFound(_)) => {
-                drop(transaction);
-                return self.reject_operation(
-                    None,
-                    actor,
-                    "task.reopen",
-                    "task_not_found",
-                    None,
-                    error,
-                );
-            }
-            Err(error) => return Err(error),
-        };
-
-        if previous.archived_at.is_some() {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.reopen",
-                "task_archived",
-                None,
-                StoreError::TaskArchived,
-            );
-        }
-        if previous.outcome.is_none() {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.reopen",
-                "invalid_request",
-                None,
-                StoreError::InvalidTask("Task is not terminal".into()),
-            );
-        }
-
-        let current_status_is_terminal = self
-            .config
-            .outcome_for_status(previous.status_id.as_str())
-            .is_some();
-        let target = match target_status {
-            Some(target) => target,
-            None if current_status_is_terminal => {
-                drop(transaction);
-                return self.reject_operation(
-                    Some(task_id),
-                    actor,
-                    "task.reopen",
-                    "invalid_status_transition",
-                    None,
-                    StoreError::InvalidStatusTransition(
-                        "Reopening a terminal status requires a nonterminal target status".into(),
-                    ),
-                );
-            }
-            None => previous.status_id.clone(),
-        };
-
-        if target != previous.status_id
-            && !self
-                .config
-                .is_transition_allowed(previous.status_id.as_str(), target.as_str())
-        {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.reopen",
-                "invalid_status_transition",
-                Some(serde_json::json!({"status_id": target}).to_string()),
-                StoreError::InvalidStatusTransition(format!(
-                    "{} -> {}",
-                    previous.status_id, target
-                )),
-            );
-        }
-        if self.config.outcome_for_status(target.as_str()).is_some() {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                "task.reopen",
-                "invalid_status_transition",
-                Some(serde_json::json!({"status_id": target}).to_string()),
-                StoreError::InvalidStatusTransition(
-                    "Reopen target must not have a terminal outcome".into(),
-                ),
-            );
-        }
-
-        let mut updated = previous.clone();
-        updated.status_id = target;
-        updated.outcome = None;
-        let revision = self.config_revision()?;
-        let result = persist_task_change(
-            &transaction,
-            &previous,
-            updated,
-            actor,
-            "task.reopen",
-            None,
-            Some(&revision),
-        )?;
-        transaction.commit()?;
-        Ok(result)
-    }
-
-    fn set_terminal_outcome(
-        &self,
-        task_id: TaskId,
-        outcome: TaskOutcome,
-        details_json: Option<&str>,
-        actor: &ActorContext,
-    ) -> Result<Task, StoreError> {
-        let operation = match outcome {
-            TaskOutcome::Completed => "task.complete",
-            TaskOutcome::Cancelled => "task.cancel",
-        };
-        let mut connection = self.store.connection()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        self.check_lock(&transaction, task_id)?;
-        let previous = match load_task(&transaction, task_id) {
-            Ok(task) => task,
-            Err(error @ StoreError::TaskNotFound(_)) => {
-                drop(transaction);
-                return self.reject_operation(
-                    None,
-                    actor,
-                    operation,
-                    "task_not_found",
-                    details_json.map(str::to_owned),
-                    error,
-                );
-            }
-            Err(error) => return Err(error),
-        };
-        if previous.archived_at.is_some() {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                operation,
-                "task_archived",
-                details_json.map(str::to_owned),
-                StoreError::TaskArchived,
-            );
-        }
-        if previous.outcome.is_some() {
-            drop(transaction);
-            return self.reject_operation(
-                Some(task_id),
-                actor,
-                operation,
-                "task_terminal",
-                details_json.map(str::to_owned),
-                StoreError::TaskTerminal,
-            );
-        }
-
-        let mut updated = previous.clone();
-        updated.outcome = Some(outcome);
-        // A terminal operation also moves the task into the configured status
-        // that carries the same outcome, when such a status is enabled and the
-        // transition is allowed. Without a reachable match the status is kept.
-        let target = self
-            .config
-            .statuses
-            .iter()
-            .filter(|status| status.enabled && status.outcome == Some(outcome))
-            .find(|status| {
-                self.config
-                    .is_transition_allowed(previous.status_id.as_str(), &status.id)
-            });
-        if let Some(target) = target {
-            updated.status_id =
-                StatusId::new(target.id.clone()).expect("configured status ids are valid");
-        }
-        let result = persist_task_change(
-            &transaction,
-            &previous,
-            updated,
-            actor,
-            operation,
-            details_json,
-            None,
-        )?;
-        transaction.commit()?;
-        Ok(result)
     }
 
     fn reject_operation<T>(
@@ -2252,9 +2286,12 @@ impl TaskRepository {
                 params![task_id.get()], |row| row.get(0)
             )?;
             let reopened_after_set: bool = match last_set {
+                // Reopens are recorded as `task.status.set` since the unified
+                // status operation; legacy `task.reopen` rows still count.
                 Some(event_id) => tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM operation_history WHERE task_id = ?1
-                     AND operation = 'task.reopen' AND event_id > ?2)",
+                     AND operation IN ('task.reopen', 'task.status.set')
+                     AND outcome = 'succeeded' AND event_id > ?2)",
                     params![task_id.get(), event_id],
                     |row| row.get(0),
                 )?,

@@ -1,6 +1,6 @@
-use crate::domain::TaskOutcome;
+use crate::domain::{StatusId, TaskOutcome};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
 #[cfg(test)]
@@ -27,6 +27,8 @@ pub struct ProjectConfig {
     #[serde(default)]
     pub locking: LockConfig,
     pub statuses: Vec<StatusDefinition>,
+    /// Deprecated: parsed and serialized unchanged for compatibility, but
+    /// ignored for movement decisions and no longer validated.
     #[serde(default)]
     pub transitions: Vec<StatusTransition>,
     #[serde(default)]
@@ -91,7 +93,7 @@ impl ProjectConfig {
 
         let mut statuses = HashMap::new();
         for status in &self.statuses {
-            if crate::domain::StatusId::new(status.id.clone()).is_err() {
+            if StatusId::new(status.id.clone()).is_err() {
                 return Err(ConfigError::InvalidStatusId(status.id.clone()));
             }
             if status.label.trim().is_empty() {
@@ -106,47 +108,9 @@ impl ProjectConfig {
             return Err(ConfigError::NoEnabledStatuses);
         }
 
-        let mut transitions = HashSet::new();
-        for transition in &self.transitions {
-            if !statuses.contains_key(transition.from.as_str()) {
-                return Err(ConfigError::UnknownTransitionEndpoint {
-                    from: transition.from.clone(),
-                    to: transition.to.clone(),
-                });
-            }
-            let Some(target) = statuses.get(transition.to.as_str()) else {
-                return Err(ConfigError::UnknownTransitionEndpoint {
-                    from: transition.from.clone(),
-                    to: transition.to.clone(),
-                });
-            };
-            if !target.enabled {
-                return Err(ConfigError::DisabledTransitionTarget(target.id.clone()));
-            }
-            if transition.from == transition.to {
-                return Err(ConfigError::SelfTransition(transition.from.clone()));
-            }
-            if !transitions.insert((transition.from.as_str(), transition.to.as_str())) {
-                return Err(ConfigError::DuplicateTransition {
-                    from: transition.from.clone(),
-                    to: transition.to.clone(),
-                });
-            }
-        }
-
+        // The deprecated [[transitions]] key is deliberately not validated:
+        // stale entries must never block loading (D2).
         Ok(())
-    }
-
-    pub fn is_transition_allowed(&self, from: &str, to: &str) -> bool {
-        self.statuses.iter().any(|status| status.id == from)
-            && self
-                .statuses
-                .iter()
-                .any(|status| status.id == to && status.enabled)
-            && self
-                .transitions
-                .iter()
-                .any(|transition| transition.from == from && transition.to == to)
     }
 
     pub fn outcome_for_status(&self, status_id: &str) -> Option<TaskOutcome> {
@@ -169,24 +133,32 @@ impl ProjectConfig {
             .collect()
     }
 
-    /// Enabled transition targets for `from` in configuration order, without
-    /// duplicates.
-    pub fn allowed_transition_targets(&self, from: &str) -> Vec<&str> {
-        let mut targets: Vec<&str> = Vec::new();
-        for transition in &self.transitions {
-            if transition.from != from {
-                continue;
-            }
-            let target = transition.to.as_str();
-            let enabled = self
-                .statuses
-                .iter()
-                .any(|status| status.id == target && status.enabled);
-            if enabled && !targets.contains(&target) {
-                targets.push(target);
-            }
-        }
-        targets
+    /// Position of `status_id` in the declared board order. Disabled entries
+    /// keep their position; ids missing from the configuration yield `None`.
+    pub fn status_position(&self, status_id: &StatusId) -> Option<usize> {
+        self.statuses
+            .iter()
+            .position(|status| status.id == status_id.as_str())
+    }
+
+    /// First enabled status carrying `outcome`, in declaration order.
+    pub fn first_enabled_status_with_outcome(&self, outcome: TaskOutcome) -> Option<StatusId> {
+        self.first_enabled_status_satisfying(|status| status.outcome == Some(outcome))
+    }
+
+    /// First enabled status without an outcome, in declaration order.
+    pub fn first_enabled_status_without_outcome(&self) -> Option<StatusId> {
+        self.first_enabled_status_satisfying(|status| status.outcome.is_none())
+    }
+
+    fn first_enabled_status_satisfying(
+        &self,
+        predicate: impl Fn(&StatusDefinition) -> bool,
+    ) -> Option<StatusId> {
+        self.statuses
+            .iter()
+            .filter(|status| status.enabled && predicate(status))
+            .find_map(|status| StatusId::new(status.id.clone()).ok())
     }
 }
 
@@ -301,10 +273,6 @@ pub enum ConfigError {
     DuplicateStatusId(String),
     InvalidStatusId(String),
     EmptyStatusLabel(String),
-    UnknownTransitionEndpoint { from: String, to: String },
-    DisabledTransitionTarget(String),
-    SelfTransition(String),
-    DuplicateTransition { from: String, to: String },
     InvalidLockSettings(String),
     InvalidPolicySettings(String),
 }
@@ -324,16 +292,6 @@ impl fmt::Display for ConfigError {
             Self::DuplicateStatusId(id) => write!(formatter, "Duplicate status ID: {id}"),
             Self::InvalidStatusId(id) => write!(formatter, "Invalid status ID: {id}"),
             Self::EmptyStatusLabel(id) => write!(formatter, "Status label cannot be empty: {id}"),
-            Self::UnknownTransitionEndpoint { from, to } => {
-                write!(formatter, "Unknown transition endpoint: {from} -> {to}")
-            }
-            Self::DisabledTransitionTarget(id) => {
-                write!(formatter, "Transition target is disabled: {id}")
-            }
-            Self::SelfTransition(id) => write!(formatter, "Self-transitions are not allowed: {id}"),
-            Self::DuplicateTransition { from, to } => {
-                write!(formatter, "Duplicate transition: {from} -> {to}")
-            }
             Self::InvalidLockSettings(message) => {
                 write!(formatter, "Invalid lock settings: {message}")
             }

@@ -3,7 +3,8 @@ use super::{
 };
 use crate::{
     config::ProjectConfig,
-    domain::{ActorContext, ActorId, ProjectId, StatusId},
+    config::StatusDefinition,
+    domain::{ActorContext, ActorId, ProjectId, StatusId, TaskOutcome},
 };
 use tempfile::tempdir;
 
@@ -14,7 +15,14 @@ fn actor() -> ActorContext {
 fn fixture() -> (tempfile::TempDir, Store, TaskRepository, GroupRepository) {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), ProjectId::new("group-tests").unwrap()).unwrap();
-    let config = ProjectConfig::default();
+    // A cancelled-outcome status is required for the cancel synonym to land
+    // anywhere (D4); the default config has none.
+    let mut config = ProjectConfig::default();
+    config.statuses.push(StatusDefinition::with_outcome(
+        "cancelled",
+        "Cancelled",
+        TaskOutcome::Cancelled,
+    ));
     let tasks = TaskRepository::new(store.clone(), config.clone()).unwrap();
     let groups = GroupRepository::new(store.clone(), config).unwrap();
     (root, store, tasks, groups)

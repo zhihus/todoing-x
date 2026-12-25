@@ -265,6 +265,10 @@ struct ReopenArgs {
     id: String,
     #[arg(long)]
     status: Option<String>,
+    // Pulled forward from tasks 5.2: D3 makes every reopen out of a terminal
+    // status reason-mandatory, so the flag must exist for the CLI to be usable.
+    #[arg(long)]
+    reason: Option<String>,
 }
 
 #[derive(Args)]
@@ -1191,7 +1195,9 @@ fn fail_store(json_output: bool, error: StoreError) -> ! {
         StoreError::StaleLock => ("stale_lock", 4, false),
         StoreError::InvalidStatus(_) => ("invalid_status", 2, false),
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", 4, false),
-        StoreError::CancelReason(_) => ("cancel_reason_required", 2, false),
+        StoreError::ReasonRequired(_) => ("reason_required", 2, false),
+        StoreError::TargetStatusUnavailable(_) => ("target_status_unavailable", 2, false),
+        StoreError::StateMismatch(_) => ("state_mismatch", 70, false),
         StoreError::DependencyCycle => ("dependency_cycle", 4, false),
         StoreError::GroupNotFound(_) => ("group_not_found", 3, false),
         StoreError::GroupMemberNotFound { .. } => ("group_member_not_found", 3, false),
@@ -2039,7 +2045,7 @@ fn run_sqlite(cli: Cli) {
                     cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
                 });
             let task = repository
-                .reopen(task_id, status, &context.actor)
+                .reopen(task_id, status, args.reason.as_deref(), &context.actor)
                 .unwrap_or_else(|error| fail_store(json_output, error));
             cli_success(
                 json_output,

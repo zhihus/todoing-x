@@ -11,7 +11,9 @@ pub enum StoreError {
     InvalidConfig(String),
     InvalidStatus(String),
     InvalidStatusTransition(String),
-    CancelReason(String),
+    ReasonRequired(String),
+    TargetStatusUnavailable(String),
+    StateMismatch(String),
     TaskTerminal,
     TaskArchived,
     DependencyNotFound(i64),
@@ -67,12 +69,24 @@ impl fmt::Display for StoreError {
             Self::InvalidStatusTransition(message) => {
                 write!(formatter, "Invalid status transition: {message}")
             }
-            Self::CancelReason(message) => formatter.write_str(message),
-            Self::TaskTerminal => {
-                formatter.write_str("Task has a terminal outcome and must be reopened first")
+            Self::ReasonRequired(message) | Self::TargetStatusUnavailable(message) => {
+                formatter.write_str(message)
             }
-            Self::TaskArchived => formatter
-                .write_str("Task is archived and must be restored before it can be changed"),
+            Self::StateMismatch(message) => {
+                write!(
+                    formatter,
+                    "Stored state does not match the requested change: {message}. \
+                     Run 'todoing verify' to inspect the store."
+                )
+            }
+            Self::TaskTerminal => formatter.write_str(
+                "Task has a terminal outcome and must be reopened first. \
+                 Run: todoing reopen <ID> --reason \"...\"",
+            ),
+            Self::TaskArchived => formatter.write_str(
+                "Task is archived and must be restored before it can be changed. \
+                 Run: todoing restore <ID>",
+            ),
             Self::DependencyNotFound(id) => {
                 write!(formatter, "Dependency task #{id} was not found")
             }

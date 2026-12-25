@@ -1576,7 +1576,15 @@ fn explicit_migration_switches_human_cli_to_sqlite_lifecycle() {
 
     let reopened = run(
         dir.path(),
-        &["reopen", "1", "--status", "in_progress", "--json"],
+        &[
+            "reopen",
+            "1",
+            "--status",
+            "in_progress",
+            "--reason",
+            "rework",
+            "--json",
+        ],
     );
     assert!(
         reopened.status.success(),
@@ -1938,13 +1946,13 @@ to = "cancelled"
     assert!(!missing.status.success());
     let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();
     assert_eq!(missing["ok"], false);
-    assert_eq!(missing["error"]["code"], "cancel_reason_required");
+    assert_eq!(missing["error"]["code"], "reason_required");
     assert!(
         missing["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("cancellation reason"),
-        "error message must mention the cancellation reason: {missing}"
+            .contains("reason is required"),
+        "error message must mention the required reason: {missing}"
     );
 
     let history = run(dir.path(), &["history", "1", "--json"]);
@@ -1955,9 +1963,9 @@ to = "cancelled"
     );
     let history: Value = serde_json::from_slice(&history.stdout).unwrap();
     assert!(history["data"].as_array().unwrap().iter().any(|entry| {
-        entry["operation"] == "task.cancel"
+        entry["operation"] == "task.status.set"
             && entry["outcome"] == "rejected"
-            && entry["error_code"] == "cancel_reason_required"
+            && entry["error_code"] == "reason_required"
     }));
 
     let cancelled = run(dir.path(), &["cancel", "1", "--reason", "smoke", "--json"]);
@@ -1974,7 +1982,7 @@ to = "cancelled"
     let no_reason = run(dir.path(), &["status", "2", "cancelled", "--json"]);
     assert!(!no_reason.status.success());
     let no_reason: Value = serde_json::from_slice(&no_reason.stdout).unwrap();
-    assert_eq!(no_reason["error"]["code"], "cancel_reason_required");
+    assert_eq!(no_reason["error"]["code"], "reason_required");
 
     let with_reason = run(
         dir.path(),
@@ -2064,7 +2072,7 @@ to = "cancelled"
     );
     assert!(!no_reason.status.success());
     let no_reason: Value = serde_json::from_slice(&no_reason.stdout).unwrap();
-    assert_eq!(no_reason["error"]["code"], "cancel_reason_required");
+    assert_eq!(no_reason["error"]["code"], "reason_required");
 
     let cancelled = run(
         dir.path(),
@@ -2240,22 +2248,8 @@ to = "cancelled"
     for id in configured_ids {
         assert!(message.contains(id), "message must mention {id}: {message}");
     }
-    assert!(
-        message.contains("Allowed transitions from 'backlog': in_progress, cancelled"),
-        "message must list the allowed transitions: {message}"
-    );
-
-    let disallowed = run(dir.path(), &["status", "1", "completed", "--json"]);
-    assert_eq!(disallowed.status.code(), Some(4));
-    let disallowed: Value = serde_json::from_slice(&disallowed.stdout).unwrap();
-    assert_eq!(disallowed["ok"], false);
-    assert_eq!(disallowed["error"]["code"], "invalid_status_transition");
-    let message = disallowed["error"]["message"].as_str().unwrap();
-    assert!(
-        message.contains("Allowed transitions from 'backlog': in_progress, cancelled"),
-        "message must list the allowed transitions: {message}"
-    );
-
+    // D2: transitions are deprecated; every enabled status is reachable in
+    // either direction (backward moves only add the reason rule).
     let allowed = run(dir.path(), &["status", "1", "in_progress", "--json"]);
     assert!(
         allowed.status.success(),
@@ -2264,6 +2258,16 @@ to = "cancelled"
     );
     let allowed: Value = serde_json::from_slice(&allowed.stdout).unwrap();
     assert_eq!(allowed["data"]["status_id"], "in_progress");
+
+    let forward = run(dir.path(), &["status", "1", "completed", "--json"]);
+    assert!(
+        forward.status.success(),
+        "{}",
+        String::from_utf8_lossy(&forward.stderr)
+    );
+    let forward: Value = serde_json::from_slice(&forward.stdout).unwrap();
+    assert_eq!(forward["data"]["status_id"], "completed");
+    assert_eq!(forward["data"]["outcome"], "completed");
 }
 
 #[test]

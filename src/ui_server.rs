@@ -415,7 +415,7 @@ to = "cancelled"
     }
 
     #[test]
-    fn status_route_maps_cancel_reason_required_to_http_400() {
+    fn status_route_maps_reason_required_to_http_400() {
         let (_root, ctx) = test_context();
         let create_body = json!({ "title": "ui smoke", "status_id": "todo" }).to_string();
         let create = route("POST", "/api/tasks", &create_body, &ctx);
@@ -425,12 +425,12 @@ to = "cancelled"
         let (status, _, payload) = route("PATCH", "/api/tasks/1/status", &status_body, &ctx);
         assert_eq!(status, 400, "client error must not be a server error");
         let body: Value = serde_json::from_str(&payload).expect("error JSON");
-        assert_eq!(body["code"], "cancel_reason_required");
+        assert_eq!(body["code"], "reason_required");
         assert!(
             body["error"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("cancellation reason"),
+                .contains("reason is required"),
             "error text must survive next to the code: {body}"
         );
     }
