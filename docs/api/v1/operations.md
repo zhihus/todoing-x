@@ -57,7 +57,7 @@ Optional:
 - status_id: enabled status ID; defaults to the first enabled status in configuration. An unknown or disabled status_id is rejected with `invalid_status`.
 - body: string; defaults to empty.
 - labels: array of non-empty strings; defaults to empty.
-- reason: cancellation reason; required when status_id maps to the cancelled outcome, optional otherwise. A missing, blank, or over-limit reason is rejected with `reason_required`. A non-empty reason is recorded in the `task.create` operation-history details as `{"reason": "<trimmed text>"}`.
+- reason: cancellation reason; required when status_id maps to the cancelled outcome and the cancellation policy (`require_cancel_reason`, default on) is enabled, optional otherwise. A missing, blank, or over-limit reason is rejected with `reason_required`. A non-empty reason is recorded in the `task.create` operation-history details as `{"reason": "<trimmed text>"}`.
 
 Result: the created task, version 1, and event ID. The ID is allocated transactionally and never reused.
 
