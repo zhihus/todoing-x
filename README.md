@@ -131,9 +131,11 @@ Exclusive task locks use leases and fencing generations and gate writes only —
 todoing lock acquire 4
 ```
 
-The response contains a bearer `lock_token`. Two credential channels are accepted for owner writes: the CLI reads `TODOING_LOCK_TOKEN`; `todoing api` accepts the top-level `lock_token` envelope field or `TODOING_LOCK_TOKEN`, with the envelope field winning (the embedded UI server never reads the environment). Do not pass the token as a command-line argument or commit it to Git. Owner ids are deterministic per OS user and project root, so a lock acquired via the CLI is recognised as self-held by the JSON API and vice versa. Heartbeat, release, and recovery require the owner ID and fencing generation returned by acquire/recover.
+The response contains a bearer `lock_token`. Two credential channels are accepted for owner writes: the CLI reads `TODOING_LOCK_TOKEN`; `todoing api` accepts the top-level `lock_token` envelope field or `TODOING_LOCK_TOKEN`, with the envelope field winning (the embedded UI server never reads the environment). Do not pass the token as a command-line argument or commit it to Git. Owner ids are deterministic per OS user, project root, and an optional client session: set `TODOING_SESSION_ID` to give a client its own identity (a different non-empty value yields a different owner id; unset or empty keeps the legacy identity), so two clients on one machine in one repository are distinct lock clients. A lock acquired via the CLI is recognised as self-held by the JSON API and vice versa when both use the same session value. Heartbeat, release, and recovery require the owner ID and fencing generation returned by acquire/recover.
 
 ## JSON API
+
+For simple operations — add, ls, see, body, append, status, label, commit, complete, archive, restore, cancel, reopen, depends, history, version, and lock — the plain CLI is the recommended interface; `--json` provides machine-readable output and `--actor` sets the history actor without any envelope construction. Reserve direct `todoing api` use for the operations that have no CLI command (`task.external-ref.*`, `task.review.*`, `task.commit.finalize`, `task.version.approve`, `task.version.compare`) and for orchestrator-managed lock heartbeat, fencing credential, and recovery flows that use the envelope `lock_token` channel (the CLI also exposes `lock acquire/heartbeat/release/recover` for interactive use).
 
 The human CLI accepts `--json` before or after a command. In SQLite mode it returns the versioned API v1 envelope:
 
