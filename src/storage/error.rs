@@ -75,8 +75,9 @@ pub enum HintSurface {
 }
 
 /// D6 hint for a live-lock `acquire` refusal: names the only way out
-/// (explicit recovery) and the wait window (lease + recovery grace, in
-/// seconds) taken from the effective configuration. Phrased per surface
+/// (explicit recovery), the wait window (lease + recovery grace, in
+/// seconds) taken from the effective configuration, and how to set
+/// `TODOING_SESSION_ID` as the client identity variable. Phrased per surface
 /// like every other refusal hint.
 pub fn task_locked_refusal_hint(
     surface: HintSurface,
@@ -92,12 +93,16 @@ pub fn task_locked_refusal_hint(
         HintSurface::Cli => format!(
             "A live lock is never taken over by acquire. \
              Wait {wait} s (lease {lease_seconds} s + recovery grace {grace_seconds} s), \
-             then run: todoing lock recover {id}"
+             then run: todoing lock recover {id}. \
+             Set TODOING_SESSION_ID to give this client its own lock identity; \
+             a different value means a different lock client."
         ),
         HintSurface::Api => format!(
             "task.lock.acquire never takes over a live lock. \
              Wait {wait} s (lease {lease_seconds} s + recovery grace {grace_seconds} s), \
-             then call task.lock.recover with task_id {id}."
+             then call task.lock.recover with task_id {id}. \
+             Set TODOING_SESSION_ID to give this client its own lock identity; \
+             a different value means a different lock client."
         ),
     }
 }

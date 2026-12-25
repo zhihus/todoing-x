@@ -614,15 +614,25 @@ impl TaskLockService {
 /// derives the same owner id, so a lock acquired by one surface is
 /// recognised as held by the other. The digest input is domain-separated
 /// (prefix, OS user, canonicalized project root); when canonicalization
-/// fails the root path is used as given.
+/// fails the root path is used as given. An optional `TODOING_SESSION_ID`
+/// selects the client session: unset, empty, or whitespace-only keeps the
+/// legacy no-session digest byte-identical; a trimmed non-empty value is
+/// appended as an extra domain-separated component so distinct sessions
+/// derive distinct owner ids on both surfaces alike.
 pub fn owner_id_for_root(root: &Path) -> String {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "user".to_owned());
     let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let digest = Sha256::digest(
-        format!("todoing-lock-owner\0{user}\0{}", canonical_root.display()).as_bytes(),
-    );
+    let mut digest_input = format!("todoing-lock-owner\0{user}\0{}", canonical_root.display());
+    if let Ok(session) = std::env::var("TODOING_SESSION_ID") {
+        let session = session.trim();
+        if !session.is_empty() {
+            digest_input.push('\0');
+            digest_input.push_str(session);
+        }
+    }
+    let digest = Sha256::digest(digest_input.as_bytes());
     format!("session-{}", hex::encode(&digest[..16]))
 }
 
