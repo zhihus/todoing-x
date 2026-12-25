@@ -8,22 +8,22 @@ Todoing task: #27. Stop criterion for the whole change: local and `origin` agree
 - [x] 1.1 Trial merge with `git merge-tree`: count and classify the conflicts (13 content
       conflicts, base `2bcee91`).
 - [x] 1.2 Reserve the local state: branch and tag `backup/pre-merge-20261225`.
-- [ ] 1.3 Audit the unpublished commits for personal data and secrets; record the verdict in
+- [x] 1.3 Audit the unpublished commits for personal data and secrets; record the verdict in
       task #27. Stop criterion: no finding that requires a history rewrite, or the rewrite is done
       and re-audited.
 
 ## 2. Merge
 
-- [ ] 2.1 Start `integrate/online-develop` at `fix/add-default-status`, merge `origin/develop`,
+- [x] 2.1 Start `integrate/online-develop` at `fix/add-default-status`, merge `origin/develop`,
       resolve the 13 conflicts by the table in `design.md`.
-- [ ] 2.2 Move the group migration to `0017_task_groups.sql`, `SCHEMA_VERSION = 17`, registry and
+- [x] 2.2 Move the group migration to `0017_task_groups.sql`, `SCHEMA_VERSION = 17`, registry and
       verification updated.
-- [ ] 2.3 Reconcile stores created by the local line at version 4 (`design.md`, "Stores created by
+- [x] 2.3 Reconcile stores created by the local line at version 4 (`design.md`, "Stores created by
       the local line"); tests for a version 4 group store, a version 16 store and a checksum
       mismatch.
-- [ ] 2.4 Unify the schema version in tests of both lines; regenerate `Cargo.lock`; `cargo fmt`,
+- [x] 2.4 Unify the schema version in tests of both lines; regenerate `Cargo.lock`; `cargo fmt`,
       `cargo clippy`, `cargo test` green.
-- [ ] 2.5 Add `.zcode/` to `.gitignore`.
+- [x] 2.5 Add `.zcode/` to `.gitignore`.
 
 ## 3. Publish
 

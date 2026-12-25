@@ -61,3 +61,16 @@ Regular migration: apply 17, record the checksum row.
 
 `.zcode/`, `demo-*.png` and `.todoing/` stay untracked; `.zcode/` is added to `.gitignore`.
 The unpublished commits are audited before step 1.
+
+## Accepted deviations found during the merge
+
+- Windows private-store ACL (`src/security.rs`): `develop` removed inherited entries before any
+  explicit grant, which leaves the directory without a traversing ACE and fails every recursive
+  `icacls` step with "access denied" on Windows. The merged code resets, grants the current
+  principal and SYSTEM on the tree, then strips inheritance and re-grants the directory with
+  inheritable flags. The verification accepts the `SY` abbreviation of the SYSTEM SID. The end
+  state is the same owner-only ACL.
+- An unregistered operation name skips the ACL check and is answered with `invalid_request`, as
+  the local line always did; ACL is enforced for every registered operation.
+- The UI server generates a `request_id` for its mutations, because the merged API requires one
+  for every idempotent write.
