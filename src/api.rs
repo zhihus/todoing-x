@@ -1,7 +1,10 @@
 use crate::{
     config::ProjectConfig,
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
-    storage::{LockGrant, NewTask, Store, StoreError, Task, TaskRepository, owner_id_for_root},
+    storage::{
+        Group, GroupInput, GroupRepository, GroupUpdate, LockGrant, NewTask, Store, StoreError,
+        Task, TaskRepository, owner_id_for_root,
+    },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -282,6 +285,83 @@ struct LockOwnerArgs {
     fencing_generation: i64,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupCreateArgs {
+    group_id: String,
+    title: String,
+    goal: String,
+    done_when: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupUpdateArgs {
+    group_id: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    goal: Option<String>,
+    #[serde(default)]
+    done_when: Option<String>,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupIdArgs {
+    group_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupMemberArgs {
+    group_id: String,
+    task_id: i64,
+    position: i64,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupMemberRemoveArgs {
+    group_id: String,
+    task_id: i64,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupLinkAddArgs {
+    group_id: String,
+    #[serde(default)]
+    link_id: Option<String>,
+    kind: String,
+    path: String,
+    answers: String,
+    open_when: String,
+    #[serde(default)]
+    anchor: Option<String>,
+    #[serde(default)]
+    required: bool,
+    #[serde(default)]
+    position: Option<i64>,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupLinkRemoveArgs {
+    group_id: String,
+    link_id: String,
+    #[serde(default)]
+    reason: String,
+}
+
 fn parse_args<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|error| {
         let message = error.to_string();
@@ -344,6 +424,13 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::CancelReason(_) => ("cancel_reason_required", false),
         StoreError::DependencyNotFound(_) => ("dependency_not_found", false),
         StoreError::DependencyCycle => ("dependency_cycle", false),
+        StoreError::GroupNotFound(_) => ("group_not_found", false),
+        StoreError::GroupMemberNotFound { .. } => ("group_member_not_found", false),
+        StoreError::GroupLinkNotFound { .. } => ("group_link_not_found", false),
+        StoreError::GroupReasonRequired => ("group_reason_required", false),
+        StoreError::GroupMemberConflict { .. } => ("group_member_conflict", false),
+        StoreError::GroupAlreadyExists { .. } => ("group_already_exists", false),
+        StoreError::GroupRequiredLinkLimit => ("group_required_link_limit", false),
         StoreError::VersionNotFound { .. } => ("version_not_found", false),
         StoreError::InvalidTask(message) if message == "external_ref_conflict" => {
             ("external_ref_conflict", false)
@@ -379,12 +466,16 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::Io(_) => ("io_error", false),
         _ => ("invalid_request", false),
     };
-    ApiError {
+    let mut api_error = ApiError {
         code,
         message: error.to_string(),
         retryable,
         details: json!({}),
+    };
+    if let StoreError::GroupAlreadyExists { group_id, hint } = &error {
+        api_error.details = json!({"group_id": group_id, "hint": hint});
     }
+    api_error
 }
 
 /// Execute a request without any fallback lock credential. This is the
@@ -461,6 +552,15 @@ fn execute_with_lock_fallback(
         "task.review.add",
         "task.review.list",
         "task.commit.finalize",
+        "group.create",
+        "group.update",
+        "group.list",
+        "group.get",
+        "group.member.add",
+        "group.member.move",
+        "group.member.remove",
+        "group.link.add",
+        "group.link.remove",
     ];
     if !OPERATIONS.contains(&request.operation.as_str()) {
         return Err(invalid(format!(
@@ -535,6 +635,8 @@ fn execute_with_lock_fallback(
     // token, so they only honour the explicit envelope field here.
     let grant_credential = match request.operation.as_str() {
         "task.lock.acquire" | "task.lock.recover" => request.lock_token.as_deref(),
+        // Group operations are never gated by task locks (accepted in review Q8).
+        operation if operation.starts_with("group.") => None,
         _ => credential,
     };
     if let Some(token) = grant_credential {
@@ -634,6 +736,15 @@ fn execute_with_lock_fallback(
             if args.limit == Some(0) {
                 return Err(invalid("limit must be a positive integer".into()));
             }
+            // Accepted in review Q5: filters select which groups appear; they
+            // never trim a selected group. With no filters every group is
+            // reported, including empty ones, so the unfiltered listing does
+            // not hide a goal that has no members yet.
+            let filters_applied = args.status_id.is_some()
+                || args.outcome.is_some()
+                || !args.labels.is_empty()
+                || args.query.is_some()
+                || args.archive_state.as_deref() == Some("archived");
             let mut tasks = match args.archive_state.as_deref().unwrap_or("active") {
                 "active" => repository.list(),
                 "archived" => repository.list_archived(),
@@ -684,6 +795,27 @@ fn execute_with_lock_fallback(
                         || task.status_id.as_str() == query
                 });
             }
+            // Accepted in review Q5: the filter predicate selects which groups
+            // appear (at least one member must match); a selected group keeps
+            // its complete member list, and limit/reverse touch only `tasks`.
+            let all_groups = open_group_repository(&store, &config)?
+                .list()
+                .map_err(store_error)?;
+            let selected_groups: Vec<&Group> = if filters_applied {
+                let selected_ids: std::collections::HashSet<i64> =
+                    tasks.iter().map(|task| task.id.get()).collect();
+                all_groups
+                    .iter()
+                    .filter(|group| {
+                        group
+                            .members
+                            .iter()
+                            .any(|member| selected_ids.contains(&member.task_id))
+                    })
+                    .collect()
+            } else {
+                all_groups.iter().collect()
+            };
             tasks.sort_by_key(|task| task.id);
             if !args.reverse {
                 tasks.reverse();
@@ -695,7 +827,12 @@ fn execute_with_lock_fallback(
                 .iter()
                 .map(|task| task_value_with_lock(&repository, task))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(json!({"tasks": task_values}))
+            let mut data = json!({"tasks": task_values});
+            if !selected_groups.is_empty() {
+                let selected: Vec<Group> = selected_groups.into_iter().cloned().collect();
+                data["groups"] = groups_json(&selected)?;
+            }
+            Ok(data)
         }
         "task.archive" => {
             let args: TaskIdArgs =
@@ -1169,6 +1306,115 @@ fn execute_with_lock_fallback(
                 }
             }))
         }
+        "group.create" => {
+            let args: GroupCreateArgs = parse_args(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let group = groups
+                .create(
+                    &GroupInput {
+                        id: args.group_id,
+                        title: args.title,
+                        goal: args.goal,
+                        done_when: args.done_when,
+                    },
+                    &actor,
+                )
+                .map_err(store_error)?;
+            Ok(json!({"group": group}))
+        }
+        "group.update" => {
+            let args: GroupUpdateArgs = parse_args(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let group = groups
+                .update(
+                    &args.group_id,
+                    &GroupUpdate {
+                        title: args.title,
+                        goal: args.goal,
+                        done_when: args.done_when,
+                        reason: args.reason,
+                    },
+                    &actor,
+                )
+                .map_err(store_error)?;
+            Ok(json!({"group": group}))
+        }
+        "group.list" => {
+            parse_args::<EmptyArgs>(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let listed = groups.list().map_err(store_error)?;
+            Ok(json!({"groups": groups_json(&listed)?}))
+        }
+        "group.get" => {
+            let args: GroupIdArgs = parse_args(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let group = groups.get(&args.group_id).map_err(store_error)?;
+            Ok(json!({"group": group}))
+        }
+        "group.member.add" => {
+            let args: GroupMemberArgs = parse_args(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let (group, no_op) = groups
+                .member_add(
+                    &args.group_id,
+                    args.task_id,
+                    args.position,
+                    &args.reason,
+                    &actor,
+                )
+                .map_err(store_error)?;
+            Ok(json!({"group": group, "no_op": no_op}))
+        }
+        "group.member.move" => {
+            let args: GroupMemberArgs = parse_args(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let group = groups
+                .member_move(
+                    &args.group_id,
+                    args.task_id,
+                    args.position,
+                    &args.reason,
+                    &actor,
+                )
+                .map_err(store_error)?;
+            Ok(json!({"group": group}))
+        }
+        "group.member.remove" => {
+            let args: GroupMemberRemoveArgs = parse_args(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let group = groups
+                .member_remove(&args.group_id, args.task_id, &args.reason, &actor)
+                .map_err(store_error)?;
+            Ok(json!({"group": group}))
+        }
+        "group.link.add" => {
+            let args: GroupLinkAddArgs = parse_args(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let group = groups
+                .link_add(
+                    &args.group_id,
+                    args.link_id.as_deref(),
+                    &args.kind,
+                    &args.path,
+                    args.anchor.as_deref(),
+                    &args.answers,
+                    &args.open_when,
+                    args.required,
+                    args.position,
+                    &args.reason,
+                    &actor,
+                )
+                .map_err(store_error)?;
+            Ok(json!({"group": group}))
+        }
+        "group.link.remove" => {
+            let args: GroupLinkRemoveArgs = parse_args(request.args).map_err(invalid)?;
+            let groups = open_group_repository(&store, &config)?;
+            let group = groups
+                .link_remove(&args.group_id, &args.link_id, &args.reason, &actor)
+                .map_err(store_error)?;
+            Ok(json!({"group": group}))
+        }
         other => Err(invalid(format!(
             "Operation '{other}' is not implemented yet"
         ))),
@@ -1177,6 +1423,22 @@ fn execute_with_lock_fallback(
 
 fn new_owner_id(root: &Path) -> String {
     owner_id_for_root(root)
+}
+
+fn open_group_repository(
+    store: &Store,
+    config: &ProjectConfig,
+) -> Result<GroupRepository, ApiError> {
+    GroupRepository::new(store.clone(), config.clone()).map_err(store_error)
+}
+
+fn groups_json(groups: &[Group]) -> Result<Value, ApiError> {
+    serde_json::to_value(groups).map_err(|error| ApiError {
+        code: "internal_error",
+        message: format!("Cannot serialize groups: {error}"),
+        retryable: false,
+        details: json!({}),
+    })
 }
 
 fn lock_grant_json(grant: &LockGrant) -> Value {
@@ -1251,12 +1513,16 @@ fn api_exit_code(code: &str) -> i32 {
         | "project_id_mismatch"
         | "config_invalid"
         | "invalid_status"
-        | "migration_required" => 2,
+        | "migration_required"
+        | "group_reason_required" => 2,
         "task_not_found"
         | "version_not_found"
         | "dependency_not_found"
         | "external_ref_not_found"
-        | "review_version_not_found" => 3,
+        | "review_version_not_found"
+        | "group_not_found"
+        | "group_member_not_found"
+        | "group_link_not_found" => 3,
         "task_terminal"
         | "task_archived"
         | "task_locked"
@@ -1265,7 +1531,10 @@ fn api_exit_code(code: &str) -> i32 {
         | "invalid_status_transition"
         | "dependency_cycle"
         | "external_ref_conflict"
-        | "review_id_conflict" => 4,
+        | "review_id_conflict"
+        | "group_already_exists"
+        | "group_member_conflict"
+        | "group_required_link_limit" => 4,
         "io_error"
         | "store_corrupt"
         | "store_busy"
@@ -1350,12 +1619,16 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
                 | "config_invalid"
                 | "invalid_status"
                 | "migration_required"
-                | "cancel_reason_required" => 400,
+                | "cancel_reason_required"
+                | "group_reason_required" => 400,
                 "task_not_found"
                 | "version_not_found"
                 | "dependency_not_found"
                 | "external_ref_not_found"
-                | "review_version_not_found" => 404,
+                | "review_version_not_found"
+                | "group_not_found"
+                | "group_member_not_found"
+                | "group_link_not_found" => 404,
                 "task_terminal"
                 | "task_archived"
                 | "task_locked"
@@ -1364,7 +1637,10 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
                 | "invalid_status_transition"
                 | "dependency_cycle"
                 | "external_ref_conflict"
-                | "review_id_conflict" => 409,
+                | "review_id_conflict"
+                | "group_already_exists"
+                | "group_member_conflict"
+                | "group_required_link_limit" => 409,
                 _ => 500,
             };
             (
@@ -3293,6 +3569,328 @@ mod contract_tests {
         )
         .unwrap_err();
         assert_eq!(missing_reference.code, "external_ref_not_found");
+    }
+    #[test]
+    fn group_operations_are_available_through_json_api() {
+        let root = setup_project();
+        let call = |operation: &str, args: Value| {
+            execute(request("api-test-project", operation, args), root.path())
+        };
+        let first_id = call("task.create", json!({"title": "First"})).unwrap()["task"]["id"]
+            .as_i64()
+            .unwrap();
+        let second_id = call("task.create", json!({"title": "Second"})).unwrap()["task"]["id"]
+            .as_i64()
+            .unwrap();
+
+        let create_args = json!({
+            "group_id": "g-1",
+            "title": "Queue",
+            "goal": "Ship it",
+            "done_when": "Everything is done"
+        });
+        let created = call("group.create", create_args.clone()).unwrap();
+        assert_eq!(created["group"]["id"], "g-1");
+        assert_eq!(created["group"]["state"]["status"], "empty");
+        assert_eq!(created["group"]["state"]["total"], 0);
+
+        let duplicate = call("group.create", create_args).unwrap_err();
+        assert_eq!(duplicate.code, "group_already_exists");
+        assert!(
+            duplicate.details["hint"]
+                .as_str()
+                .unwrap()
+                .contains("group ls"),
+            "duplicate hint must point at the group list"
+        );
+        assert_eq!(api_exit_code("group_already_exists"), 4);
+
+        let listed = call("group.list", json!({})).unwrap();
+        assert_eq!(listed["groups"].as_array().unwrap().len(), 1);
+        let single = call("group.get", json!({"group_id": "g-1"})).unwrap();
+        assert_eq!(single["group"]["id"], "g-1");
+        let missing = call("group.get", json!({"group_id": "nope"})).unwrap_err();
+        assert_eq!(missing.code, "group_not_found");
+        assert_eq!(api_exit_code("group_not_found"), 3);
+
+        let added = call(
+            "group.member.add",
+            json!({"group_id": "g-1", "task_id": first_id, "position": 0, "reason": "join"}),
+        )
+        .unwrap();
+        assert_eq!(added["no_op"], false);
+        assert_eq!(added["group"]["members"][0]["reason"], "join");
+        assert_eq!(added["group"]["state"]["status"], "pending");
+        let task = call("task.get", json!({"task_id": first_id})).unwrap();
+        assert_eq!(task["task"]["group_id"], "g-1");
+
+        let again = call(
+            "group.member.add",
+            json!({"group_id": "g-1", "task_id": first_id, "position": 5, "reason": "join"}),
+        )
+        .unwrap();
+        assert_eq!(again["no_op"], true);
+
+        call(
+            "group.create",
+            json!({"group_id": "g-2", "title": "Other", "goal": "G2", "done_when": "D2"}),
+        )
+        .unwrap();
+        let conflict = call(
+            "group.member.add",
+            json!({"group_id": "g-2", "task_id": first_id, "position": 0, "reason": "steal"}),
+        )
+        .unwrap_err();
+        assert_eq!(conflict.code, "group_member_conflict");
+        assert_eq!(api_exit_code("group_member_conflict"), 4);
+
+        let blank = call(
+            "group.member.add",
+            json!({"group_id": "g-2", "task_id": second_id, "position": 0, "reason": "   "}),
+        )
+        .unwrap_err();
+        assert_eq!(blank.code, "group_reason_required");
+        assert_eq!(api_exit_code("group_reason_required"), 2);
+        // An omitted reason is rejected with the same code, not invalid_request.
+        let omitted = call(
+            "group.member.add",
+            json!({"group_id": "g-2", "task_id": second_id, "position": 0}),
+        )
+        .unwrap_err();
+        assert_eq!(omitted.code, "group_reason_required");
+
+        call(
+            "group.member.add",
+            json!({"group_id": "g-1", "task_id": second_id, "position": 1, "reason": "join"}),
+        )
+        .unwrap();
+        let moved = call(
+            "group.member.move",
+            json!({"group_id": "g-1", "task_id": second_id, "position": 0, "reason": "promote"}),
+        )
+        .unwrap();
+        assert_eq!(moved["group"]["members"][0]["task_id"], second_id);
+        let not_member = call(
+            "group.member.move",
+            json!({"group_id": "g-1", "task_id": 999999, "position": 0, "reason": "x"}),
+        )
+        .unwrap_err();
+        assert_eq!(not_member.code, "group_member_not_found");
+        assert_eq!(api_exit_code("group_member_not_found"), 3);
+
+        for index in 0..2 {
+            call(
+                "group.link.add",
+                json!({
+                    "group_id": "g-1",
+                    "kind": "document",
+                    "path": format!("docs/{index}.md"),
+                    "answers": "answers",
+                    "open_when": "open when",
+                    "required": true,
+                    "reason": "needed"
+                }),
+            )
+            .unwrap();
+        }
+        let limit = call(
+            "group.link.add",
+            json!({
+                "group_id": "g-1",
+                "kind": "url",
+                "path": "https://example.com",
+                "answers": "answers",
+                "open_when": "open when",
+                "required": true,
+                "reason": "needed"
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(limit.code, "group_required_link_limit");
+        assert_eq!(api_exit_code("group_required_link_limit"), 4);
+
+        let link_id =
+            call("group.get", json!({"group_id": "g-1"})).unwrap()["group"]["links"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        let removed_link = call(
+            "group.link.remove",
+            json!({"group_id": "g-1", "link_id": link_id, "reason": "obsolete"}),
+        )
+        .unwrap();
+        assert_eq!(removed_link["group"]["links"].as_array().unwrap().len(), 1);
+        let missing_link = call(
+            "group.link.remove",
+            json!({"group_id": "g-1", "link_id": "l-none", "reason": "x"}),
+        )
+        .unwrap_err();
+        assert_eq!(missing_link.code, "group_link_not_found");
+        assert_eq!(api_exit_code("group_link_not_found"), 3);
+
+        let left = call(
+            "group.member.remove",
+            json!({"group_id": "g-1", "task_id": second_id, "reason": "left"}),
+        )
+        .unwrap();
+        assert_eq!(left["group"]["members"].as_array().unwrap().len(), 1);
+        let updated = call(
+            "group.update",
+            json!({"group_id": "g-1", "title": "New title", "reason": "rename"}),
+        )
+        .unwrap();
+        assert_eq!(updated["group"]["title"], "New title");
+        let blank_update = call(
+            "group.update",
+            json!({"group_id": "g-1", "title": "X", "reason": " "}),
+        )
+        .unwrap_err();
+        assert_eq!(blank_update.code, "group_reason_required");
+        let missing_update_reason = call(
+            "group.update",
+            json!({"group_id": "g-1", "title": "No reason"}),
+        )
+        .unwrap_err();
+        assert_eq!(missing_update_reason.code, "group_reason_required");
+
+        // With no filters every group is reported, including `g-2`, which
+        // never received a member: a goal must be visible before its first
+        // member joins (Q5).
+        let listed = call("task.list", json!({})).unwrap();
+        let mut listed_ids: Vec<String> = listed["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| group["id"].as_str().unwrap().to_owned())
+            .collect();
+        listed_ids.sort();
+        assert_eq!(listed_ids, vec!["g-1", "g-2"]);
+        // A filter selects groups by their members and never trims the
+        // selected group: "first" matches the only member of g-1.
+        let filtered = call("task.list", json!({"query": "first"})).unwrap();
+        let filtered_groups = filtered["groups"].as_array().unwrap();
+        assert_eq!(filtered_groups.len(), 1);
+        assert_eq!(filtered_groups[0]["id"], "g-1");
+        assert_eq!(filtered_groups[0]["members"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unknown_group_operation_names_are_rejected_with_invalid_request() {
+        let root = setup_project();
+        // A 2.0.4 binary does not know the group names; every unknown name
+        // (including `group.*`) fails with invalid_request and exit code 2.
+        let error = execute(
+            request("api-test-project", "group.bogus", json!({})),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "invalid_request");
+        assert_eq!(api_exit_code(error.code), 2);
+        // The new binary accepts the nine names; an empty store lists none.
+        let listed = execute(
+            request("api-test-project", "group.list", json!({})),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(listed["groups"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn group_errors_map_to_http_statuses() {
+        let root = setup_project();
+        let send = |operation: &str, args: Value| {
+            let input = json!({
+                "api_version": 1,
+                "request_id": "http-test",
+                "project_id": "api-test-project",
+                "actor_id": "http-agent",
+                "operation": operation,
+                "args": args
+            })
+            .to_string();
+            handle(&input, root.path())
+        };
+        let (status, body) = send("group.get", json!({"group_id": "nope"}));
+        assert_eq!(status, 404);
+        assert_eq!(body["code"], "group_not_found");
+        send(
+            "group.create",
+            json!({"group_id": "g-1", "title": "T", "goal": "G", "done_when": "D"}),
+        );
+        let (status, body) = send(
+            "group.create",
+            json!({"group_id": "g-1", "title": "T", "goal": "G", "done_when": "D"}),
+        );
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], "group_already_exists");
+        let (status, body) = send(
+            "group.update",
+            json!({"group_id": "g-1", "title": "X", "reason": " "}),
+        );
+        assert_eq!(status, 400);
+        assert_eq!(body["code"], "group_reason_required");
+    }
+
+    #[test]
+    fn task_list_reports_groups_only_when_groups_exist_and_filters_select_them() {
+        let root = setup_project();
+        let call = |operation: &str, args: Value| {
+            execute(request("api-test-project", operation, args), root.path())
+        };
+        let plain = call("task.list", json!({})).unwrap();
+        assert!(
+            plain.get("groups").is_none(),
+            "no groups property without groups"
+        );
+
+        let first_id = call("task.create", json!({"title": "First"})).unwrap()["task"]["id"]
+            .as_i64()
+            .unwrap();
+        let second_id = call("task.create", json!({"title": "Second"})).unwrap()["task"]["id"]
+            .as_i64()
+            .unwrap();
+        let third_id = call("task.create", json!({"title": "Third"})).unwrap()["task"]["id"]
+            .as_i64()
+            .unwrap();
+        call(
+            "task.status.set",
+            json!({"task_id": second_id, "status_id": "in_progress"}),
+        )
+        .unwrap();
+        call(
+            "group.create",
+            json!({"group_id": "g-1", "title": "Queue", "goal": "G", "done_when": "D"}),
+        )
+        .unwrap();
+        for (index, task_id) in [first_id, second_id, third_id].into_iter().enumerate() {
+            call(
+                "group.member.add",
+                json!({"group_id": "g-1", "task_id": task_id, "position": index as i64, "reason": "join"}),
+            )
+            .unwrap();
+        }
+
+        let listed = call("task.list", json!({})).unwrap();
+        let groups = listed["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["goal"], "G");
+        assert_eq!(groups[0]["done_when"], "D");
+        assert_eq!(groups[0]["members"].as_array().unwrap().len(), 3);
+
+        // A status filter selects the group but never trims its member list.
+        let filtered = call("task.list", json!({"status_id": "in_progress"})).unwrap();
+        let groups = filtered["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["members"].as_array().unwrap().len(), 3);
+
+        // A filter with no matching member omits the group entirely.
+        let filtered = call("task.list", json!({"query": "no-such-task"})).unwrap();
+        assert!(filtered.get("groups").is_none());
+
+        // limit and reverse affect only the tasks array.
+        let paged = call("task.list", json!({"limit": 1, "reverse": true})).unwrap();
+        assert_eq!(paged["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(paged["groups"][0]["members"].as_array().unwrap().len(), 3);
     }
 }
 
