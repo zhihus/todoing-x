@@ -22,6 +22,18 @@ pub const TODOING_DIR: &str = ".todoing";
 pub const TASKS_DIR: &str = "tasks";
 pub const INDEX_FILE: &str = "index.json";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Short Git commit captured by `build.rs` at build time; `None` when the
+/// build had no Git metadata (for example a packaged build).
+pub const BUILD_COMMIT: Option<&str> = option_env!("TODOING_BUILD_COMMIT");
+
+/// Human-facing version line for `todoing --version`: `todoing <semver> (<sha>)`
+/// when the build commit is known, `todoing <semver>` otherwise.
+pub fn version_line() -> String {
+    match BUILD_COMMIT {
+        Some(commit) => format!("{VERSION} ({commit})"),
+        None => VERSION.to_string(),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

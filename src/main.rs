@@ -29,7 +29,7 @@ const GIT_HOOK_WINDOWS: &str = include_str!("../hooks/before-done-git.cmd");
 const OPENSPEC_HOOK_WINDOWS: &str = include_str!("../hooks/before-done-openspec.cmd");
 
 #[derive(Parser)]
-#[command(name="todoing", version=VERSION, about="Local, git-friendly task manager for AI agents and humans", disable_help_subcommand=true, arg_required_else_help=true)]
+#[command(name="todoing", version=todoing::version_line(), about="Local, git-friendly task manager for AI agents and humans", disable_help_subcommand=true, arg_required_else_help=true)]
 struct Cli {
     #[arg(long, global = true, help = "Emit machine-readable JSON")]
     json: bool,
@@ -1091,8 +1091,11 @@ fn run_legacy(cli: Cli) {
         }
         Some(Commands::Version(args)) if args.id.is_none() => {
             if json {
-                emit_json(&serde_json::json!({"version": VERSION}));
+                emit_json(
+                    &serde_json::json!({"version": VERSION, "commit": todoing::BUILD_COMMIT}),
+                );
             } else {
+                // Compatibility: plain stdout must stay the bare semver.
                 println!("{}", VERSION);
             }
         }
@@ -1672,7 +1675,7 @@ fn run_sqlite(cli: Cli) {
     {
         cli_success(
             json_output,
-            serde_json::json!({"version": VERSION}),
+            serde_json::json!({"version": VERSION, "commit": todoing::BUILD_COMMIT}),
             VERSION,
         );
         return;
@@ -2047,9 +2050,11 @@ fn run_sqlite(cli: Cli) {
         }
         Some(Commands::Version(args)) => {
             let Some(raw_id) = args.id else {
+                // Compatibility: the human output stays the bare semver;
+                // the commit rides along in the JSON `data` only.
                 cli_success(
                     json_output,
-                    serde_json::json!({"version": VERSION}),
+                    serde_json::json!({"version": VERSION, "commit": todoing::BUILD_COMMIT}),
                     VERSION,
                 );
                 return;
