@@ -45,7 +45,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    #[command(about = "Create a new task.")]
+    #[command(
+        about = "Create a new task.",
+        after_help = "Examples:\n  todoing add \"Ship the MVP\" -b \"short body\"\n  todoing add \"Ship the MVP\" --body-file notes.md\n  <producer> | todoing add \"Ship the MVP\" --body-file -\nA --body-file path (or stdin via \"-\") is read as UTF-8 and stored exactly as read, including any trailing newline."
+    )]
     Add(AddArgs),
     #[command(name = "ls")]
     #[command(about = "List tasks, newest first.")]
@@ -54,9 +57,15 @@ enum Commands {
     See(SeeArgs),
     #[command(about = "Open the task file in $EDITOR.")]
     Edit(EditArgs),
-    #[command(about = "Replace the description body of a task.")]
+    #[command(
+        about = "Replace the description body of a task.",
+        after_help = "Examples:\n  todoing body 4 \"Replace description\"\n  todoing body 4 --body-file notes.md\n  <producer> | todoing body 4 --body-file -\nA --body-file path (or stdin via \"-\") is read as UTF-8 and stored exactly as read, including any trailing newline."
+    )]
     Body(BodyArgs),
-    #[command(about = "Append text to the description body of a task.")]
+    #[command(
+        about = "Append text to the description body of a task.",
+        after_help = "Examples:\n  todoing append 4 \"Add details\"\n  todoing append 4 --body-file notes.md\n  <producer> | todoing append 4 --body-file -\nA --body-file path (or stdin via \"-\") is read as UTF-8 and appended exactly as read, including any trailing newline."
+    )]
     Append(AppendArgs),
     #[command(
         about = "Change a task's status.",
@@ -150,10 +159,15 @@ struct AddArgs {
     #[arg(
         short = 'b',
         long = "body",
-        default_value = "",
-        help = "Initial description body"
+        help = "Initial description body (exclusive with --body-file)"
     )]
-    body: String,
+    body: Option<String>,
+    #[arg(
+        long = "body-file",
+        value_name = "PATH",
+        help = "Read the initial body from PATH (\"-\" = stdin; exclusive with -b/--body)"
+    )]
+    body_file: Option<String>,
     #[arg(
         long,
         help = "Cancellation reason (required when --status cancels the task)"
@@ -212,15 +226,29 @@ struct EditArgs {
 struct BodyArgs {
     #[arg(help = "Task ID")]
     id: String,
-    #[arg(help = "New description body text")]
-    text: String,
+    #[arg(help = "New description body text (or --body-file; exactly one is required)")]
+    text: Option<String>,
+    #[arg(
+        long = "body-file",
+        value_name = "PATH",
+        help = "Read the new body from PATH (\"-\" = stdin; exclusive with the positional text)"
+    )]
+    body_file: Option<String>,
 }
 #[derive(Args)]
 struct AppendArgs {
     #[arg(help = "Task ID")]
     id: String,
-    #[arg(help = "Text to append to the description body")]
-    text: String,
+    #[arg(
+        help = "Text to append to the description body (or --body-file; exactly one is required)"
+    )]
+    text: Option<String>,
+    #[arg(
+        long = "body-file",
+        value_name = "PATH",
+        help = "Read the appended text from PATH (\"-\" = stdin; exclusive with the positional text)"
+    )]
+    body_file: Option<String>,
 }
 #[derive(Args)]
 struct StatusArgs {
@@ -590,6 +618,64 @@ fn emit_task(task: &LegacyTask, json: bool, human: String) {
     }
 }
 
+/// Resolves the body source shared by `add`, `body`, and `append`: inline text
+/// or `--body-file <PATH>` (`-` reads stdin). Content is used exactly as read.
+/// Returns `None` when neither source was supplied; the caller decides whether
+/// that is an error (`body`/`append`) or the empty default (`add`).
+fn resolve_body_source(
+    json_output: bool,
+    text: Option<String>,
+    body_file: Option<String>,
+) -> Option<String> {
+    match (text, body_file) {
+        (Some(_), Some(_)) => cli_failure(
+            json_output,
+            "invalid_request",
+            2,
+            "Provide the body text or --body-file, not both.",
+            false,
+        ),
+        (Some(text), None) => Some(text),
+        (None, Some(source)) => Some(read_body_source(json_output, &source)),
+        (None, None) => None,
+    }
+}
+
+fn require_body_source(json_output: bool, resolved: Option<String>) -> String {
+    resolved.unwrap_or_else(|| {
+        cli_failure(
+            json_output,
+            "invalid_request",
+            2,
+            "A body is required: pass the text or --body-file <PATH> (\"-\" reads stdin).",
+            false,
+        )
+    })
+}
+
+fn read_body_source(json_output: bool, source: &str) -> String {
+    let read = if source == "-" {
+        let mut buffer = String::new();
+        std::io::stdin().read_to_string(&mut buffer).map(|_| buffer)
+    } else {
+        fs::read_to_string(source)
+    };
+    read.unwrap_or_else(|error| {
+        let target = if source == "-" {
+            "stdin".to_owned()
+        } else {
+            format!("'{source}'")
+        };
+        cli_failure(
+            json_output,
+            "io_error",
+            5,
+            format!("Cannot read body from {target}: {error}"),
+            false,
+        )
+    })
+}
+
 fn run_hook(name: &str, task: &LegacyTask) -> Result<(), String> {
     let hooks = PathBuf::from(".todoing").join("hooks");
     #[cfg(windows)]
@@ -882,7 +968,8 @@ fn run_legacy(cli: Cli) {
             if status == TaskStatus::Cancelled {
                 require_legacy_cancel_reason(json, a.reason.as_deref());
             }
-            let mut task = LegacyTask::new(store.next_id(), a.title, status, a.labels, a.body);
+            let body = resolve_body_source(json, a.body, a.body_file).unwrap_or_default();
+            let mut task = LegacyTask::new(store.next_id(), a.title, status, a.labels, body);
             if status == TaskStatus::Cancelled {
                 task.cancel_reason = a.reason.map(|reason| reason.trim().to_owned());
             }
@@ -964,18 +1051,20 @@ fn run_legacy(cli: Cli) {
             }
         }
         Some(Commands::Body(a)) => {
+            let text = require_body_source(json, resolve_body_source(json, a.text, a.body_file));
             let (_, mut task) = task_or_fail(&store, &a.id);
-            task.body = a.text;
+            task.body = text;
             store.write_task(&task).unwrap_or_else(|e| fail(e));
             store.sync_mutation(&task).unwrap_or_else(|e| fail(e));
             emit_task(&task, json, format!("(#{}) body updated.", task.id));
         }
         Some(Commands::Append(a)) => {
+            let text = require_body_source(json, resolve_body_source(json, a.text, a.body_file));
             let (_, mut task) = task_or_fail(&store, &a.id);
             if task.body.is_empty() {
-                task.body = a.text;
+                task.body = text;
             } else {
-                task.body = format!("{}\n\n{}", task.body, a.text);
+                task.body = format!("{}\n\n{}", task.body, text);
             }
             store.write_task(&task).unwrap_or_else(|e| fail(e));
             store.sync_mutation(&task).unwrap_or_else(|e| fail(e));
@@ -1735,6 +1824,8 @@ fn run_sqlite(cli: Cli) {
             let status_id = StatusId::new(status_input).unwrap_or_else(|error| {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
+            let body =
+                resolve_body_source(json_output, args.body, args.body_file).unwrap_or_default();
             let task = context
                 .repository
                 .create(
@@ -1742,7 +1833,7 @@ fn run_sqlite(cli: Cli) {
                         title: args.title,
                         status_id,
                         outcome: None,
-                        body: args.body,
+                        body,
                         labels: args.labels,
                         commit_refs: vec![],
                         cancel_reason: args.reason,
@@ -1915,11 +2006,15 @@ fn run_sqlite(cli: Cli) {
         }
         Some(Commands::Body(args)) => {
             let task_id = parse_cli_task_id(&args.id, json_output);
+            let body = require_body_source(
+                json_output,
+                resolve_body_source(json_output, args.text, args.body_file),
+            );
             let repository = repository_for_task(&context, task_id, json_output);
             let mut task = repository
                 .get(task_id)
                 .unwrap_or_else(|error| fail_store(json_output, error));
-            task.body = args.text;
+            task.body = body;
             let updated = repository
                 .update(&task, &context.actor)
                 .unwrap_or_else(|error| fail_store(json_output, error));
@@ -1931,14 +2026,18 @@ fn run_sqlite(cli: Cli) {
         }
         Some(Commands::Append(args)) => {
             let task_id = parse_cli_task_id(&args.id, json_output);
+            let text = require_body_source(
+                json_output,
+                resolve_body_source(json_output, args.text, args.body_file),
+            );
             let repository = repository_for_task(&context, task_id, json_output);
             let mut task = repository
                 .get(task_id)
                 .unwrap_or_else(|error| fail_store(json_output, error));
             task.body = if task.body.is_empty() {
-                args.text
+                text
             } else {
-                format!("{}\n\n{}", task.body, args.text)
+                format!("{}\n\n{}", task.body, text)
             };
             let updated = repository
                 .update(&task, &context.actor)

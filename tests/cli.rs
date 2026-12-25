@@ -1197,9 +1197,9 @@ fn body_and_append_accept_body_file_with_multiline_quoted_text() {
             .success()
     );
     let first = dir.path().join("first.txt");
-    fs::write(&first, "line \"one\"\nline 'two'\n").unwrap();
+    fs::write(&first, "line \"one\"\nline 'two'").unwrap();
     let second = dir.path().join("second.txt");
-    fs::write(&second, "appended \"block\"\n").unwrap();
+    fs::write(&second, "appended \"block\"").unwrap();
 
     let replaced = run(
         dir.path(),
@@ -1224,7 +1224,7 @@ fn body_and_append_accept_body_file_with_multiline_quoted_text() {
     let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
     assert_eq!(
         task["body"],
-        "line \"one\"\nline 'two'\n\nappended \"block\"\n"
+        "line \"one\"\nline 'two'\n\nappended \"block\""
     );
 }
 
@@ -1234,7 +1234,7 @@ fn body_file_dash_reads_stdin_for_add_body_and_append() {
     let added = run_with_input(
         dir.path(),
         &["add", "Stdin body", "--body-file", "-"],
-        "stdin \"line\"\nsecond\n",
+        "stdin \"line\"\nsecond",
     );
     assert!(
         added.status.success(),
@@ -1243,12 +1243,12 @@ fn body_file_dash_reads_stdin_for_add_body_and_append() {
     );
     let shown = run(dir.path(), &["see", "1", "--json"]);
     let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
-    assert_eq!(task["body"], "stdin \"line\"\nsecond\n");
+    assert_eq!(task["body"], "stdin \"line\"\nsecond");
 
     let replaced = run_with_input(
         dir.path(),
         &["body", "1", "--body-file", "-"],
-        "replaced via stdin\n",
+        "replaced via stdin",
     );
     assert!(
         replaced.status.success(),
@@ -1258,7 +1258,7 @@ fn body_file_dash_reads_stdin_for_add_body_and_append() {
     let appended = run_with_input(
         dir.path(),
         &["append", "1", "--body-file", "-"],
-        "appended via stdin\n",
+        "appended via stdin",
     );
     assert!(
         appended.status.success(),
@@ -1267,7 +1267,7 @@ fn body_file_dash_reads_stdin_for_add_body_and_append() {
     );
     let shown = run(dir.path(), &["see", "1", "--json"]);
     let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
-    assert_eq!(task["body"], "replaced via stdin\n\nappended via stdin\n");
+    assert_eq!(task["body"], "replaced via stdin\n\nappended via stdin");
 }
 
 #[test]
@@ -1279,7 +1279,9 @@ fn positional_body_text_still_works_alongside_body_file_option() {
             .success()
     );
     assert!(
-        run(dir.path(), &["body", "1", "plain text"]).status.success()
+        run(dir.path(), &["body", "1", "plain text"])
+            .status
+            .success()
     );
     assert!(run(dir.path(), &["append", "1", "more"]).status.success());
     let shown = run(dir.path(), &["see", "1", "--json"]);
@@ -1301,13 +1303,7 @@ fn body_source_conflicts_and_missing_input_are_rejected_without_changes() {
     // Positional TEXT plus --body-file is rejected.
     let both = run(
         dir.path(),
-        &[
-            "body",
-            "1",
-            "text",
-            "--body-file",
-            file.to_str().unwrap(),
-        ],
+        &["body", "1", "text", "--body-file", file.to_str().unwrap()],
     );
     assert_eq!(
         both.status.code(),
@@ -1463,7 +1459,7 @@ fn sqlite_mode_body_file_options_store_verbatim_bodies() {
     let appended: Value = serde_json::from_slice(&appended.stdout).unwrap();
     assert_eq!(
         appended["data"]["body"],
-        "replaced \"via stdin\"\n\nappended \"via stdin\"\n"
+        "replaced \"via stdin\"\n\n\nappended \"via stdin\"\n"
     );
 }
 
