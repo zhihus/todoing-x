@@ -567,3 +567,14 @@ supplied. The on-disk format and the JSON API MUST NOT change.
 
 - **WHEN** the user runs `body <ID> <TEXT>` or `append <ID> <TEXT>` as before
 - **THEN** the body is replaced or appended exactly as it was before this requirement
+
+### Requirement: Point the api help at API discovery
+
+The `todoing api` help MUST mention the `--describe` option and MUST point at
+`docs/api/v1/operations.md` as the operation contract.
+
+#### Scenario: Discover the interface from help
+
+- **WHEN** the user runs `todoing api --help`
+- **THEN** the output mentions `--describe`
+- **AND** the output references `docs/api/v1/operations.md`
