@@ -23,6 +23,19 @@ cargo build --release
 cargo test
 ```
 
+## Version and release provenance
+
+- `todoing --version` prints `todoing <semver> (<short-sha>)`, where the short sha is the Git
+  commit captured at build time (`build.rs` runs `git rev-parse --short HEAD`). Builds without
+  Git metadata (packaged or source-only) print `todoing <semver>` with no commit part.
+- `todoing version` prints exactly the bare semver (for example `2.2.0`) on stdout. This output
+  is a stable contract for scripts that compare versions with dotted-numeric parsing; it never
+  carries a commit. `todoing version --json` returns the API v1 envelope whose `data` holds both
+  `version` and `commit` (`null` when the build commit is unknown).
+- Releases are marked with annotated Git tags (`v2.0.3`, `v2.1.0`, `v2.2.0`, ...) placed at the
+  commit that bumped the version in `Cargo.toml`. To verify a binary, compare the commit reported
+  by `todoing --version` with `git tag --contains <sha>` or the release tag you expect.
+
 ## Initialize a new project
 
 For a new project without legacy task files, initialize the local SQLite store:
