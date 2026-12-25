@@ -3168,6 +3168,236 @@ fn lock_help_documents_recovery_after_lease_and_grace() {
     );
 }
 
+// ---- Explicit lock client identity (TODOING_SESSION_ID) ----
+
+fn run_with_session(root: &Path, args: &[&str], session: Option<&str>) -> std::process::Output {
+    let mut command = todoing_command(root, args);
+    command
+        .env_remove("TODOING_LOCK_TOKEN")
+        .env_remove("TODOING_SESSION_ID");
+    if let Some(value) = session {
+        command.env("TODOING_SESSION_ID", value);
+    }
+    command.output().expect("todoing binary should run")
+}
+
+/// The legacy deterministic owner id: OS user + canonical project root,
+/// domain-separated, as derived before `TODOING_SESSION_ID` existed.
+fn legacy_owner_id(root: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_else(|_| "user".to_owned());
+    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let digest = Sha256::digest(
+        format!("todoing-lock-owner\0{user}\0{}", canonical_root.display()).as_bytes(),
+    );
+    format!("session-{}", hex::encode(&digest[..16]))
+}
+
+#[test]
+fn session_id_unset_or_empty_keeps_legacy_owner_identity() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    let root = dir.path();
+    assert!(run(root, &["add", "legacy task"]).status.success());
+    assert!(run(root, &["add", "second task"]).status.success());
+    assert!(run(root, &["add", "third task"]).status.success());
+
+    let expected = legacy_owner_id(root);
+    assert!(expected.starts_with("session-"));
+
+    // Unset: the owner id is the legacy deterministic value.
+    let unset = run_with_session(root, &["lock", "acquire", "1", "--json"], None);
+    assert!(
+        unset.status.success(),
+        "{}",
+        String::from_utf8_lossy(&unset.stderr)
+    );
+    let grant: Value = serde_json::from_slice(&unset.stdout).unwrap();
+    assert_eq!(grant["data"]["owner_id"], expected);
+
+    // Empty string: exactly like unset.
+    let empty = run_with_session(root, &["lock", "acquire", "2", "--json"], Some(""));
+    assert!(
+        empty.status.success(),
+        "{}",
+        String::from_utf8_lossy(&empty.stderr)
+    );
+    let grant: Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(grant["data"]["owner_id"], expected);
+
+    // Whitespace-only: exactly like unset.
+    let blank = run_with_session(root, &["lock", "acquire", "3", "--json"], Some("   "));
+    assert!(
+        blank.status.success(),
+        "{}",
+        String::from_utf8_lossy(&blank.stderr)
+    );
+    let grant: Value = serde_json::from_slice(&blank.stdout).unwrap();
+    assert_eq!(grant["data"]["owner_id"], expected);
+}
+
+#[test]
+fn distinct_session_ids_yield_distinct_owners_and_block_cross_client_use() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    let root = dir.path();
+    assert!(run(root, &["add", "alpha task"]).status.success());
+    assert!(run(root, &["add", "beta task"]).status.success());
+
+    let acquired = run_with_session(root, &["lock", "acquire", "1", "--json"], Some("alpha"));
+    assert!(
+        acquired.status.success(),
+        "{}",
+        String::from_utf8_lossy(&acquired.stderr)
+    );
+    let grant_a: Value = serde_json::from_slice(&acquired.stdout).unwrap();
+    let owner_a = grant_a["data"]["owner_id"].as_str().unwrap().to_owned();
+    let token_a = grant_a["data"]["lock_token"].as_str().unwrap().to_owned();
+
+    // B never steals A's live lock.
+    let steal = run_with_session(root, &["lock", "acquire", "1", "--json"], Some("beta"));
+    assert_eq!(steal.status.code(), Some(4));
+    let envelope: Value = serde_json::from_slice(&steal.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "task_locked");
+
+    // A different session is a different client: distinct owner id.
+    let b_grant = run_with_session(root, &["lock", "acquire", "2", "--json"], Some("beta"));
+    assert!(
+        b_grant.status.success(),
+        "{}",
+        String::from_utf8_lossy(&b_grant.stderr)
+    );
+    let grant_b: Value = serde_json::from_slice(&b_grant.stdout).unwrap();
+    let owner_b = grant_b["data"]["owner_id"].as_str().unwrap();
+    assert_ne!(
+        owner_b, owner_a,
+        "distinct session ids must yield distinct owner ids"
+    );
+
+    // B's credential-free write to A's lock is the foreign-client refusal,
+    // not the self-held credential message.
+    let refused = run_with_session(
+        root,
+        &["status", "1", "in_progress", "--json"],
+        Some("beta"),
+    );
+    assert_eq!(refused.status.code(), Some(4));
+    let response: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "task_locked");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert_eq!(
+        message, "Task is locked by another client",
+        "a different session must not be told the lock is self-held: {message}"
+    );
+
+    // is_me follows the selected identity, not the machine identity alone.
+    let get_lock_is_me = |session: &str| {
+        let out = run_with_input_and_env(
+            root,
+            &["--json", "api"],
+            &api_request(
+                "wave2-project",
+                "task.get",
+                serde_json::json!({"task_id": 1}),
+            )
+            .to_string(),
+            &[("TODOING_SESSION_ID", session)],
+        );
+        let response = assert_api_ok(&out, &format!("task.get as {session}"));
+        response["data"]["task"]["lock"]["is_me"]
+            .as_bool()
+            .expect("is_me")
+    };
+    assert!(
+        !get_lock_is_me("beta"),
+        "another session must not see the lock as self-held"
+    );
+    assert!(get_lock_is_me("alpha"));
+
+    // A's own write with its token still succeeds.
+    let write = run_with_input_and_env(
+        root,
+        &["status", "1", "in_progress", "--json"],
+        "",
+        &[
+            ("TODOING_SESSION_ID", "alpha"),
+            ("TODOING_LOCK_TOKEN", &token_a),
+        ],
+    );
+    assert!(
+        write.status.success(),
+        "{}",
+        String::from_utf8_lossy(&write.stderr)
+    );
+}
+
+#[test]
+fn lock_acquire_refusal_hint_names_session_id_env_var() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    let root = dir.path();
+    assert!(run(root, &["add", "locked task"]).status.success());
+    let first = run_with_session(root, &["lock", "acquire", "1", "--json"], Some("alpha"));
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    let refused = run_with_session(root, &["lock", "acquire", "1", "--json"], Some("beta"));
+    assert_eq!(refused.status.code(), Some(4));
+    let envelope: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "task_locked");
+    let hint = envelope["error"]["hint"].as_str().expect("error.hint");
+    assert!(
+        hint.contains("TODOING_SESSION_ID"),
+        "hint names the client identity variable: {hint}"
+    );
+    assert!(
+        hint.contains("todoing lock recover 1"),
+        "hint keeps the recovery command: {hint}"
+    );
+    assert!(hint.contains("360"), "hint keeps the wait window: {hint}");
+
+    let plain = run_with_session(root, &["lock", "acquire", "1"], Some("beta"));
+    assert_eq!(plain.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    let hint_at = stderr.find("Hint:").expect("Hint line");
+    let hint = &stderr[hint_at..];
+    assert!(
+        hint.contains("TODOING_SESSION_ID"),
+        "stderr hint names the client identity variable: {stderr}"
+    );
+}
+
+#[test]
+fn lock_recover_refuses_other_session_before_lease_and_grace() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    let root = dir.path();
+    assert!(run(root, &["add", "locked task"]).status.success());
+    let first = run_with_session(root, &["lock", "acquire", "1", "--json"], Some("alpha"));
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    // Recovery stays identity-independent: B's recover while A's lease is
+    // live is refused with task_locked, exactly as for the owner itself.
+    let refused = run_with_session(root, &["lock", "recover", "1", "--json"], Some("beta"));
+    assert_eq!(refused.status.code(), Some(4));
+    let envelope: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "task_locked");
+
+    let owner = run_with_session(root, &["lock", "recover", "1", "--json"], Some("alpha"));
+    assert_eq!(owner.status.code(), Some(4));
+    let envelope: Value = serde_json::from_slice(&owner.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "task_locked");
+}
+
 #[test]
 fn api_acquire_and_init_ignore_env_lock_token() {
     let dir = tempdir().unwrap();
