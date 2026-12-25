@@ -2,8 +2,8 @@ use crate::{
     config::ProjectConfig,
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
     storage::{
-        Group, GroupInput, GroupRepository, GroupUpdate, LockGrant, NewTask, Store, StoreError,
-        Task, TaskRepository, owner_id_for_root,
+        Group, GroupInput, GroupRepository, GroupUpdate, HintSurface, LockGrant, NewTask, Store,
+        StoreError, Task, TaskRepository, owner_id_for_root,
     },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -53,6 +53,10 @@ struct ApiError {
     message: String,
     retryable: bool,
     details: Value,
+    /// D6 refusal hint: names the exact next command or field. Omitted for
+    /// errors outside the status pipeline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -394,6 +398,7 @@ fn migration_error(error: StoreError) -> ApiError {
         message: error.to_string(),
         retryable: false,
         details: json!({}),
+        hint: None,
     }
 }
 
@@ -410,10 +415,19 @@ fn initialization_error(error: StoreError) -> ApiError {
         message: error.to_string(),
         retryable,
         details: json!({}),
+        hint: None,
     }
 }
 
 fn store_error(error: StoreError) -> ApiError {
+    store_error_with_task(error, None)
+}
+
+fn store_error_for_task(error: StoreError, task_id: i64) -> ApiError {
+    store_error_with_task(error, Some(task_id))
+}
+
+fn store_error_with_task(error: StoreError, task_id: Option<i64>) -> ApiError {
     let (code, retryable) = match &error {
         StoreError::TaskNotFound(_) => ("task_not_found", false),
         StoreError::TaskTerminal => ("task_terminal", false),
@@ -423,8 +437,8 @@ fn store_error(error: StoreError) -> ApiError {
         StoreError::StaleLock => ("stale_lock", false),
         StoreError::InvalidStatus(_) => ("invalid_status", false),
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", false),
-        StoreError::ReasonRequired(_) => ("reason_required", false),
-        StoreError::TargetStatusUnavailable(_) => ("target_status_unavailable", false),
+        StoreError::ReasonRequired { .. } => ("reason_required", false),
+        StoreError::TargetStatusUnavailable { .. } => ("target_status_unavailable", false),
         StoreError::StateMismatch(_) => ("state_mismatch", false),
         StoreError::DependencyNotFound(_) => ("dependency_not_found", false),
         StoreError::DependencyCycle => ("dependency_cycle", false),
@@ -475,10 +489,13 @@ fn store_error(error: StoreError) -> ApiError {
         message: error.to_string(),
         retryable,
         details: json!({}),
+        hint: None,
     };
     if let StoreError::GroupAlreadyExists { group_id, hint } = &error {
         api_error.details = json!({"group_id": group_id, "hint": hint});
     }
+    // D6: status-pipeline refusals name the exact next command or field.
+    api_error.hint = error.refusal_hint(HintSurface::Api, task_id);
     api_error
 }
 
@@ -503,6 +520,7 @@ fn execute_with_lock_fallback(
             message: format!("Unsupported API version: {}", request.api_version),
             retryable: false,
             details: json!({"supported": [1]}),
+            hint: None,
         });
     }
     if request
@@ -515,6 +533,7 @@ fn execute_with_lock_fallback(
             message: "request_id must contain 1 to 128 characters".into(),
             retryable: false,
             details: json!({}),
+            hint: None,
         });
     }
     const OPERATIONS: &[&str] = &[
@@ -577,12 +596,14 @@ fn execute_with_lock_fallback(
         message: e.to_string(),
         retryable: false,
         details: json!({}),
+        hint: None,
     })?;
     let actor_id = ActorId::new(request.actor_id).map_err(|e| ApiError {
         code: "invalid_request",
         message: e.to_string(),
         retryable: false,
         details: json!({}),
+        hint: None,
     })?;
     let actor = ActorContext::new(actor_id);
     if request.operation == "store.init" {
@@ -612,6 +633,7 @@ fn execute_with_lock_fallback(
             message: format!("Cannot serialize migration report: {error}"),
             retryable: false,
             details: json!({}),
+            hint: None,
         });
     }
     let config_path = root.join(".todoing").join("config.toml");
@@ -620,12 +642,14 @@ fn execute_with_lock_fallback(
         message: format!("Cannot read {}: {error}", config_path.display()),
         retryable: false,
         details: json!({}),
+        hint: None,
     })?;
     let config = ProjectConfig::from_toml(&config_text).map_err(|error| ApiError {
         code: "config_invalid",
         message: error.to_string(),
         retryable: false,
         details: json!({}),
+        hint: None,
     })?;
     let store = Store::open(root, Some(&project_id)).map_err(store_error)?;
     let mut repository = TaskRepository::new(store.clone(), config.clone())
@@ -666,14 +690,10 @@ fn execute_with_lock_fallback(
                 .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
                 .map_err(|error| store_error(StoreError::from(error)))?;
             let schema_version = store.verify().map_err(store_error)?.schema_version;
-            // Reuse the CLI's serialization of the project config so `todoing
-            // config --json` and `store.info` cannot drift apart.
-            let config_json = serde_json::to_value(&config).map_err(|error| ApiError {
-                code: "internal_error",
-                message: format!("Cannot serialize project config: {error}"),
-                retryable: false,
-                details: json!({}),
-            })?;
+            // Reuse the CLI's shared serialization of the project config so
+            // `todoing config --json` and `store.info` cannot drift apart
+            // (both carry the D6 `status_hint`).
+            let config_json = config.to_json();
             Ok(
                 json!({"project_id": store.project_id(), "schema_version": schema_version, "api_version": 1, "task_count": task_count, "todoing_version": crate::VERSION, "config": config_json}),
             )
@@ -900,37 +920,32 @@ fn execute_with_lock_fallback(
                 parse_args(request.args).map_err(|error| invalid(error.to_string()))?;
             let status =
                 StatusId::new(args.status_id).map_err(|error| invalid(error.to_string()))?;
+            let task_id = id(args.task_id).map_err(|error| invalid(error.to_string()))?;
             let task = repository
-                .set_status(
-                    id(args.task_id).map_err(|error| invalid(error.to_string()))?,
-                    status,
-                    args.reason.as_deref(),
-                    &actor,
-                )
-                .map_err(store_error)?;
+                .set_status(task_id, status, args.reason.as_deref(), &actor)
+                .map_err(|error| store_error_for_task(error, task_id.get()))?;
             Ok(json!({"task": task_value(&repository, &task)?}))
         }
         "task.complete" => {
             let args: TaskIdArgs =
                 parse_args(request.args).map_err(|error| invalid(error.to_string()))?;
+            let task_id = id(args.task_id).map_err(|error| invalid(error.to_string()))?;
             let task = repository
-                .complete(
-                    id(args.task_id).map_err(|error| invalid(error.to_string()))?,
-                    &actor,
-                )
-                .map_err(store_error)?;
+                .complete(task_id, &actor)
+                .map_err(|error| store_error_for_task(error, task_id.get()))?;
             Ok(json!({"task": task_value(&repository, &task)?}))
         }
         "task.cancel" => {
             let args: CancelArgs =
                 parse_args(request.args).map_err(|error| invalid(error.to_string()))?;
+            let task_id = id(args.task_id).map_err(|error| invalid(error.to_string()))?;
             let task = repository
                 .cancel(
-                    id(args.task_id).map_err(|error| invalid(error.to_string()))?,
+                    task_id,
                     args.reason.as_deref().filter(|reason| !reason.is_empty()),
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| store_error_for_task(error, task_id.get()))?;
             Ok(json!({"task": task_value(&repository, &task)?}))
         }
         "task.reopen" => {
@@ -941,14 +956,10 @@ fn execute_with_lock_fallback(
                 .map(StatusId::new)
                 .transpose()
                 .map_err(|error| invalid(error.to_string()))?;
+            let task_id = id(args.task_id).map_err(|error| invalid(error.to_string()))?;
             let task = repository
-                .reopen(
-                    id(args.task_id).map_err(|error| invalid(error.to_string()))?,
-                    target,
-                    args.reason.as_deref(),
-                    &actor,
-                )
-                .map_err(store_error)?;
+                .reopen(task_id, target, args.reason.as_deref(), &actor)
+                .map_err(|error| store_error_for_task(error, task_id.get()))?;
             Ok(json!({"task": task_value(&repository, &task)?}))
         }
         "task.dependency.add" => {
@@ -1042,6 +1053,7 @@ fn execute_with_lock_fallback(
                 message: format!("Cannot serialize version comparison: {error}"),
                 retryable: false,
                 details: json!({}),
+                hint: None,
             })
         }
         "task.version.approve" => {
@@ -1092,6 +1104,7 @@ fn execute_with_lock_fallback(
                     message: format!("Cannot run git: {error}"),
                     retryable: false,
                     details: json!({}),
+                    hint: None,
                 })?;
             if !output.status.success() {
                 return Err(invalid(format!(
@@ -1189,6 +1202,7 @@ fn execute_with_lock_fallback(
                     message: format!("Cannot run git: {e}"),
                     retryable: false,
                     details: json!({}),
+                    hint: None,
                 })?;
             if !output.status.success() {
                 return Err(invalid(format!(
@@ -1443,6 +1457,7 @@ fn groups_json(groups: &[Group]) -> Result<Value, ApiError> {
         message: format!("Cannot serialize groups: {error}"),
         retryable: false,
         details: json!({}),
+        hint: None,
     })
 }
 
@@ -1466,9 +1481,14 @@ fn task_value(repository: &TaskRepository, task: &Task) -> Result<Value, ApiErro
         message: format!("Cannot serialize task: {error}"),
         retryable: false,
         details: json!({}),
+        hint: None,
     })?;
     let object = value.as_object_mut().expect("task serializes as an object");
     object.insert("revision_count".into(), metadata["revision_count"].clone());
+    object.insert(
+        "returns".into(),
+        serde_json::json!(repository.returns_count(task.id).map_err(store_error)?),
+    );
     object.insert(
         "final_commit_sha".into(),
         metadata["final_commit_sha"].clone(),
@@ -1495,6 +1515,7 @@ fn task_value_with_lock(repository: &TaskRepository, task: &Task) -> Result<Valu
                 message: format!("Cannot serialize lock status: {error}"),
                 retryable: false,
                 details: json!({}),
+                hint: None,
             })?,
             None => Value::Null,
         },
@@ -1508,6 +1529,7 @@ fn invalid(message: String) -> ApiError {
         message,
         retryable: false,
         details: json!({}),
+        hint: None,
     }
 }
 
@@ -3980,6 +4002,9 @@ to = "cancelled"
         )
         .unwrap_err();
         assert_eq!(missing.code, "reason_required");
+        assert_ne!(missing.code, "cancel_reason_required");
+        let hint = missing.hint.as_deref().expect("hint");
+        assert!(hint.contains("reason"), "hint names the field: {hint}");
 
         let blank = execute(
             request("task.cancel", json!({"task_id": task_id, "reason": "   "})),
@@ -4014,6 +4039,13 @@ to = "cancelled"
         )
         .unwrap_err();
         assert_eq!(missing.code, "reason_required");
+        assert!(
+            missing
+                .hint
+                .as_deref()
+                .unwrap_or_default()
+                .contains("reason")
+        );
 
         let cancelled = execute(
             request(
@@ -4066,6 +4098,13 @@ to = "cancelled"
         )
         .unwrap_err();
         assert_eq!(missing.code, "reason_required");
+        assert!(
+            missing
+                .hint
+                .as_deref()
+                .unwrap_or_default()
+                .contains("reason")
+        );
 
         let created = execute(
             request(
@@ -4093,5 +4132,447 @@ to = "cancelled"
             .expect("creation event");
         let details: Value = serde_json::from_str(entry["details_json"].as_str().unwrap()).unwrap();
         assert_eq!(details["reason"], "obsolete");
+    }
+}
+
+#[cfg(test)]
+mod status_contract_tests {
+    use super::*;
+    use std::fs;
+
+    const FULL_CONFIG: &str = r#"format_version = 1
+
+[[statuses]]
+id = "todo"
+label = "To Do"
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+
+[[statuses]]
+id = "done"
+label = "Done"
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+"#;
+
+    const NO_COMPLETED_CONFIG: &str = r#"format_version = 1
+
+[[statuses]]
+id = "todo"
+label = "To Do"
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+"#;
+
+    fn setup_project(config: &str) -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("temporary project");
+        let todoing_dir = root.path().join(".todoing");
+        fs::create_dir_all(&todoing_dir).expect("create project metadata");
+        fs::write(todoing_dir.join("config.toml"), config).expect("write config");
+        Store::initialize(root.path(), ProjectId::new("api-test-project").unwrap())
+            .expect("initialize store");
+        root
+    }
+
+    fn request(operation: &str, args: Value) -> Request {
+        Request {
+            api_version: 1,
+            request_id: Some("status-contract-test".into()),
+            project_id: "api-test-project".into(),
+            actor_id: "status-contract-agent".into(),
+            operation: operation.into(),
+            args,
+            lock_token: None,
+        }
+    }
+
+    fn call(root: &std::path::Path, operation: &str, args: Value) -> Result<Value, ApiError> {
+        execute(request(operation, args), root)
+    }
+
+    fn create_task(root: &std::path::Path, title: &str) -> i64 {
+        let created = call(root, "task.create", json!({"title": title})).expect("create task");
+        created["task"]["id"].as_i64().expect("task id")
+    }
+
+    fn history_operations(root: &std::path::Path, task_id: i64) -> Vec<String> {
+        let history =
+            call(root, "task.history.list", json!({"task_id": task_id})).expect("history result");
+        history["events"]
+            .as_array()
+            .expect("events array")
+            .iter()
+            .map(|entry| entry["operation"].as_str().expect("operation").to_owned())
+            .collect()
+    }
+
+    // 1.3.1 Every synonym writes history under the base operation name.
+    #[test]
+    fn task_status_set_base_operation_and_synonym_operations_share_one_path() {
+        let root = setup_project(FULL_CONFIG);
+        let task_id = create_task(root.path(), "one path");
+
+        let completed =
+            call(root.path(), "task.complete", json!({"task_id": task_id})).expect("complete");
+        assert_eq!(completed["task"]["status_id"], "done");
+        assert_eq!(completed["task"]["outcome"], "completed");
+
+        let reopened = call(
+            root.path(),
+            "task.reopen",
+            json!({"task_id": task_id, "reason": "back to work"}),
+        )
+        .expect("reopen");
+        assert_eq!(reopened["task"]["status_id"], "todo");
+        assert!(reopened["task"]["outcome"].is_null());
+
+        let cancelled = call(
+            root.path(),
+            "task.cancel",
+            json!({"task_id": task_id, "reason": "obsolete"}),
+        )
+        .expect("cancel");
+        assert_eq!(cancelled["task"]["status_id"], "cancelled");
+        assert_eq!(cancelled["task"]["outcome"], "cancelled");
+
+        let reopened_again = call(
+            root.path(),
+            "task.reopen",
+            json!({"task_id": task_id, "reason": "second round"}),
+        )
+        .expect("reopen again");
+        assert_eq!(reopened_again["task"]["status_id"], "todo");
+
+        let moved = call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "in_progress"}),
+        )
+        .expect("status set");
+        assert_eq!(moved["task"]["status_id"], "in_progress");
+
+        // Rejected moves are recorded under the base operation too.
+        let rejected = call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "todo"}),
+        )
+        .unwrap_err();
+        assert_eq!(rejected.code, "reason_required");
+
+        let operations = history_operations(root.path(), task_id);
+        // Creation is its own entry; every status-pipeline event (including
+        // the rejected one) must carry the base operation name (D1).
+        let status_operations: Vec<&String> = operations
+            .iter()
+            .filter(|operation| operation.as_str() != "task.create")
+            .collect();
+        assert_eq!(status_operations.len(), 6, "history: {operations:?}");
+        for operation in status_operations {
+            assert_eq!(
+                operation, "task.status.set",
+                "synonym history must carry the base operation name"
+            );
+        }
+    }
+
+    // 1.3.2 The reason refusal names the `reason` field and never the old code.
+    #[test]
+    fn reason_refusals_carry_hint_naming_the_reason_field() {
+        let root = setup_project(FULL_CONFIG);
+        let task_id = create_task(root.path(), "hinted refusal");
+
+        let cancel_missing =
+            call(root.path(), "task.cancel", json!({"task_id": task_id})).unwrap_err();
+        assert_eq!(cancel_missing.code, "reason_required");
+        let hint = cancel_missing
+            .hint
+            .as_deref()
+            .expect("reason_required hint");
+        assert!(hint.contains("reason"), "hint must name the field: {hint}");
+
+        let forward = call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "in_progress"}),
+        )
+        .expect("forward");
+        assert_eq!(forward["task"]["status_id"], "in_progress");
+        let backward_missing = call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "todo"}),
+        )
+        .unwrap_err();
+        assert_eq!(backward_missing.code, "reason_required");
+        assert!(
+            backward_missing
+                .hint
+                .as_deref()
+                .unwrap_or_default()
+                .contains("reason")
+        );
+        assert_ne!(cancel_missing.code, "cancel_reason_required");
+        assert_ne!(backward_missing.code, "cancel_reason_required");
+    }
+
+    // 1.3.3 Terminal synonyms fail loudly when the outcome status is missing.
+    #[test]
+    fn task_complete_without_completed_status_is_rejected_with_target_status_unavailable() {
+        let root = setup_project(NO_COMPLETED_CONFIG);
+        let task_id = create_task(root.path(), "no done status");
+
+        let error = call(root.path(), "task.complete", json!({"task_id": task_id})).unwrap_err();
+        assert_eq!(error.code, "target_status_unavailable");
+        let hint = error
+            .hint
+            .as_deref()
+            .expect("target_status_unavailable hint");
+        assert!(
+            hint.contains("[[statuses]]"),
+            "hint names the entry: {hint}"
+        );
+        assert!(hint.contains("todo"), "hint lists enabled statuses: {hint}");
+        let task = call(root.path(), "task.get", json!({"task_id": task_id})).expect("get")["task"]
+            .clone();
+        assert_eq!(task["status_id"], "todo");
+        assert!(task["outcome"].is_null());
+    }
+
+    #[test]
+    fn task_reopen_without_nonterminal_status_is_rejected_with_target_status_unavailable() {
+        let root = setup_project(
+            r#"format_version = 1
+
+[[statuses]]
+id = "done"
+label = "Done"
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+"#,
+        );
+        let task_id = create_task(root.path(), "born done");
+        // The first enabled status is terminal, so the task is born done.
+        let born = call(root.path(), "task.get", json!({"task_id": task_id})).expect("get")["task"]
+            .clone();
+        assert_eq!(born["status_id"], "done");
+
+        let error = call(
+            root.path(),
+            "task.reopen",
+            json!({"task_id": task_id, "reason": "need it back"}),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "target_status_unavailable");
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .unwrap_or_default()
+                .contains("[[statuses]]")
+        );
+
+        // An explicit target that carries an outcome is rejected the same way.
+        let targeted = call(
+            root.path(),
+            "task.reopen",
+            json!({"task_id": task_id, "target_status_id": "done", "reason": "need it back"}),
+        )
+        .unwrap_err();
+        assert_eq!(targeted.code, "target_status_unavailable");
+    }
+
+    // 1.3.4 Reopen accepts a reason, requires it for terminal tasks, and
+    // honors an explicit non-outcome target.
+    #[test]
+    fn task_reopen_accepts_reason_and_requires_it_for_terminal_tasks() {
+        let root = setup_project(FULL_CONFIG);
+        let task_id = create_task(root.path(), "reopen flow");
+        call(root.path(), "task.complete", json!({"task_id": task_id})).expect("complete");
+
+        let missing = call(root.path(), "task.reopen", json!({"task_id": task_id})).unwrap_err();
+        assert_eq!(missing.code, "reason_required");
+        assert!(
+            missing
+                .hint
+                .as_deref()
+                .unwrap_or_default()
+                .contains("reason")
+        );
+
+        let reopened = call(
+            root.path(),
+            "task.reopen",
+            json!({"task_id": task_id, "reason": "  second chance  "}),
+        )
+        .expect("reopen with reason");
+        assert!(reopened["task"]["outcome"].is_null());
+        assert_eq!(reopened["task"]["status_id"], "todo");
+
+        let history = call(
+            root.path(),
+            "task.history.list",
+            json!({"task_id": task_id}),
+        )
+        .expect("history");
+        let entry = history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| {
+                entry["operation"] == "task.status.set"
+                    && entry["outcome"] == "succeeded"
+                    && serde_json::from_str::<Value>(entry["details_json"].as_str().unwrap())
+                        .map(|details| details["reason"] == json!("second chance"))
+                        .unwrap_or(false)
+            })
+            .expect("reopen reason in history");
+        let _ = entry;
+
+        // An explicit enabled target without an outcome is honored.
+        call(root.path(), "task.complete", json!({"task_id": task_id})).expect("complete again");
+        let targeted = call(
+            root.path(),
+            "task.reopen",
+            json!({"task_id": task_id, "target_status_id": "in_progress", "reason": "to work"}),
+        )
+        .expect("reopen at explicit target");
+        assert_eq!(targeted["task"]["status_id"], "in_progress");
+        assert!(targeted["task"]["outcome"].is_null());
+    }
+
+    // 1.3.5 store.info carries the shared status hint.
+    #[test]
+    fn store_info_config_includes_status_hint() {
+        let root = setup_project(FULL_CONFIG);
+        let info = call(root.path(), "store.info", json!({})).expect("store.info");
+        let hint = &info["config"]["status_hint"];
+        let statuses = hint["statuses"].as_array().expect("statuses");
+        let ids: Vec<&str> = statuses
+            .iter()
+            .map(|status| status["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["todo", "in_progress", "done", "cancelled"]);
+        assert!(statuses[0]["outcome"].is_null());
+        assert_eq!(statuses[0]["enabled"], true);
+        assert_eq!(statuses[2]["outcome"], "completed");
+        assert_eq!(hint["synonyms"]["complete"], "done");
+        assert_eq!(hint["synonyms"]["cancel"], "cancelled");
+        assert_eq!(hint["synonyms"]["reopen"], "todo");
+        assert!(hint["next"].as_str().unwrap().contains("todoing complete"));
+    }
+
+    // 1.3.6 Task objects always carry the integer `returns`.
+    #[test]
+    fn task_objects_carry_returns_integer() {
+        let root = setup_project(FULL_CONFIG);
+        let task_id = create_task(root.path(), "returns projection");
+
+        let got = call(root.path(), "task.get", json!({"task_id": task_id})).expect("get");
+        assert_eq!(got["task"]["returns"], 0);
+        let listed = call(root.path(), "task.list", json!({})).expect("list");
+        assert_eq!(listed["tasks"][0]["returns"], 0);
+
+        call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "in_progress"}),
+        )
+        .expect("forward");
+        call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "todo", "reason": "backlog grooming"}),
+        )
+        .expect("backward with reason");
+
+        let got = call(root.path(), "task.get", json!({"task_id": task_id})).expect("get");
+        assert_eq!(got["task"]["returns"], 1);
+        let listed = call(root.path(), "task.list", json!({})).expect("list");
+        assert_eq!(listed["tasks"][0]["returns"], 1);
+    }
+
+    // 1.3.7 Status-pipeline refusals carry hints; unrelated errors stay clean.
+    #[test]
+    fn status_pipeline_errors_carry_optional_hint() {
+        let root = setup_project(FULL_CONFIG);
+        let task_id = create_task(root.path(), "hinted errors");
+
+        let reason = call(root.path(), "task.cancel", json!({"task_id": task_id})).unwrap_err();
+        assert_eq!(reason.code, "reason_required");
+        assert!(reason.hint.is_some());
+
+        let invalid = call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "nope"}),
+        )
+        .unwrap_err();
+        assert_eq!(invalid.code, "invalid_status");
+        assert!(invalid.hint.is_some());
+
+        call(root.path(), "task.complete", json!({"task_id": task_id})).expect("complete");
+        let terminal = call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "in_progress"}),
+        )
+        .unwrap_err();
+        assert_eq!(terminal.code, "task_terminal");
+        assert!(
+            terminal
+                .hint
+                .as_deref()
+                .unwrap_or_default()
+                .contains("todoing reopen")
+        );
+
+        let unavailable = call(
+            root.path(),
+            "task.reopen",
+            json!({"task_id": task_id, "target_status_id": "done", "reason": "x"}),
+        )
+        .unwrap_err();
+        assert_eq!(unavailable.code, "target_status_unavailable");
+        assert!(unavailable.hint.is_some());
+
+        call(
+            root.path(),
+            "task.reopen",
+            json!({"task_id": task_id, "reason": "y"}),
+        )
+        .expect("reopen");
+        call(root.path(), "task.archive", json!({"task_id": task_id})).expect("archive");
+        let archived = call(
+            root.path(),
+            "task.status.set",
+            json!({"task_id": task_id, "status_id": "todo"}),
+        )
+        .unwrap_err();
+        assert_eq!(archived.code, "task_archived");
+        assert!(
+            archived
+                .hint
+                .as_deref()
+                .unwrap_or_default()
+                .contains("todoing restore")
+        );
+
+        // Errors outside the status pipeline stay hint-free.
+        let missing = call(root.path(), "task.get", json!({"task_id": 9999})).unwrap_err();
+        assert_eq!(missing.code, "task_not_found");
+        assert!(missing.hint.is_none());
     }
 }

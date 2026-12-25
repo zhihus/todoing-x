@@ -157,7 +157,7 @@ fn cancel_lands_in_cancelled_outcome_status_and_requires_reason() {
     let other = repository.create(new_task("no reason"), &actor()).unwrap();
     assert!(matches!(
         repository.cancel(other.id, None, &actor()),
-        Err(StoreError::ReasonRequired(_))
+        Err(StoreError::ReasonRequired { .. })
     ));
     let untouched = repository.get(other.id).unwrap();
     assert_eq!(untouched.status_id.as_str(), "todo");
@@ -181,7 +181,7 @@ fn backward_move_without_reason_is_rejected_with_reason_required_and_hint() {
         .set_status(task.id, StatusId::new("todo").unwrap(), None, &actor())
         .unwrap_err();
     assert!(
-        matches!(error, StoreError::ReasonRequired(_)),
+        matches!(error, StoreError::ReasonRequired { .. }),
         "a backward move without a reason must fail with reason_required, got {error:?}"
     );
     let message = error.to_string();
@@ -245,7 +245,7 @@ fn complete_without_completed_outcome_status_fails_with_target_status_unavailabl
 
     let error = repository.complete(task.id, &actor()).unwrap_err();
     assert!(
-        matches!(error, StoreError::TargetStatusUnavailable(_)),
+        matches!(error, StoreError::TargetStatusUnavailable { .. }),
         "complete without a completed-outcome status must fail with target_status_unavailable, got {error:?}"
     );
     let message = error.to_string();
@@ -271,7 +271,7 @@ fn cancel_without_cancelled_outcome_status_fails_with_target_status_unavailable(
         .cancel(task.id, Some("still cancelled"), &actor())
         .unwrap_err();
     assert!(
-        matches!(error, StoreError::TargetStatusUnavailable(_)),
+        matches!(error, StoreError::TargetStatusUnavailable { .. }),
         "cancel without a cancelled-outcome status must fail with target_status_unavailable, got {error:?}"
     );
     let message = error.to_string();
@@ -308,7 +308,7 @@ fn reopen_without_nonterminal_status_fails_with_target_status_unavailable() {
         .reopen(task.id, None, None, &actor())
         .unwrap_err();
     assert!(
-        matches!(error, StoreError::TargetStatusUnavailable(_)),
+        matches!(error, StoreError::TargetStatusUnavailable { .. }),
         "reopen without any outcome-free status must fail with target_status_unavailable, got {error:?}"
     );
     let message = error.to_string();
@@ -369,7 +369,7 @@ fn reopen_without_reason_is_rejected_and_with_reason_clears_outcome() {
 
     assert!(matches!(
         repository.reopen(task.id, None, None, &actor()),
-        Err(StoreError::ReasonRequired(_))
+        Err(StoreError::ReasonRequired { .. })
     ));
 
     let reopened = repository
@@ -412,7 +412,7 @@ fn reopen_without_reason_is_rejected_and_with_reason_clears_outcome() {
             Some("nope"),
             &actor()
         ),
-        Err(StoreError::TargetStatusUnavailable(_))
+        Err(StoreError::TargetStatusUnavailable { .. })
     ));
 }
 
@@ -518,7 +518,7 @@ fn update_status_path_enforces_the_same_status_rules() {
     edited.status_id = StatusId::new("todo").unwrap();
     assert!(matches!(
         repository.update(&edited, &actor()),
-        Err(StoreError::ReasonRequired(_))
+        Err(StoreError::ReasonRequired { .. })
     ));
 
     let mut edited = repository.get(task.id).unwrap();
@@ -594,7 +594,7 @@ fn terminal_operation_without_outcome_status_is_unreachable() {
 
     assert!(matches!(
         repository.cancel(task.id, Some("still cancelled"), &actor()),
-        Err(StoreError::TargetStatusUnavailable(_))
+        Err(StoreError::TargetStatusUnavailable { .. })
     ));
     let untouched = repository.get(task.id).unwrap();
     assert_eq!(untouched.status_id.as_str(), "todo");

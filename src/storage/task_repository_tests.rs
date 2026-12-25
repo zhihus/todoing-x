@@ -868,7 +868,7 @@ fn cancel_without_reason_is_rejected_and_recorded_in_history() {
     let task = active_task(&repository, "needs reason");
 
     let error = repository.cancel(task.id, None, &actor()).unwrap_err();
-    assert!(matches!(error, StoreError::ReasonRequired(_)));
+    assert!(matches!(error, StoreError::ReasonRequired { .. }));
 
     let history = repository.get_history(task.id).unwrap();
     let rejection = history
@@ -888,7 +888,7 @@ fn cancel_with_blank_reason_is_rejected() {
     let error = repository
         .cancel(task.id, Some("   "), &actor())
         .unwrap_err();
-    assert!(matches!(error, StoreError::ReasonRequired(_)));
+    assert!(matches!(error, StoreError::ReasonRequired { .. }));
 }
 
 #[test]
@@ -900,7 +900,7 @@ fn cancel_with_overlong_reason_is_rejected() {
     let error = repository
         .cancel(task.id, Some(&reason), &actor())
         .unwrap_err();
-    assert!(matches!(error, StoreError::ReasonRequired(_)));
+    assert!(matches!(error, StoreError::ReasonRequired { .. }));
 }
 
 #[test]
@@ -932,7 +932,7 @@ fn set_status_to_cancelled_requires_reason() {
     let error = repository
         .set_status(task.id, StatusId::new("cancelled").unwrap(), None, &actor())
         .unwrap_err();
-    assert!(matches!(error, StoreError::ReasonRequired(_)));
+    assert!(matches!(error, StoreError::ReasonRequired { .. }));
     let history = repository.get_history(task.id).unwrap();
     assert!(history.iter().any(|entry| {
         entry.operation == "task.status.set"
@@ -958,7 +958,7 @@ fn update_to_cancelled_status_is_rejected_without_reason() {
 
     task.status_id = StatusId::new("cancelled").unwrap();
     let error = repository.update(&task, &actor()).unwrap_err();
-    assert!(matches!(error, StoreError::ReasonRequired(_)));
+    assert!(matches!(error, StoreError::ReasonRequired { .. }));
     assert_eq!(repository.get(task.id).unwrap().status_id.as_str(), "todo");
 }
 
@@ -980,7 +980,7 @@ fn create_with_cancelled_status_is_rejected_without_reason() {
             &actor(),
         )
         .unwrap_err();
-    assert!(matches!(error, StoreError::ReasonRequired(_)));
+    assert!(matches!(error, StoreError::ReasonRequired { .. }));
 }
 
 #[test]
@@ -1108,7 +1108,7 @@ fn create_in_cancelled_status_requires_reason_and_records_trimmed_reason() {
     };
 
     let missing = repository.create(cancelled_status(), &actor()).unwrap_err();
-    assert!(matches!(missing, StoreError::ReasonRequired(_)));
+    assert!(matches!(missing, StoreError::ReasonRequired { .. }));
     assert!(repository.list().unwrap().is_empty());
 
     let blank = repository
@@ -1120,7 +1120,7 @@ fn create_in_cancelled_status_requires_reason_and_records_trimmed_reason() {
             &actor(),
         )
         .unwrap_err();
-    assert!(matches!(blank, StoreError::ReasonRequired(_)));
+    assert!(matches!(blank, StoreError::ReasonRequired { .. }));
     assert!(repository.list().unwrap().is_empty());
 
     let overlong = repository
@@ -1132,7 +1132,7 @@ fn create_in_cancelled_status_requires_reason_and_records_trimmed_reason() {
             &actor(),
         )
         .unwrap_err();
-    assert!(matches!(overlong, StoreError::ReasonRequired(_)));
+    assert!(matches!(overlong, StoreError::ReasonRequired { .. }));
     assert!(repository.list().unwrap().is_empty());
 
     let created = repository

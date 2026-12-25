@@ -19,7 +19,7 @@ mod task_repository_tests;
 #[cfg(test)]
 mod tests;
 
-pub use error::StoreError;
+pub use error::{HintSurface, StoreError};
 pub use group_repository::{
     Group, GroupInput, GroupLink, GroupMember, GroupRepository, GroupState, GroupStateStatus,
     GroupUpdate,

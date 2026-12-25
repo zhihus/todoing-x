@@ -963,13 +963,20 @@ impl TaskRepository {
                         "task.status.set",
                         "target_status_unavailable",
                         requested,
-                        StoreError::TargetStatusUnavailable(format!(
-                            "The reopen target '{}' carries a terminal outcome. Enabled statuses: {}. \
-                             Reopen targets must carry none; add one, e.g. \
-                             [[statuses]] id = \"backlog\" label = \"Backlog\"",
-                            target,
-                            self.configured_status_list()
-                        )),
+                        StoreError::TargetStatusUnavailable {
+                            message: format!(
+                                "The reopen target '{}' carries a terminal outcome. Enabled statuses: {}. \
+                                 Reopen targets must carry none; add one, e.g. \
+                                 [[statuses]] id = \"backlog\" label = \"Backlog\"",
+                                target,
+                                self.configured_status_list()
+                            ),
+                            hint: format!(
+                                "Reopen targets must carry no outcome. Enabled statuses: {}. \
+                                 Add one to .todoing/config.toml: [[statuses]] id = \"backlog\" label = \"Backlog\"",
+                                self.configured_status_list()
+                            ),
+                        },
                     );
                 }
                 target.clone()
@@ -979,15 +986,14 @@ impl TaskRepository {
                     Some(target) => target,
                     None => {
                         drop(transaction);
+                        let (message, hint) = self.unavailable_target_message(Some(*outcome));
                         return self.reject_operation(
                             Some(task_id),
                             actor,
                             "task.status.set",
                             "target_status_unavailable",
                             requested,
-                            StoreError::TargetStatusUnavailable(
-                                self.unavailable_target_message(Some(*outcome)),
-                            ),
+                            StoreError::TargetStatusUnavailable { message, hint },
                         );
                     }
                 }
@@ -997,15 +1003,14 @@ impl TaskRepository {
                     Some(target) => target,
                     None => {
                         drop(transaction);
+                        let (message, hint) = self.unavailable_target_message(None);
                         return self.reject_operation(
                             Some(task_id),
                             actor,
                             "task.status.set",
                             "target_status_unavailable",
                             requested,
-                            StoreError::TargetStatusUnavailable(
-                                self.unavailable_target_message(None),
-                            ),
+                            StoreError::TargetStatusUnavailable { message, hint },
                         );
                     }
                 }
@@ -1117,42 +1122,57 @@ impl TaskRepository {
                 .map(str::to_owned));
         }
         match reason.map(str::trim).filter(|value| !value.is_empty()) {
-            None => Err(StoreError::ReasonRequired(format!(
-                "A reason is required ({}). Pass --reason (CLI) or reason (API) with a \
-                 non-empty text. Next: {retry}",
-                causes.join("; ")
-            ))),
+            None => Err(StoreError::ReasonRequired {
+                message: format!(
+                    "A reason is required ({}). Pass --reason (CLI) or reason (API) with a \
+                     non-empty text.",
+                    causes.join("; ")
+                ),
+                retry: Some(retry.to_owned()),
+            }),
             Some(value) if value.chars().count() > self.config.policy.max_cancel_reason_len => {
-                Err(StoreError::ReasonRequired(format!(
-                    "The reason exceeds the configured limit of {} characters. Shorten it \
-                     and retry: {retry}",
-                    self.config.policy.max_cancel_reason_len
-                )))
+                Err(StoreError::ReasonRequired {
+                    message: format!(
+                        "The reason exceeds the configured limit of {} characters. Shorten it.",
+                        self.config.policy.max_cancel_reason_len
+                    ),
+                    retry: Some(retry.to_owned()),
+                })
             }
             Some(value) => Ok(Some(value.to_owned())),
         }
     }
 
-    /// `target_status_unavailable` message (D4): names the enabled statuses and
-    /// the exact `[[statuses]]` entry that would make the operation succeed.
-    fn unavailable_target_message(&self, outcome: Option<TaskOutcome>) -> String {
+    /// `target_status_unavailable` message and hint (D4): both name the
+    /// enabled statuses and the exact `[[statuses]]` entry that would make
+    /// the operation succeed.
+    fn unavailable_target_message(&self, outcome: Option<TaskOutcome>) -> (String, String) {
         let enabled = self.configured_status_list();
-        match outcome {
-            Some(TaskOutcome::Completed) => format!(
-                "No enabled status carries the 'completed' outcome. Enabled statuses: {enabled}. \
-                 Add one to .todoing/config.toml: \
-                 [[statuses]] id = \"done\" label = \"Done\" outcome = \"completed\""
+        let entry = match outcome {
+            Some(TaskOutcome::Completed) => {
+                "[[statuses]] id = \"done\" label = \"Done\" outcome = \"completed\"".to_owned()
+            }
+            Some(TaskOutcome::Cancelled) => {
+                "[[statuses]] id = \"cancelled\" label = \"Cancelled\" outcome = \"cancelled\""
+                    .to_owned()
+            }
+            None => "[[statuses]] id = \"backlog\" label = \"Backlog\"".to_owned(),
+        };
+        let problem = match outcome {
+            Some(TaskOutcome::Completed) => {
+                "No enabled status carries the 'completed' outcome.".to_owned()
+            }
+            Some(TaskOutcome::Cancelled) => {
+                "No enabled status carries the 'cancelled' outcome.".to_owned()
+            }
+            None => "No enabled status is free of a terminal outcome.".to_owned(),
+        };
+        (
+            format!(
+                "{problem} Enabled statuses: {enabled}. Add one to .todoing/config.toml: {entry}"
             ),
-            Some(TaskOutcome::Cancelled) => format!(
-                "No enabled status carries the 'cancelled' outcome. Enabled statuses: {enabled}. \
-                 Add one to .todoing/config.toml: \
-                 [[statuses]] id = \"cancelled\" label = \"Cancelled\" outcome = \"cancelled\""
-            ),
-            None => format!(
-                "No enabled status is free of a terminal outcome. Enabled statuses: {enabled}. \
-                 Add one to .todoing/config.toml: [[statuses]] id = \"backlog\" label = \"Backlog\""
-            ),
-        }
+            format!("Enabled statuses: {enabled}. Add an enabled {entry} to .todoing/config.toml"),
+        )
     }
 
     /// Single enforcement point for the cancellation-reason policy on task
@@ -1168,14 +1188,18 @@ impl TaskRepository {
             return Ok(());
         }
         match reason.map(str::trim) {
-            None | Some("") => Err(StoreError::ReasonRequired(format!(
-                "A cancellation reason is required. {guidance}"
-            ))),
+            None | Some("") => Err(StoreError::ReasonRequired {
+                message: format!("A cancellation reason is required. {guidance}"),
+                retry: None,
+            }),
             Some(value) if value.chars().count() > self.config.policy.max_cancel_reason_len => {
-                Err(StoreError::ReasonRequired(format!(
-                    "Cancellation reason exceeds the configured limit of {} characters.",
-                    self.config.policy.max_cancel_reason_len
-                )))
+                Err(StoreError::ReasonRequired {
+                    message: format!(
+                        "Cancellation reason exceeds the configured limit of {} characters.",
+                        self.config.policy.max_cancel_reason_len
+                    ),
+                    retry: None,
+                })
             }
             Some(_) => Ok(()),
         }

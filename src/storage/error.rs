@@ -5,14 +5,23 @@ pub enum StoreError {
     AlreadyExists(PathBuf),
     NotInitialized,
     TaskNotFound(i64),
-    VersionNotFound { task_id: i64, version_no: i64 },
+    VersionNotFound {
+        task_id: i64,
+        version_no: i64,
+    },
     InvalidTask(String),
     HistoryRecordFailed(String),
     InvalidConfig(String),
     InvalidStatus(String),
     InvalidStatusTransition(String),
-    ReasonRequired(String),
-    TargetStatusUnavailable(String),
+    ReasonRequired {
+        message: String,
+        retry: Option<String>,
+    },
+    TargetStatusUnavailable {
+        message: String,
+        hint: String,
+    },
     StateMismatch(String),
     TaskTerminal,
     TaskArchived,
@@ -20,25 +29,84 @@ pub enum StoreError {
     DependencyCycle,
     GroupInvalid(String),
     GroupNotFound(String),
-    GroupAlreadyExists { group_id: String, hint: String },
-    GroupMemberNotFound { group_id: String, task_id: i64 },
-    GroupLinkNotFound { group_id: String, link_id: String },
-    GroupMemberConflict { task_id: i64, group_id: String },
+    GroupAlreadyExists {
+        group_id: String,
+        hint: String,
+    },
+    GroupMemberNotFound {
+        group_id: String,
+        task_id: i64,
+    },
+    GroupLinkNotFound {
+        group_id: String,
+        link_id: String,
+    },
+    GroupMemberConflict {
+        task_id: i64,
+        group_id: String,
+    },
     GroupReasonRequired,
     GroupRequiredLinkLimit,
     TaskLocked,
     LockCredentialRequired,
     LockExpired,
     StaleLock,
-    ProjectIdMismatch { expected: String, actual: String },
+    ProjectIdMismatch {
+        expected: String,
+        actual: String,
+    },
     UnsupportedSchemaVersion(u32),
-    MigrationChecksumMismatch { version: u32 },
+    MigrationChecksumMismatch {
+        version: u32,
+    },
     IntegrityCheckFailed(String),
     ForeignKeyViolations(usize),
     MissingMetadata(String),
     InvalidMetadata(String),
     Sqlite(rusqlite::Error),
     Io(io::Error),
+}
+
+/// Which surface a refusal hint is phrased for (D6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HintSurface {
+    Cli,
+    Api,
+}
+
+impl StoreError {
+    /// The D6 refusal hint for status-pipeline errors: names the exact next
+    /// command or field. Errors outside the pipeline stay hint-free. The task
+    /// id is used when the caller has one, so the command in the hint can be
+    /// pasted as-is; without it the hint keeps an `<ID>` placeholder.
+    pub fn refusal_hint(&self, surface: HintSurface, task_id: Option<i64>) -> Option<String> {
+        let id = task_id
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "<ID>".to_owned());
+        match self {
+            Self::ReasonRequired { retry, .. } => match surface {
+                HintSurface::Cli => Some(match retry {
+                    Some(command) => format!("Retry with: {command}"),
+                    None => "Retry with --reason \"...\" on the same command.".to_owned(),
+                }),
+                HintSurface::Api => {
+                    Some("Pass a non-empty \"reason\" field with the request.".to_owned())
+                }
+            },
+            Self::TargetStatusUnavailable { hint, .. } => Some(hint.clone()),
+            Self::StateMismatch(_) => Some("Run: todoing verify --json".to_owned()),
+            Self::TaskTerminal => Some(format!(
+                "Run: todoing reopen {id} --reason \"...\" to move a terminal task."
+            )),
+            Self::TaskArchived => Some(format!(
+                "Run: todoing restore {id} before changing an archived task."
+            )),
+            Self::InvalidStatus(_) => {
+                Some("Run: todoing config to see the configured status ids.".to_owned())
+            }
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for StoreError {
@@ -69,9 +137,8 @@ impl fmt::Display for StoreError {
             Self::InvalidStatusTransition(message) => {
                 write!(formatter, "Invalid status transition: {message}")
             }
-            Self::ReasonRequired(message) | Self::TargetStatusUnavailable(message) => {
-                formatter.write_str(message)
-            }
+            Self::ReasonRequired { message, .. } => formatter.write_str(message),
+            Self::TargetStatusUnavailable { message, .. } => formatter.write_str(message),
             Self::StateMismatch(message) => {
                 write!(
                     formatter,

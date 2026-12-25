@@ -840,6 +840,28 @@ max_cancel_reason_len = 500
         response["data"]["config"], cli_response["data"],
         "store.info config must not drift from todoing config --json"
     );
+
+    // 1.4.6 Both payloads carry the identical status_hint object.
+    let status_hint = &response["data"]["config"]["status_hint"];
+    assert!(
+        status_hint.is_object(),
+        "config payloads expose status_hint: {response}"
+    );
+    assert_eq!(status_hint, &cli_response["data"]["status_hint"]);
+    let ids: Vec<&str> = status_hint["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|status| status["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["backlog", "in_progress", "completed", "cancelled"]
+    );
+    assert_eq!(status_hint["synonyms"]["complete"], "completed");
+    assert_eq!(status_hint["synonyms"]["cancel"], "cancelled");
+    assert_eq!(status_hint["synonyms"]["reopen"], "backlog");
+    assert!(status_hint["next"].as_str().is_some());
 }
 
 #[test]
@@ -3534,4 +3556,284 @@ fn ls_json_reports_groups_beside_data_and_filters_select_them() {
     let human_output = String::from_utf8_lossy(&human.stdout);
     let lines: Vec<_> = human_output.lines().collect();
     assert_eq!(lines.len(), 2, "human ls stays task-only: {}", lines.len());
+}
+
+const WAVE2_CONFIG: &str = r#"format_version = 1
+
+[[statuses]]
+id = "todo"
+label = "To Do"
+
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
+
+[[statuses]]
+id = "done"
+label = "Done"
+outcome = "completed"
+
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
+"#;
+
+fn init_wave2_project(dir: &Path) {
+    let config_dir = dir.join(".todoing");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::write(config_dir.join("config.toml"), WAVE2_CONFIG).unwrap();
+    let initialized = run(dir, &["init", "--project-id", "wave2-project"]);
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+}
+
+// 1.4.1 Synonym help texts name the base operation and the resolution.
+#[test]
+fn status_synonym_help_texts_name_resolution() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+
+    let status_help = run(dir.path(), &["status", "--help"]);
+    assert!(status_help.status.success());
+    let status_help = String::from_utf8_lossy(&status_help.stdout);
+    assert!(
+        status_help.contains("complete")
+            && status_help.contains("cancel")
+            && status_help.contains("reopen"),
+        "status help names the synonyms: {status_help}"
+    );
+    assert!(
+        status_help.contains("--reason"),
+        "status help shows the reason flag"
+    );
+    let status_help_lower = status_help.to_lowercase();
+    assert!(
+        status_help_lower.contains("synonym"),
+        "status help calls the other commands synonyms: {status_help}"
+    );
+    assert!(
+        status_help_lower.contains("without an outcome"),
+        "status help names the reopen resolution: {status_help}"
+    );
+
+    for (command, resolution) in [
+        ("complete", "completed"),
+        ("cancel", "cancelled"),
+        ("reopen", "outcome"),
+    ] {
+        let help = run(dir.path(), &[command, "--help"]);
+        assert!(help.status.success(), "{command} --help must work");
+        let help = String::from_utf8_lossy(&help.stdout).to_lowercase();
+        assert!(
+            help.contains("synonym"),
+            "{command} help calls itself a synonym: {help}"
+        );
+        assert!(
+            help.contains("todoing status <id> <status_id>"),
+            "{command} help names the base command: {help}"
+        );
+        assert!(
+            help.contains(resolution),
+            "{command} help names its resolution ({resolution}): {help}"
+        );
+    }
+
+    let reopen_help = run(dir.path(), &["reopen", "--help"]);
+    let reopen_help = String::from_utf8_lossy(&reopen_help.stdout);
+    assert!(
+        reopen_help.contains("--reason"),
+        "reopen documents --reason"
+    );
+    assert!(
+        reopen_help.contains("--status"),
+        "reopen documents --status"
+    );
+}
+
+// 1.4.2 config --json exposes the design.md D6 status_hint shape.
+#[test]
+fn config_json_exposes_status_hint() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+
+    let output = run(dir.path(), &["config", "--json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let hint = &response["data"]["status_hint"];
+    let statuses = hint["statuses"].as_array().expect("statuses array");
+    assert_eq!(statuses.len(), 4);
+    assert_eq!(statuses[0]["id"], "todo");
+    assert!(statuses[0]["outcome"].is_null());
+    assert_eq!(statuses[0]["enabled"], true);
+    assert_eq!(statuses[1]["id"], "in_progress");
+    assert_eq!(statuses[2]["id"], "done");
+    assert_eq!(statuses[2]["outcome"], "completed");
+    assert_eq!(statuses[3]["id"], "cancelled");
+    assert_eq!(statuses[3]["outcome"], "cancelled");
+    for status in statuses {
+        assert!(
+            status.get("label").is_some(),
+            "each status carries its label"
+        );
+    }
+    assert_eq!(hint["synonyms"]["complete"], "done");
+    assert_eq!(hint["synonyms"]["cancel"], "cancelled");
+    assert_eq!(hint["synonyms"]["reopen"], "todo");
+    let next = hint["next"].as_str().expect("next line");
+    assert!(
+        next.contains("todoing complete"),
+        "next names complete: {next}"
+    );
+    assert!(next.contains("todoing cancel"), "next names cancel: {next}");
+    assert!(next.contains("todoing reopen"), "next names reopen: {next}");
+}
+
+// 1.4.3 Human config prints the TOML, then the status-hint lines.
+#[test]
+fn config_human_output_prints_status_hint_after_toml() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+
+    let output = run(dir.path(), &["config"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("[[statuses]]"), "TOML comes first: {text}");
+    let toml_end = text.rfind("outcome = \"cancelled\"").expect("TOML tail");
+    let hint_block = &text[toml_end..];
+    let board = hint_block.find("todo (").expect("board order line");
+    let progress = hint_block.find("in_progress (").expect("board order line");
+    let done = hint_block.find("done (").expect("board order line");
+    let cancelled = hint_block.find("cancelled (").expect("board order line");
+    assert!(
+        board < progress && progress < done && done < cancelled,
+        "board order follows declaration: {text}"
+    );
+    assert!(
+        hint_block.contains("complete -> done"),
+        "complete resolution printed: {text}"
+    );
+    assert!(
+        hint_block.contains("cancel -> cancelled"),
+        "cancel resolution printed: {text}"
+    );
+    assert!(
+        hint_block.contains("reopen -> todo"),
+        "reopen resolution printed: {text}"
+    );
+    let hint_start = text.find("complete ->").expect("hint block");
+    assert!(toml_end < hint_start, "hint block follows the TOML: {text}");
+}
+
+// 1.4.4 A backward refusal carries error.hint and a Hint: line on stderr.
+#[test]
+fn status_backward_without_reason_fails_with_hint_on_stderr_and_envelope() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    assert!(run(dir.path(), &["add", "backward task"]).status.success());
+    let forward = run(dir.path(), &["status", "1", "in_progress", "--json"]);
+    assert!(
+        forward.status.success(),
+        "{}",
+        String::from_utf8_lossy(&forward.stderr)
+    );
+
+    let backward = run(dir.path(), &["status", "1", "todo", "--json"]);
+    assert_eq!(backward.status.code(), Some(2), "reason_required exits 2");
+    let envelope: Value = serde_json::from_slice(&backward.stdout).unwrap();
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["error"]["code"], "reason_required");
+    let hint = envelope["error"]["hint"].as_str().expect("error.hint");
+    assert!(hint.contains("--reason"), "hint names the flag: {hint}");
+    assert!(
+        hint.contains("todoing status 1 todo --reason"),
+        "hint carries the exact retry command: {hint}"
+    );
+    let stderr = String::from_utf8_lossy(&backward.stderr);
+    assert!(
+        stderr.contains("Error:"),
+        "stderr keeps the error line: {stderr}"
+    );
+    assert!(
+        stderr.contains("Hint:"),
+        "stderr carries the hint: {stderr}"
+    );
+
+    // The non-JSON path still prints Hint: after Error: and nothing else changes.
+    let plain = run(dir.path(), &["status", "1", "todo"]);
+    assert_eq!(plain.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    let error_at = stderr.find("Error:").expect("Error line");
+    let hint_at = stderr.find("Hint:").expect("Hint line");
+    assert!(hint_at > error_at, "Hint follows Error: {stderr}");
+
+    // A refusal on a terminal task names the exact reopen command with the id.
+    let completed = run(dir.path(), &["status", "1", "done", "--json"]);
+    assert!(completed.status.success());
+    let repeat = run(dir.path(), &["complete", "1", "--json"]);
+    assert_eq!(repeat.status.code(), Some(4), "task_terminal exits 4");
+    let envelope: Value = serde_json::from_slice(&repeat.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "task_terminal");
+    let hint = envelope["error"]["hint"].as_str().expect("error.hint");
+    assert!(
+        hint.contains("todoing reopen 1 --reason"),
+        "terminal hint names the exact reopen command: {hint}"
+    );
+}
+
+// 1.4.5 see --json always carries returns; the frontmatter line only when positive.
+#[test]
+fn see_json_carries_returns_and_frontmatter_line_only_when_positive() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    assert!(run(dir.path(), &["add", "returns task"]).status.success());
+
+    let shown = run(dir.path(), &["see", "1", "--json"]);
+    assert!(shown.status.success());
+    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(
+        task["data"]["returns"], 0,
+        "returns is present as an integer, zero included"
+    );
+
+    let human = run(dir.path(), &["see", "1"]);
+    assert!(human.status.success());
+    let human = String::from_utf8_lossy(&human.stdout);
+    assert!(
+        !human.contains("returns:"),
+        "no returns line while the count is zero: {human}"
+    );
+
+    assert!(
+        run(dir.path(), &["status", "1", "in_progress", "--json"])
+            .status
+            .success()
+    );
+    let backward = run(dir.path(), &["status", "1", "todo", "--reason", "grooming"]);
+    assert!(
+        backward.status.success(),
+        "{}",
+        String::from_utf8_lossy(&backward.stderr)
+    );
+
+    let shown = run(dir.path(), &["see", "1", "--json"]);
+    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(task["data"]["returns"], 1);
+    let human = run(dir.path(), &["see", "1"]);
+    let human = String::from_utf8_lossy(&human.stdout);
+    assert!(
+        human.contains("returns: 1"),
+        "positive count prints the line: {human}"
+    );
 }

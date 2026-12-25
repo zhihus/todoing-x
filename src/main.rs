@@ -13,8 +13,9 @@ use todoing::{
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId, TaskOutcome},
     migration,
     storage::{
-        Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate, LockGrant, NewTask,
-        Store as SqliteStore, StoreError, Task as SqliteTask, TaskRepository, owner_id_for_root,
+        Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate, HintSurface, LockGrant,
+        NewTask, Store as SqliteStore, StoreError, Task as SqliteTask, TaskRepository,
+        owner_id_for_root,
     },
 };
 
@@ -57,7 +58,10 @@ enum Commands {
     Body(BodyArgs),
     #[command(about = "Append text to the description body of a task.")]
     Append(AppendArgs),
-    #[command(about = "Change a task's status.")]
+    #[command(
+        about = "Change a task's status.",
+        after_help = "Synonyms: `todoing complete` = first enabled status with outcome \"completed\"; `todoing cancel` = first enabled status with outcome \"cancelled\"; `todoing reopen` = first enabled status without an outcome. Movement between enabled statuses is free; [[transitions]] is deprecated and ignored. A reason is required for a backward move, for clearing a terminal outcome and for cancelling."
+    )]
     Status(StatusArgs),
     #[command(about = "Modify task labels with add/remove operations.")]
     Label(LabelArgs),
@@ -69,15 +73,24 @@ enum Commands {
     Reindex,
     #[command(about = "Show the installed todoing version or task versions.")]
     Version(VersionArgs),
-    #[command(about = "Mark a task completed.")]
+    #[command(
+        about = "Mark a task completed.",
+        long_about = "Synonym of `todoing status <ID> <STATUS_ID> [--reason]`: moves the task to the first enabled status whose outcome is \"completed\" (see .todoing/config.toml)."
+    )]
     Complete(TaskIdArgs),
     #[command(about = "Archive a task without changing its workflow status.")]
     Archive(TaskIdArgs),
     #[command(about = "Restore an archived task to the active task list.")]
     Restore(TaskIdArgs),
-    #[command(about = "Cancel a task without deleting it.")]
+    #[command(
+        about = "Cancel a task without deleting it.",
+        long_about = "Synonym of `todoing status <ID> <STATUS_ID> [--reason]`: moves the task to the first enabled status whose outcome is \"cancelled\". --reason is required."
+    )]
     Cancel(CancelArgs),
-    #[command(about = "Reopen a completed or cancelled task.")]
+    #[command(
+        about = "Reopen a completed or cancelled task.",
+        long_about = "Synonym of `todoing status <ID> <STATUS_ID> [--reason]`: returns the task to a non-terminal status (the first enabled status without an outcome). --reason is required while the task is terminal."
+    )]
     Reopen(ReopenArgs),
     #[command(about = "Manage task dependencies.")]
     Depends(DependsArgs),
@@ -216,7 +229,7 @@ struct StatusArgs {
     new_status: String,
     #[arg(
         long,
-        help = "Cancellation reason (required when the target status cancels the task)"
+        help = "Reason (required for a backward move, for clearing a terminal outcome and for cancelling)"
     )]
     reason: Option<String>,
 }
@@ -263,11 +276,17 @@ struct CancelArgs {
 #[derive(Args)]
 struct ReopenArgs {
     id: String,
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Target status id (default: the first enabled status without an outcome)"
+    )]
     status: Option<String>,
     // Pulled forward from tasks 5.2: D3 makes every reopen out of a terminal
     // status reason-mandatory, so the flag must exist for the CLI to be usable.
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Reason for reopening (required while the task is terminal)"
+    )]
     reason: Option<String>,
 }
 
@@ -510,6 +529,12 @@ struct EditableFrontmatter {
     #[serde(default)]
     #[allow(dead_code)]
     archived_by: Option<String>,
+    // Same pattern as the archived metadata: `returns` is derived at read
+    // time, accepted here so editing a task with a positive count does not
+    // trip `deny_unknown_fields`. The value is never read back.
+    #[serde(default)]
+    #[allow(dead_code)]
+    returns: u64,
 }
 
 #[derive(Args)]
@@ -1163,20 +1188,41 @@ fn cli_failure(
     message: impl AsRef<str>,
     retryable: bool,
 ) -> ! {
+    cli_failure_with_hint(json_output, code, exit_code, message, retryable, None)
+}
+
+/// D6: refusal failures name the exact next command or field. `hint` appears
+/// in the JSON envelope (additive) and as `Hint: <text>` on stderr after the
+/// `Error: <text>` line. Non-status failures stay hint-free.
+fn cli_failure_with_hint(
+    json_output: bool,
+    code: &str,
+    exit_code: i32,
+    message: impl AsRef<str>,
+    retryable: bool,
+    hint: Option<String>,
+) -> ! {
     let message = message.as_ref();
     eprintln!("Error: {message}");
+    if let Some(hint) = &hint {
+        eprintln!("Hint: {hint}");
+    }
     if json_output {
+        let mut error = serde_json::json!({
+            "code": code,
+            "message": message,
+            "retryable": retryable,
+            "details": {}
+        });
+        if let Some(hint) = &hint {
+            error["hint"] = serde_json::json!(hint);
+        }
         println!(
             "{}",
             serde_json::json!({
                 "api_version": 1,
                 "ok": false,
-                "error": {
-                    "code": code,
-                    "message": message,
-                    "retryable": retryable,
-                    "details": {}
-                }
+                "error": error
             })
         );
     }
@@ -1184,6 +1230,16 @@ fn cli_failure(
 }
 
 fn fail_store(json_output: bool, error: StoreError) -> ! {
+    fail_store_with_task(json_output, error, None)
+}
+
+/// Status-pipeline refusals know the task id, so their hint can carry a
+/// command that is pasted as-is (D6).
+fn fail_store_for_task(json_output: bool, task_id: TaskId, error: StoreError) -> ! {
+    fail_store_with_task(json_output, error, Some(task_id.get()))
+}
+
+fn fail_store_with_task(json_output: bool, error: StoreError, task_id: Option<i64>) -> ! {
     let (code, exit_code, retryable) = match &error {
         StoreError::TaskNotFound(_) => ("task_not_found", 3, false),
         StoreError::VersionNotFound { .. } => ("version_not_found", 3, false),
@@ -1195,8 +1251,8 @@ fn fail_store(json_output: bool, error: StoreError) -> ! {
         StoreError::StaleLock => ("stale_lock", 4, false),
         StoreError::InvalidStatus(_) => ("invalid_status", 2, false),
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", 4, false),
-        StoreError::ReasonRequired(_) => ("reason_required", 2, false),
-        StoreError::TargetStatusUnavailable(_) => ("target_status_unavailable", 2, false),
+        StoreError::ReasonRequired { .. } => ("reason_required", 2, false),
+        StoreError::TargetStatusUnavailable { .. } => ("target_status_unavailable", 2, false),
         StoreError::StateMismatch(_) => ("state_mismatch", 70, false),
         StoreError::DependencyCycle => ("dependency_cycle", 4, false),
         StoreError::GroupNotFound(_) => ("group_not_found", 3, false),
@@ -1227,7 +1283,14 @@ fn fail_store(json_output: bool, error: StoreError) -> ! {
         }
         StoreError::Sqlite(_) | StoreError::Io(_) => ("io_error", 5, false),
     };
-    cli_failure(json_output, code, exit_code, error.to_string(), retryable)
+    cli_failure_with_hint(
+        json_output,
+        code,
+        exit_code,
+        error.to_string(),
+        retryable,
+        error.refusal_hint(HintSurface::Cli, task_id),
+    )
 }
 
 fn parse_cli_task_id(raw: &str, json_output: bool) -> TaskId {
@@ -1395,8 +1458,8 @@ fn format_group_show(group: &Group) -> String {
     )
 }
 
-fn format_sqlite_see(task: &SqliteTask) -> String {
-    let frontmatter = serde_json::json!({
+fn format_sqlite_see(task: &SqliteTask, returns: u64) -> String {
+    let mut frontmatter = serde_json::json!({
         "added_at": task.created_at,
         "archived_at": task.archived_at,
         "archived_by": task.archived_by.as_ref().map(ActorId::as_str),
@@ -1406,6 +1469,12 @@ fn format_sqlite_see(task: &SqliteTask) -> String {
         "status": task.status_id.as_str(),
         "title": task.title
     });
+    if returns > 0 {
+        frontmatter
+            .as_object_mut()
+            .expect("frontmatter object")
+            .insert("returns".to_owned(), serde_json::json!(returns));
+    }
     let yaml = serde_yaml::to_string(&frontmatter)
         .unwrap_or_else(|error| format!("title: {:?}\n", error.to_string()));
     if task.body.trim().is_empty() {
@@ -1765,8 +1834,14 @@ fn run_sqlite(cli: Cli) {
             let task = repository
                 .get(task_id)
                 .unwrap_or_else(|error| fail_store(json_output, error));
-            let data = serde_json::to_value(&task).unwrap();
-            cli_success(json_output, data, format_sqlite_see(&task));
+            let returns = repository
+                .returns_count(task_id)
+                .unwrap_or_else(|error| fail_store(json_output, error));
+            let mut data = serde_json::to_value(&task).unwrap();
+            data.as_object_mut()
+                .expect("task serializes as an object")
+                .insert("returns".to_owned(), serde_json::json!(returns));
+            cli_success(json_output, data, format_sqlite_see(&task, returns));
         }
         Some(Commands::Edit(args)) => {
             let task_id = parse_cli_task_id(&args.id, json_output);
@@ -1774,12 +1849,15 @@ fn run_sqlite(cli: Cli) {
             let original = repository
                 .get(task_id)
                 .unwrap_or_else(|error| fail_store(json_output, error));
+            let returns = repository
+                .returns_count(task_id)
+                .unwrap_or_else(|error| fail_store(json_output, error));
             let mut temporary =
                 NamedTempFile::new_in(root.join(".todoing")).unwrap_or_else(|error| {
                     cli_failure(json_output, "io_error", 5, error.to_string(), false)
                 });
             temporary
-                .write_all(format_sqlite_see(&original).as_bytes())
+                .write_all(format_sqlite_see(&original, returns).as_bytes())
                 .unwrap_or_else(|error| {
                     cli_failure(json_output, "io_error", 5, error.to_string(), false)
                 });
@@ -1863,7 +1941,7 @@ fn run_sqlite(cli: Cli) {
             });
             let updated = repository
                 .set_status(task_id, status_id, args.reason.as_deref(), &context.actor)
-                .unwrap_or_else(|error| fail_store(json_output, error));
+                .unwrap_or_else(|error| fail_store_for_task(json_output, task_id, error));
             cli_success(
                 json_output,
                 serde_json::to_value(&updated).unwrap(),
@@ -2014,7 +2092,7 @@ fn run_sqlite(cli: Cli) {
             let repository = repository_for_task(&context, task_id, json_output);
             let task = repository
                 .complete(task_id, &context.actor)
-                .unwrap_or_else(|error| fail_store(json_output, error));
+                .unwrap_or_else(|error| fail_store_for_task(json_output, task_id, error));
             cli_success(
                 json_output,
                 serde_json::to_value(&task).unwrap(),
@@ -2027,7 +2105,7 @@ fn run_sqlite(cli: Cli) {
             let reason = args.reason.filter(|value| !value.is_empty());
             let task = repository
                 .cancel(task_id, reason.as_deref(), &context.actor)
-                .unwrap_or_else(|error| fail_store(json_output, error));
+                .unwrap_or_else(|error| fail_store_for_task(json_output, task_id, error));
             cli_success(
                 json_output,
                 serde_json::to_value(&task).unwrap(),
@@ -2046,7 +2124,7 @@ fn run_sqlite(cli: Cli) {
                 });
             let task = repository
                 .reopen(task_id, status, args.reason.as_deref(), &context.actor)
-                .unwrap_or_else(|error| fail_store(json_output, error));
+                .unwrap_or_else(|error| fail_store_for_task(json_output, task_id, error));
             cli_success(
                 json_output,
                 serde_json::to_value(&task).unwrap(),
@@ -2468,11 +2546,17 @@ fn run_sqlite(cli: Cli) {
             let text = context.config.to_toml().unwrap_or_else(|error| {
                 cli_failure(json_output, "config_invalid", 2, error.to_string(), false)
             });
-            cli_success(
-                json_output,
-                serde_json::to_value(&context.config).unwrap(),
-                text,
-            );
+            // Human output: the TOML, then a blank line and the D6 status hint.
+            let mut human = text;
+            if !human.ends_with('\n') {
+                human.push('\n');
+            }
+            human.push('\n');
+            for line in context.config.status_hint_lines() {
+                human.push_str(&line);
+                human.push('\n');
+            }
+            cli_success(json_output, context.config.to_json(), human.trim_end());
         }
         Some(Commands::Verify) => {
             let report = context
@@ -2644,7 +2728,7 @@ mod sqlite_cli_tests {
     #[test]
     fn sqlite_edit_markdown_round_trips_supported_fields() {
         let original = sample_task();
-        let markdown = format_sqlite_see(&original);
+        let markdown = format_sqlite_see(&original, 0);
         let edited = parse_edited_task(&markdown, &original, false);
         assert_eq!(edited.id, original.id);
         assert_eq!(edited.title, original.title);
@@ -2658,7 +2742,7 @@ mod sqlite_cli_tests {
     #[test]
     fn sqlite_markdown_edit_can_change_status_and_body_together() {
         let original = sample_task();
-        let markdown = format_sqlite_see(&original)
+        let markdown = format_sqlite_see(&original, 0)
             .replace("status: todo", "status: in_progress")
             .replace("original body", "revised body");
         let edited = parse_edited_task(&markdown, &original, false);

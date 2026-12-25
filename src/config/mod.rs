@@ -160,6 +160,102 @@ impl ProjectConfig {
             .filter(|status| status.enabled && predicate(status))
             .find_map(|status| StatusId::new(status.id.clone()).ok())
     }
+
+    /// D6 machine-readable status guidance. Shared by `todoing config --json`
+    /// and the API `store.info` payload through [`ProjectConfig::to_json`].
+    pub fn status_hint(&self) -> serde_json::Value {
+        let statuses: Vec<serde_json::Value> = self
+            .statuses
+            .iter()
+            .map(|status| {
+                serde_json::json!({
+                    "id": status.id,
+                    "label": status.label,
+                    "outcome": status.outcome,
+                    "enabled": status.enabled,
+                })
+            })
+            .collect();
+        let complete = self
+            .first_enabled_status_with_outcome(TaskOutcome::Completed)
+            .map(|id| id.as_str().to_owned());
+        let cancel = self
+            .first_enabled_status_with_outcome(TaskOutcome::Cancelled)
+            .map(|id| id.as_str().to_owned());
+        let reopen = self.first_enabled_status_without_outcome();
+        let reopen = reopen.map(|id| id.as_str().to_owned());
+
+        let complete_clause = match &complete {
+            Some(id) => format!("todoing complete <ID> closes a task in {id}"),
+            None => "todoing complete is unavailable: add an enabled [[statuses]] entry with outcome = \"completed\" to .todoing/config.toml".to_owned(),
+        };
+        let cancel_clause = match &cancel {
+            Some(id) => format!("todoing cancel <ID> --reason \"...\" cancels it in {id}"),
+            None => "todoing cancel is unavailable: add an enabled [[statuses]] entry with outcome = \"cancelled\" to .todoing/config.toml".to_owned(),
+        };
+        let reopen_clause = match &reopen {
+            Some(id) => format!("todoing reopen <ID> --reason \"...\" returns it to {id}"),
+            None => "todoing reopen is unavailable: add an enabled [[statuses]] entry without an outcome to .todoing/config.toml".to_owned(),
+        };
+
+        serde_json::json!({
+            "statuses": statuses,
+            "synonyms": {
+                "complete": complete,
+                "cancel": cancel,
+                "reopen": reopen,
+            },
+            "next": format!("{complete_clause}; {cancel_clause}; {reopen_clause}."),
+        })
+    }
+
+    /// Plain-language status-hint lines printed after the TOML by the human
+    /// `todoing config` output; they mirror [`ProjectConfig::status_hint`].
+    pub fn status_hint_lines(&self) -> Vec<String> {
+        let mut lines = vec!["Board order:".to_owned()];
+        for status in &self.statuses {
+            let mut entry = format!("  {} ({})", status.id, status.label);
+            if let Some(outcome) = status.outcome {
+                entry.push_str(&format!(", {outcome}"));
+            }
+            if !status.enabled {
+                entry.push_str(", disabled");
+            }
+            lines.push(entry);
+        }
+        for (name, outcome) in [
+            ("complete", TaskOutcome::Completed),
+            ("cancel", TaskOutcome::Cancelled),
+        ] {
+            match self.first_enabled_status_with_outcome(outcome) {
+                Some(id) => lines.push(format!("{name} -> {}", id.as_str())),
+                None => lines.push(format!(
+                    "{name} is unavailable: add an enabled [[statuses]] entry with outcome = \"{outcome}\" to use todoing {name}"
+                )),
+            }
+        }
+        match self.first_enabled_status_without_outcome() {
+            Some(id) => lines.push(format!("reopen -> {}", id.as_str())),
+            None => lines.push(
+                "reopen is unavailable: add an enabled [[statuses]] entry without an outcome to use todoing reopen"
+                    .to_owned(),
+            ),
+        }
+        lines
+    }
+
+    /// The single shared serialization of the config for JSON surfaces:
+    /// `todoing config --json` `data` and the API `store.info` `config` are
+    /// produced here so they can never drift.
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut value =
+            serde_json::to_value(self).expect("project config always serializes to JSON");
+        value
+            .as_object_mut()
+            .expect("project config serializes to an object")
+            .insert("status_hint".to_owned(), self.status_hint());
+        value
+    }
 }
 
 /// Cancellation policy enforced by the task repository for every entry point.
