@@ -3046,6 +3046,128 @@ fn api_args_lock_token_gets_top_level_field_guidance() {
     );
 }
 
+// 2. The acquire refusal against a live lock names the way out and the wait window.
+#[test]
+fn lock_acquire_refusal_names_recover_and_wait_window() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    assert!(run(dir.path(), &["add", "locked task"]).status.success());
+    let first = run(dir.path(), &["lock", "acquire", "1", "--json"]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    // The wave2 config carries no [locking] section: lease 300 s + grace 60 s.
+    let refused = run(dir.path(), &["lock", "acquire", "1", "--json"]);
+    assert_eq!(refused.status.code(), Some(4), "task_locked exits 4");
+    let envelope: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["error"]["code"], "task_locked");
+    assert_eq!(envelope["error"]["retryable"], true);
+    let hint = envelope["error"]["hint"].as_str().expect("error.hint");
+    assert!(
+        hint.contains("todoing lock recover 1"),
+        "hint names the exact recovery command: {hint}"
+    );
+    assert!(
+        hint.contains("360"),
+        "hint states the wait window in seconds: {hint}"
+    );
+
+    // The non-JSON path prints Hint: after Error: on stderr with the same content.
+    let plain = run(dir.path(), &["lock", "acquire", "1"]);
+    assert_eq!(plain.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    let error_at = stderr.find("Error:").expect("Error line");
+    let hint_at = stderr.find("Hint:").expect("Hint line");
+    assert!(hint_at > error_at, "Hint follows Error: {stderr}");
+    let hint = &stderr[hint_at..];
+    assert!(
+        hint.contains("todoing lock recover 1"),
+        "stderr hint names the recovery command: {stderr}"
+    );
+    assert!(
+        hint.contains("360"),
+        "stderr hint states the wait window: {stderr}"
+    );
+}
+
+// 2. The same refusal through the JSON API carries the API-phrased hint.
+#[test]
+fn api_lock_acquire_refusal_hint_names_recover_operation() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let initialized = run(root, &["init", "--json"]);
+    assert!(initialized.status.success());
+    let project_id = {
+        let response: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+        response["data"]["project_id"].as_str().unwrap().to_string()
+    };
+    let added = run(root, &["add", "api locked task", "--json"]);
+    assert!(added.status.success());
+
+    let acquire = || {
+        run_with_input_and_env(
+            root,
+            &["--json", "api"],
+            &api_request(
+                &project_id,
+                "task.lock.acquire",
+                serde_json::json!({"task_id": 1}),
+            )
+            .to_string(),
+            &[],
+        )
+    };
+    assert_api_ok(&acquire(), "task.lock.acquire");
+
+    let refused = acquire();
+    let response: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "task_locked");
+    assert_eq!(response["error"]["retryable"], true);
+    let hint = response["error"]["hint"].as_str().expect("error.hint");
+    assert!(
+        hint.contains("task.lock.recover"),
+        "API hint names the recovery operation: {hint}"
+    );
+    assert!(
+        hint.contains("360"),
+        "API hint states the wait window in seconds: {hint}"
+    );
+}
+
+// 2. The lock help documents the recovery path after lease plus grace.
+#[test]
+fn lock_help_documents_recovery_after_lease_and_grace() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+
+    let help = run(dir.path(), &["lock", "--help"]);
+    assert!(help.status.success());
+    // Clap wraps help lines; normalize whitespace before phrase matching.
+    let help = String::from_utf8_lossy(&help.stdout);
+    let help = help
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    assert!(
+        help.contains("lock recover"),
+        "lock help names the recovery command: {help}"
+    );
+    assert!(
+        help.contains("lease") && help.contains("grace"),
+        "lock help states the lease-plus-grace rule: {help}"
+    );
+    assert!(
+        help.contains("never"),
+        "lock help states that acquire never takes over a live lock: {help}"
+    );
+}
+
 #[test]
 fn api_acquire_and_init_ignore_env_lock_token() {
     let dir = tempdir().unwrap();
