@@ -59,6 +59,571 @@ struct ApiError {
     hint: Option<String>,
 }
 
+/// Normative v1 schemas embedded in the binary so a binary-only consumer can
+/// discover the operation enum and the envelope without repository files.
+const REQUEST_SCHEMA: &str = include_str!("../docs/api/v1/request.schema.json");
+const RESPONSE_SCHEMA: &str = include_str!("../docs/api/v1/response.schema.json");
+
+/// Per-operation request form and error codes, sourced from
+/// docs/api/v1/operations.md. The drift test in tests/cli.rs fails when this
+/// table and the embedded request-schema operation enum diverge.
+struct OperationDoc {
+    operation: &'static str,
+    required: &'static [&'static str],
+    optional: &'static [&'static str],
+    errors: &'static [&'static str],
+}
+
+const OPERATION_DOCS: &[OperationDoc] = &[
+    OperationDoc {
+        operation: "store.init",
+        required: &[],
+        optional: &[],
+        errors: &[
+            "config_invalid",
+            "io_error",
+            "internal_error",
+            "migration_required",
+            "store_already_initialized",
+        ],
+    },
+    OperationDoc {
+        operation: "store.info",
+        required: &[],
+        optional: &[],
+        errors: &["config_invalid", "io_error", "store_corrupt"],
+    },
+    OperationDoc {
+        operation: "store.verify",
+        required: &[],
+        optional: &["deep"],
+        errors: &["io_error", "store_corrupt"],
+    },
+    OperationDoc {
+        operation: "store.migrate",
+        required: &[],
+        optional: &["dry_run"],
+        errors: &[
+            "config_invalid",
+            "io_error",
+            "migration_conflict",
+            "store_busy",
+        ],
+    },
+    OperationDoc {
+        operation: "store.snapshot",
+        required: &["output_path"],
+        optional: &["overwrite"],
+        errors: &["io_error", "store_busy", "store_corrupt"],
+    },
+    OperationDoc {
+        operation: "store.snapshot.verify",
+        required: &["snapshot_path"],
+        optional: &["expected_sha256"],
+        errors: &["io_error", "snapshot_checksum_mismatch", "store_corrupt"],
+    },
+    OperationDoc {
+        operation: "store.snapshot.restore",
+        required: &["snapshot_path"],
+        optional: &["expected_sha256"],
+        errors: &[
+            "io_error",
+            "lock_expired",
+            "snapshot_checksum_mismatch",
+            "store_busy",
+            "task_locked",
+        ],
+    },
+    OperationDoc {
+        operation: "task.create",
+        required: &["title"],
+        optional: &["status_id", "body", "labels", "reason"],
+        errors: &["config_invalid", "invalid_status", "reason_required"],
+    },
+    OperationDoc {
+        operation: "task.list",
+        required: &[],
+        optional: &[
+            "status_id",
+            "outcome",
+            "labels",
+            "query",
+            "limit",
+            "reverse",
+            "archive_state",
+        ],
+        errors: &[],
+    },
+    OperationDoc {
+        operation: "task.get",
+        required: &["task_id"],
+        optional: &[],
+        errors: &["task_not_found"],
+    },
+    OperationDoc {
+        operation: "task.archive",
+        required: &["task_id"],
+        optional: &[],
+        errors: &[
+            "lock_expired",
+            "stale_lock",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.restore",
+        required: &["task_id"],
+        optional: &[],
+        errors: &[
+            "lock_expired",
+            "stale_lock",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.update",
+        required: &["task_id", "patch"],
+        optional: &[],
+        errors: &[
+            "lock_expired",
+            "stale_lock",
+            "task_archived",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.status.set",
+        required: &["task_id", "status_id"],
+        optional: &["reason"],
+        errors: &[
+            "invalid_status",
+            "lock_expired",
+            "reason_required",
+            "stale_lock",
+            "state_mismatch",
+            "target_status_unavailable",
+            "task_archived",
+            "task_locked",
+        ],
+    },
+    OperationDoc {
+        operation: "task.complete",
+        required: &["task_id"],
+        optional: &[],
+        errors: &[
+            "lock_expired",
+            "stale_lock",
+            "target_status_unavailable",
+            "task_locked",
+            "task_terminal",
+        ],
+    },
+    OperationDoc {
+        operation: "task.cancel",
+        required: &["task_id", "reason"],
+        optional: &[],
+        errors: &[
+            "lock_expired",
+            "reason_required",
+            "stale_lock",
+            "target_status_unavailable",
+            "task_locked",
+        ],
+    },
+    OperationDoc {
+        operation: "task.reopen",
+        required: &["task_id"],
+        optional: &["target_status_id", "reason"],
+        errors: &[
+            "lock_expired",
+            "stale_lock",
+            "target_status_unavailable",
+            "task_locked",
+        ],
+    },
+    OperationDoc {
+        operation: "task.label.add",
+        required: &["task_id", "label"],
+        optional: &[],
+        errors: &[
+            "lock_expired",
+            "stale_lock",
+            "task_archived",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.label.remove",
+        required: &["task_id", "label"],
+        optional: &[],
+        errors: &[
+            "lock_expired",
+            "stale_lock",
+            "task_archived",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.commit.add",
+        required: &["task_id", "revision"],
+        optional: &[],
+        errors: &[
+            "io_error",
+            "lock_expired",
+            "stale_lock",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.dependency.add",
+        required: &["task_id", "depends_on_task_id"],
+        optional: &[],
+        errors: &[
+            "dependency_cycle",
+            "lock_expired",
+            "stale_lock",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.dependency.remove",
+        required: &["task_id", "depends_on_task_id"],
+        optional: &[],
+        errors: &[
+            "dependency_not_found",
+            "lock_expired",
+            "stale_lock",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.dependency.list",
+        required: &["task_id"],
+        optional: &[],
+        errors: &["task_not_found"],
+    },
+    OperationDoc {
+        operation: "task.history.list",
+        required: &["task_id"],
+        optional: &["before_event_id", "limit"],
+        errors: &["task_not_found"],
+    },
+    OperationDoc {
+        operation: "task.version.list",
+        required: &["task_id"],
+        optional: &["before_version_no", "limit"],
+        errors: &["task_not_found"],
+    },
+    OperationDoc {
+        operation: "task.version.get",
+        required: &["task_id", "version_no"],
+        optional: &[],
+        errors: &["task_not_found", "version_not_found"],
+    },
+    OperationDoc {
+        operation: "task.version.compare",
+        required: &["task_id", "from_version_no", "to_version_no"],
+        optional: &[],
+        errors: &["task_not_found", "version_not_found"],
+    },
+    OperationDoc {
+        operation: "task.version.approve",
+        required: &["task_id", "version_no"],
+        optional: &[],
+        errors: &["task_not_found", "version_not_found"],
+    },
+    OperationDoc {
+        operation: "task.lock.acquire",
+        required: &["task_id"],
+        optional: &[],
+        errors: &["task_locked"],
+    },
+    OperationDoc {
+        operation: "task.lock.heartbeat",
+        required: &["task_id", "owner_id", "fencing_generation"],
+        optional: &[],
+        errors: &["lock_expired", "stale_lock", "task_not_found"],
+    },
+    OperationDoc {
+        operation: "task.lock.release",
+        required: &["task_id", "owner_id", "fencing_generation"],
+        optional: &[],
+        errors: &["lock_expired", "stale_lock", "task_not_found"],
+    },
+    OperationDoc {
+        operation: "task.lock.recover",
+        required: &["task_id"],
+        optional: &[],
+        errors: &["task_locked"],
+    },
+    OperationDoc {
+        operation: "task.external-ref.add",
+        required: &["task_id", "namespace", "value", "relation"],
+        optional: &["scope"],
+        errors: &[
+            "external_ref_conflict",
+            "lock_expired",
+            "stale_lock",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.external-ref.list",
+        required: &["task_id"],
+        optional: &["include_removed"],
+        errors: &["task_not_found"],
+    },
+    OperationDoc {
+        operation: "task.external-ref.remove",
+        required: &["task_id", "reference_id"],
+        optional: &[],
+        errors: &[
+            "external_ref_not_found",
+            "lock_expired",
+            "stale_lock",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.review.add",
+        required: &["task_id", "review_id", "version_no", "reviewer", "outcome"],
+        optional: &["comments"],
+        errors: &[
+            "lock_expired",
+            "review_id_conflict",
+            "review_version_not_found",
+            "stale_lock",
+            "task_locked",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "task.review.list",
+        required: &["task_id"],
+        optional: &["before_record_id", "limit"],
+        errors: &["task_not_found"],
+    },
+    OperationDoc {
+        operation: "task.commit.finalize",
+        required: &["task_id", "revision"],
+        optional: &[],
+        errors: &["io_error", "task_not_found", "task_terminal"],
+    },
+    OperationDoc {
+        operation: "group.create",
+        required: &["group_id", "title", "goal", "done_when"],
+        optional: &[],
+        errors: &["group_already_exists"],
+    },
+    OperationDoc {
+        operation: "group.update",
+        required: &["group_id"],
+        optional: &["title", "goal", "done_when", "reason"],
+        errors: &["group_not_found", "group_reason_required"],
+    },
+    OperationDoc {
+        operation: "group.list",
+        required: &[],
+        optional: &[],
+        errors: &[],
+    },
+    OperationDoc {
+        operation: "group.get",
+        required: &["group_id"],
+        optional: &[],
+        errors: &["group_not_found"],
+    },
+    OperationDoc {
+        operation: "group.member.add",
+        required: &["group_id", "task_id", "position"],
+        optional: &["reason"],
+        errors: &[
+            "group_member_conflict",
+            "group_not_found",
+            "group_reason_required",
+            "task_archived",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "group.member.move",
+        required: &["group_id", "task_id", "position"],
+        optional: &["reason"],
+        errors: &[
+            "group_member_not_found",
+            "group_not_found",
+            "group_reason_required",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "group.member.remove",
+        required: &["group_id", "task_id"],
+        optional: &["reason"],
+        errors: &[
+            "group_member_not_found",
+            "group_not_found",
+            "group_reason_required",
+            "task_not_found",
+        ],
+    },
+    OperationDoc {
+        operation: "group.link.add",
+        required: &["group_id", "kind", "path", "answers", "open_when"],
+        optional: &["anchor", "required", "position", "link_id", "reason"],
+        errors: &[
+            "group_link_not_found",
+            "group_not_found",
+            "group_reason_required",
+            "group_required_link_limit",
+        ],
+    },
+    OperationDoc {
+        operation: "group.link.remove",
+        required: &["group_id", "link_id"],
+        optional: &["reason"],
+        errors: &[
+            "group_link_not_found",
+            "group_not_found",
+            "group_reason_required",
+        ],
+    },
+];
+
+/// The operation enum of the embedded request schema; the single runtime
+/// source for the unknown-operation check and for `--describe`.
+fn schema_operations() -> Vec<String> {
+    let schema: Value =
+        serde_json::from_str(REQUEST_SCHEMA).expect("embedded request schema must be valid JSON");
+    schema["properties"]["operation"]["enum"]
+        .as_array()
+        .expect("embedded request schema must declare the operation enum")
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .expect("operation enum entries must be strings")
+                .to_string()
+        })
+        .collect()
+}
+
+/// Envelope field lists derived from the embedded schemas.
+fn envelope_value() -> Value {
+    let request: Value =
+        serde_json::from_str(REQUEST_SCHEMA).expect("embedded request schema must be valid JSON");
+    let response: Value =
+        serde_json::from_str(RESPONSE_SCHEMA).expect("embedded response schema must be valid JSON");
+    let required: Vec<String> = request["required"]
+        .as_array()
+        .expect("request schema must declare required fields")
+        .iter()
+        .map(|value| value.as_str().unwrap().to_string())
+        .collect();
+    let optional: Vec<String> = request["properties"]
+        .as_object()
+        .expect("request schema must declare properties")
+        .keys()
+        .filter(|key| !required.contains(key))
+        .cloned()
+        .collect();
+    json!({
+        "request_required": required,
+        "request_optional": optional,
+        "success_fields": response["oneOf"][0]["required"],
+        "error_fields": response["oneOf"][1]["required"],
+        "error_object_fields": response["oneOf"][1]["properties"]["error"]["required"],
+    })
+}
+
+fn join_list(items: &[&str]) -> String {
+    if items.is_empty() {
+        "none".into()
+    } else {
+        items.join(", ")
+    }
+}
+
+fn join_values(value: &Value) -> String {
+    let items: Vec<&str> = value
+        .as_array()
+        .expect("envelope field list must be an array")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    join_list(&items)
+}
+
+/// Print the operation catalog (`todoing api --describe`). Works without a
+/// store and emits no response envelope.
+pub fn describe(as_json: bool) {
+    let envelope = envelope_value();
+    if as_json {
+        let operations: Vec<Value> = OPERATION_DOCS
+            .iter()
+            .map(|doc| {
+                json!({
+                    "operation": doc.operation,
+                    "required": doc.required,
+                    "optional": doc.optional,
+                    "errors": doc.errors,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string(&json!({
+                "api_version": 1,
+                "docs": "docs/api/v1/operations.md",
+                "schemas": [
+                    "docs/api/v1/request.schema.json",
+                    "docs/api/v1/response.schema.json",
+                ],
+                "envelope": envelope,
+                "operations": operations,
+            }))
+            .expect("describe serialization")
+        );
+        return;
+    }
+    println!("Todoing JSON API v1 operations ({}).", OPERATION_DOCS.len());
+    println!("Contract: docs/api/v1/operations.md");
+    println!("Schemas: docs/api/v1/request.schema.json, docs/api/v1/response.schema.json");
+    println!();
+    println!(
+        "Envelope (request): required {}; optional {}; request_id is echoed unchanged in the response.",
+        join_values(&envelope["request_required"]),
+        join_values(&envelope["request_optional"]),
+    );
+    println!(
+        "Envelope (success): {}.",
+        join_values(&envelope["success_fields"])
+    );
+    println!(
+        "Envelope (error): {} with error fields {}.",
+        join_values(&envelope["error_fields"]),
+        join_values(&envelope["error_object_fields"]),
+    );
+    println!("Every operation may also fail with invalid_request (exit 2).");
+    println!();
+    for doc in OPERATION_DOCS {
+        println!("{}", doc.operation);
+        println!("  required: {}", join_list(doc.required));
+        println!("  optional: {}", join_list(doc.optional));
+        println!("  errors: {}", join_list(doc.errors));
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EmptyArgs {}
@@ -536,60 +1101,19 @@ fn execute_with_lock_fallback(
             hint: None,
         });
     }
-    const OPERATIONS: &[&str] = &[
-        "store.init",
-        "store.info",
-        "store.verify",
-        "store.migrate",
-        "store.snapshot",
-        "store.snapshot.verify",
-        "store.snapshot.restore",
-        "task.create",
-        "task.list",
-        "task.get",
-        "task.archive",
-        "task.restore",
-        "task.update",
-        "task.status.set",
-        "task.complete",
-        "task.cancel",
-        "task.reopen",
-        "task.label.add",
-        "task.label.remove",
-        "task.commit.add",
-        "task.dependency.add",
-        "task.dependency.remove",
-        "task.dependency.list",
-        "task.history.list",
-        "task.version.list",
-        "task.version.get",
-        "task.version.compare",
-        "task.version.approve",
-        "task.lock.acquire",
-        "task.lock.heartbeat",
-        "task.lock.release",
-        "task.lock.recover",
-        "task.external-ref.add",
-        "task.external-ref.list",
-        "task.external-ref.remove",
-        "task.review.add",
-        "task.review.list",
-        "task.commit.finalize",
-        "group.create",
-        "group.update",
-        "group.list",
-        "group.get",
-        "group.member.add",
-        "group.member.move",
-        "group.member.remove",
-        "group.link.add",
-        "group.link.remove",
-    ];
-    if !OPERATIONS.contains(&request.operation.as_str()) {
-        return Err(invalid(format!(
-            "Unknown operation '{}'",
-            request.operation
-        )));
+    let operations = schema_operations();
+    if !operations.contains(&request.operation) {
+        return Err(ApiError {
+            code: "invalid_request",
+            message: format!(
+                "Unknown operation '{}'. Known operations: {}",
+                request.operation,
+                operations.join(", ")
+            ),
+            retryable: false,
+            details: json!({"operations": operations}),
+            hint: None,
+        });
     }
     let project_id = ProjectId::new(request.project_id).map_err(|e| ApiError {
         code: "invalid_request",

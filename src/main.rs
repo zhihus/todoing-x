@@ -127,10 +127,22 @@ enum Commands {
     Hooks(HooksArgs),
     #[command(name = "__hook", hide = true)]
     InternalHook(InternalHookArgs),
-    #[command(about = "Process one JSON API v1 request from stdin.")]
-    Api,
+    #[command(
+        about = "Process one JSON API v1 request from stdin.",
+        after_help = "Use --describe to print every operation with its required/optional args, error codes, and the response envelope; combine it with --json for machine-readable output. Operation contract: docs/api/v1/operations.md; schemas: docs/api/v1/request.schema.json and docs/api/v1/response.schema.json."
+    )]
+    Api(ApiArgs),
     #[command(about = "Start the embedded Kanban UI on a loopback port.")]
     Ui(UiArgs),
+}
+
+#[derive(Args)]
+struct ApiArgs {
+    #[arg(
+        long,
+        help = "Print the operation catalog and exit without reading a request"
+    )]
+    describe: bool,
 }
 
 #[derive(Args)]
@@ -1195,7 +1207,13 @@ fn run_legacy(cli: Cli) {
         Some(Commands::InternalHook(args)) => {
             run_internal_hook(&args.name).unwrap_or_else(|e| fail(e))
         }
-        Some(Commands::Api) => todoing::api::run(),
+        Some(Commands::Api(args)) => {
+            if args.describe {
+                todoing::api::describe(json);
+            } else {
+                todoing::api::run();
+            }
+        }
         Some(Commands::Init(_)) => {
             fail("The init command requires the SQLite initialization path.")
         }
@@ -1748,8 +1766,12 @@ fn run_sqlite(cli: Cli) {
         );
         return;
     }
-    if matches!(&cli.command, Some(Commands::Api)) {
-        todoing::api::run();
+    if let Some(Commands::Api(args)) = &cli.command {
+        if args.describe {
+            todoing::api::describe(json_output);
+        } else {
+            todoing::api::run();
+        }
         return;
     }
     if let Some(Commands::Ui(args)) = &cli.command {
@@ -2736,7 +2758,7 @@ fn run_sqlite(cli: Cli) {
         },
         Some(Commands::InternalHook(args)) => run_internal_hook(&args.name)
             .unwrap_or_else(|error| cli_failure(json_output, "invalid_request", 2, error, false)),
-        Some(Commands::Api)
+        Some(Commands::Api(_))
         | Some(Commands::Init(_))
         | Some(Commands::Migrate(_))
         | Some(Commands::Ui(_))
@@ -2788,7 +2810,7 @@ fn run() {
     }
     let forced_sqlite = matches!(
         &cli.command,
-        Some(Commands::Api)
+        Some(Commands::Api(_))
             | Some(Commands::Init(_))
             | Some(Commands::Migrate(_))
             | Some(Commands::Complete(_))
