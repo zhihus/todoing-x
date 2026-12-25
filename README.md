@@ -149,7 +149,7 @@ For direct JSON API v1 access, `todoing api` reads one request from stdin and wr
 printf '%s\n' '{"api_version":1,"project_id":"my-project","actor_id":"agent","operation":"task.list","args":{}}' | todoing api
 ```
 
-The request and response schemas are in `docs/api/v1/`. Error codes map to stable process exit codes; diagnostics are written to stderr.
+The request and response schemas are in `docs/api/v1/`, and are also embedded in the binary: `todoing api --describe` prints every operation with its required/optional args, error codes, and the response envelope (`--describe --json` prints the structured form). The full operation contract is `docs/api/v1/operations.md`. Error codes map to stable process exit codes; diagnostics are written to stderr. An unknown operation name is rejected with `invalid_request` and the error lists the known operations.
 
 ## External integrations
 

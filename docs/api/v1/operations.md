@@ -4,6 +4,8 @@
 **Envelope schemas:** request.schema.json and response.schema.json.
 **Transport:** One JSON request read from stdin and one JSON response written to stdout by one todoing api process.
 
+**Binary-side discovery:** `todoing api --describe` prints every operation below with its required/optional args, error codes, and the response envelope (the normative schemas are embedded in the binary; `--describe --json` prints the structured form). This document remains the normative operation contract.
+
 ## 1. Common rules
 
 - Every request includes api_version, project_id, actor_id, operation, and args.
