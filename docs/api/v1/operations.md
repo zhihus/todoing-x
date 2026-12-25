@@ -55,7 +55,7 @@ Required:
 
 Optional:
 - status_id: enabled status ID; defaults to the first enabled status in configuration. An unknown or disabled status_id is rejected with `invalid_status`.
-- body: string; defaults to empty.
+- body: string; defaults to empty. Long bodies need no special API support: `body` is a JSON string in the request. The human CLI `add` command can read it from a file or stdin (`--body-file <PATH>`, `-` = stdin) and sends the content as this string; the API contract is unchanged.
 - labels: array of non-empty strings; defaults to empty.
 - reason: cancellation reason; required when status_id maps to the cancelled outcome and the cancellation policy (`require_cancel_reason`, default on) is enabled, optional otherwise. A missing, blank, or over-limit reason is rejected with `reason_required`. A non-empty reason is recorded in the `task.create` operation-history details as `{"reason": "<trimmed text>"}`.
 
@@ -112,6 +112,8 @@ Required:
 - patch: object containing one or more of title and body.
 
 Optional fields not present in patch are unchanged. Empty patch is rejected. Status, labels, commits, dependencies, and outcome are changed through their dedicated operations; cancellation is only recorded via task.cancel with a reason, never through this operation.
+
+Like `task.create`, `patch.body` is a JSON string, so long bodies need no file support at the API level. The human CLI `body` and `append` commands (the CLI surface of body replacement and body appending) can read the text from a file or stdin (`--body-file <PATH>`, `-` = stdin) and send the content as `patch.body`; the API contract is unchanged.
 
 Result: updated task and new version.
 

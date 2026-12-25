@@ -88,6 +88,9 @@ todoing status 4 in_progress
 todoing label 4 +p0
 todoing body 4 "Replace description"
 todoing append 4 "Add details"
+todoing add "Weekly report" --body-file report.md
+todoing body 4 --body-file report.md
+cat report.md | todoing append 4 --body-file -
 todoing commit 4 HEAD
 todoing complete 4
 todoing cancel 5 --reason "No longer needed"
@@ -103,6 +106,8 @@ todoing group member add g-mvp 3 --position 0 --reason "Implements the core flow
 todoing verify
 todoing snapshot .todoing/snapshots/manual.db
 ```
+
+Long bodies do not need to travel as command-line strings: `add`, `body`, and `append` accept `--body-file <PATH>`, where `-` reads stdin. The content is read as UTF-8 and used exactly as read, including any trailing newline (the legacy Markdown backend trims surrounding whitespace from bodies when reading them back, as it always has; the SQLite backend stores the content verbatim). A missing file, an unreadable file, or invalid UTF-8 fails with `io_error` (exit 5) and leaves the task unchanged. For `add`, `-b/--body` and `--body-file` are mutually exclusive; for `body` and `append`, exactly one of the positional text or `--body-file` is required. The JSON API is unaffected: it always receives the body as a JSON string.
 
 Statuses are user-configurable in `.todoing/config.toml`; `todoing status --help` derives "New status: ..." from the enabled configured statuses of the current project (the built-in `todo, in_progress, done, cancelled` list remains only as the fallback for legacy projects or unreadable configs). `add` without `-s` uses the first enabled configured status; an unknown or disabled `-s` value is rejected with `invalid_status` (exit 2), and a disallowed transition with `invalid_status_transition` (exit 4); both messages list the configured statuses. A cancellation requires a non-empty `--reason` (or API `reason`) while the policy is enabled — including when `add` targets a cancelled-outcome status directly; the reason is recorded in the task history. The policy lives in the `[policy]` section (`require_cancel_reason = true` by default, `max_cancel_reason_len = 2000`); with `require_cancel_reason = false` the cancellation reason is optional.
 
