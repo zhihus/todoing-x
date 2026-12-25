@@ -229,6 +229,50 @@ fn backward_move_with_reason_succeeds_and_increments_returns() {
 }
 
 #[test]
+fn same_status_move_does_not_increment_returns() {
+    let (_root, repository) = repository(ProjectConfig::default());
+    let task = repository
+        .create(new_task("same position"), &actor())
+        .unwrap();
+
+    // Moving into the current status is not a return: from and to share a
+    // board position, so the counter stays at 0.
+    repository
+        .set_status(task.id, StatusId::new("todo").unwrap(), None, &actor())
+        .unwrap();
+    assert_eq!(repository.returns_count(task.id).unwrap(), 0);
+
+    repository
+        .set_status(
+            task.id,
+            StatusId::new("in_progress").unwrap(),
+            None,
+            &actor(),
+        )
+        .unwrap();
+    repository
+        .set_status(
+            task.id,
+            StatusId::new("todo").unwrap(),
+            Some("rework after review"),
+            &actor(),
+        )
+        .unwrap();
+    assert_eq!(repository.returns_count(task.id).unwrap(), 1);
+
+    // Repeating a move at the same position, then a forward move, keep the
+    // counter stable at 1.
+    repository
+        .set_status(task.id, StatusId::new("todo").unwrap(), None, &actor())
+        .unwrap();
+    assert_eq!(repository.returns_count(task.id).unwrap(), 1);
+    repository
+        .set_status(task.id, StatusId::new("done").unwrap(), None, &actor())
+        .unwrap();
+    assert_eq!(repository.returns_count(task.id).unwrap(), 1);
+}
+
+#[test]
 fn complete_without_completed_outcome_status_fails_with_target_status_unavailable() {
     let config = ProjectConfig {
         statuses: vec![
@@ -256,6 +300,32 @@ fn complete_without_completed_outcome_status_fails_with_target_status_unavailabl
     assert!(
         message.contains("[[statuses]]"),
         "message must name the config entry to add: {message}"
+    );
+    assert_eq!(repository.get(task.id).unwrap().outcome, None);
+}
+
+#[test]
+fn complete_with_only_disabled_completed_status_fails_with_target_status_unavailable() {
+    let mut disabled_done = StatusDefinition::with_outcome("done", "Done", TaskOutcome::Completed);
+    disabled_done.enabled = false;
+    let config = ProjectConfig {
+        statuses: vec![
+            StatusDefinition::new("todo", "To Do"),
+            StatusDefinition::new("in_progress", "In Progress"),
+            disabled_done,
+        ],
+        transitions: vec![],
+        ..ProjectConfig::default()
+    };
+    let (_root, repository) = repository(config);
+    let task = repository
+        .create(new_task("completed only while disabled"), &actor())
+        .unwrap();
+
+    let error = repository.complete(task.id, &actor()).unwrap_err();
+    assert!(
+        matches!(error, StoreError::TargetStatusUnavailable { .. }),
+        "a disabled completed-outcome status must not resolve, got {error:?}"
     );
     assert_eq!(repository.get(task.id).unwrap().outcome, None);
 }

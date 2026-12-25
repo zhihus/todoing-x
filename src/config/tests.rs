@@ -256,3 +256,40 @@ to = "cancelled"
         Some(4)
     );
 }
+
+#[test]
+fn synonym_resolution_prefers_enabled_status_over_earlier_disabled() {
+    let mut config = sample();
+    // A disabled completed-outcome status declared before the enabled one
+    // must never win the resolution (D1: first *enabled* status).
+    let mut disabled_done = StatusDefinition::with_outcome("done", "Done", TaskOutcome::Completed);
+    disabled_done.enabled = false;
+    config.statuses.insert(0, disabled_done);
+    // Disable the sample board's own completed status so done2 is the only
+    // enabled candidate.
+    config.statuses[3].enabled = false;
+    config.statuses.push(StatusDefinition::with_outcome(
+        "done2",
+        "Done 2",
+        TaskOutcome::Completed,
+    ));
+
+    let resolved = config.first_enabled_status_with_outcome(TaskOutcome::Completed);
+    assert_eq!(
+        resolved.map(|id| id.as_str().to_owned()).as_deref(),
+        Some("done2")
+    );
+}
+
+#[test]
+fn synonym_resolution_yields_none_when_outcome_exists_only_in_disabled_status() {
+    let mut config = sample();
+    // The sample board's only completed-outcome status, disabled: the
+    // resolution must yield None (the operation layer then refuses with
+    // target_status_unavailable).
+    config.statuses[2].enabled = false;
+    assert_eq!(
+        config.first_enabled_status_with_outcome(TaskOutcome::Completed),
+        None
+    );
+}
