@@ -1158,6 +1158,315 @@ fn body_append_and_label_operations_persist() {
     assert!(!text.contains("line one"));
 }
 
+fn long_quoted_body() -> String {
+    let unit = "quote \" body\n";
+    let mut body = unit.repeat(3714 / unit.len());
+    body.push_str(&unit[..3714 % unit.len()]);
+    assert_eq!(body.chars().count(), 3714);
+    body
+}
+
+#[test]
+fn add_body_file_stores_long_multiline_body_verbatim() {
+    let dir = tempdir().unwrap();
+    let body = long_quoted_body();
+    let file = dir.path().join("body.txt");
+    fs::write(&file, &body).unwrap();
+
+    let added = run(
+        dir.path(),
+        &["add", "Long body", "--body-file", file.to_str().unwrap()],
+    );
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+
+    let shown = run(dir.path(), &["see", "1", "--json"]);
+    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(task["body"], body);
+}
+
+#[test]
+fn body_and_append_accept_body_file_with_multiline_quoted_text() {
+    let dir = tempdir().unwrap();
+    assert!(
+        run(dir.path(), &["add", "mutable", "-b", "initial"])
+            .status
+            .success()
+    );
+    let first = dir.path().join("first.txt");
+    fs::write(&first, "line \"one\"\nline 'two'\n").unwrap();
+    let second = dir.path().join("second.txt");
+    fs::write(&second, "appended \"block\"\n").unwrap();
+
+    let replaced = run(
+        dir.path(),
+        &["body", "1", "--body-file", first.to_str().unwrap()],
+    );
+    assert!(
+        replaced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replaced.stderr)
+    );
+    let appended = run(
+        dir.path(),
+        &["append", "1", "--body-file", second.to_str().unwrap()],
+    );
+    assert!(
+        appended.status.success(),
+        "{}",
+        String::from_utf8_lossy(&appended.stderr)
+    );
+
+    let shown = run(dir.path(), &["see", "1", "--json"]);
+    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(
+        task["body"],
+        "line \"one\"\nline 'two'\n\nappended \"block\"\n"
+    );
+}
+
+#[test]
+fn body_file_dash_reads_stdin_for_add_body_and_append() {
+    let dir = tempdir().unwrap();
+    let added = run_with_input(
+        dir.path(),
+        &["add", "Stdin body", "--body-file", "-"],
+        "stdin \"line\"\nsecond\n",
+    );
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let shown = run(dir.path(), &["see", "1", "--json"]);
+    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(task["body"], "stdin \"line\"\nsecond\n");
+
+    let replaced = run_with_input(
+        dir.path(),
+        &["body", "1", "--body-file", "-"],
+        "replaced via stdin\n",
+    );
+    assert!(
+        replaced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replaced.stderr)
+    );
+    let appended = run_with_input(
+        dir.path(),
+        &["append", "1", "--body-file", "-"],
+        "appended via stdin\n",
+    );
+    assert!(
+        appended.status.success(),
+        "{}",
+        String::from_utf8_lossy(&appended.stderr)
+    );
+    let shown = run(dir.path(), &["see", "1", "--json"]);
+    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(task["body"], "replaced via stdin\n\nappended via stdin\n");
+}
+
+#[test]
+fn positional_body_text_still_works_alongside_body_file_option() {
+    let dir = tempdir().unwrap();
+    assert!(
+        run(dir.path(), &["add", "positional", "-b", "from flag"])
+            .status
+            .success()
+    );
+    assert!(
+        run(dir.path(), &["body", "1", "plain text"]).status.success()
+    );
+    assert!(run(dir.path(), &["append", "1", "more"]).status.success());
+    let shown = run(dir.path(), &["see", "1", "--json"]);
+    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(task["body"], "plain text\n\nmore");
+}
+
+#[test]
+fn body_source_conflicts_and_missing_input_are_rejected_without_changes() {
+    let dir = tempdir().unwrap();
+    assert!(
+        run(dir.path(), &["add", "guard", "-b", "keep"])
+            .status
+            .success()
+    );
+    let file = dir.path().join("body.txt");
+    fs::write(&file, "new body\n").unwrap();
+
+    // Positional TEXT plus --body-file is rejected.
+    let both = run(
+        dir.path(),
+        &[
+            "body",
+            "1",
+            "text",
+            "--body-file",
+            file.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        both.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&both.stderr)
+    );
+
+    // -b plus --body-file is rejected.
+    let add_both = run(
+        dir.path(),
+        &[
+            "add",
+            "other",
+            "-b",
+            "x",
+            "--body-file",
+            file.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        add_both.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&add_both.stderr)
+    );
+
+    // body/append require exactly one source.
+    let none = run(dir.path(), &["body", "1"]);
+    assert_eq!(
+        none.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&none.stderr)
+    );
+    let none_append = run(dir.path(), &["append", "1"]);
+    assert_eq!(
+        none_append.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&none_append.stderr)
+    );
+
+    // A missing file is rejected with an io error.
+    let missing = run(
+        dir.path(),
+        &[
+            "body",
+            "1",
+            "--body-file",
+            dir.path().join("nope.txt").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        missing.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+
+    // Invalid UTF-8 is rejected with an io error.
+    let invalid = dir.path().join("invalid.bin");
+    fs::write(&invalid, [0xff_u8, 0xfe, 0x00, 0x80]).unwrap();
+    let bad = run(
+        dir.path(),
+        &["body", "1", "--body-file", invalid.to_str().unwrap()],
+    );
+    assert_eq!(
+        bad.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+
+    // add with a missing --body-file creates nothing.
+    let add_missing = run(
+        dir.path(),
+        &[
+            "add",
+            "never",
+            "--body-file",
+            dir.path().join("nope.txt").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        add_missing.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&add_missing.stderr)
+    );
+
+    let shown = run(dir.path(), &["see", "1", "--json"]);
+    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(task["body"], "keep");
+    let listed = run(dir.path(), &["ls", "--json"]);
+    let tasks: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(tasks.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn sqlite_mode_body_file_options_store_verbatim_bodies() {
+    let dir = tempdir().unwrap();
+    let initialized = run(dir.path(), &["init", "--json"]);
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+    let file = dir.path().join("body.txt");
+    fs::write(&file, "sqlite \"body\"\nline two\n").unwrap();
+
+    let added = run(
+        dir.path(),
+        &[
+            "add",
+            "Sqlite body",
+            "--body-file",
+            file.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let added: Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert_eq!(added["data"]["body"], "sqlite \"body\"\nline two\n");
+
+    let replaced = run_with_input(
+        dir.path(),
+        &["body", "1", "--body-file", "-", "--json"],
+        "replaced \"via stdin\"\n",
+    );
+    assert!(
+        replaced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replaced.stderr)
+    );
+    let replaced: Value = serde_json::from_slice(&replaced.stdout).unwrap();
+    assert_eq!(replaced["data"]["body"], "replaced \"via stdin\"\n");
+
+    let appended = run_with_input(
+        dir.path(),
+        &["append", "1", "--body-file", "-", "--json"],
+        "appended \"via stdin\"\n",
+    );
+    assert!(
+        appended.status.success(),
+        "{}",
+        String::from_utf8_lossy(&appended.stderr)
+    );
+    let appended: Value = serde_json::from_slice(&appended.stdout).unwrap();
+    assert_eq!(
+        appended["data"]["body"],
+        "replaced \"via stdin\"\n\nappended \"via stdin\"\n"
+    );
+}
+
 #[test]
 fn delete_is_rejected_and_preserves_all_tasks_commit_metadata() {
     let dir = tempdir().unwrap();
