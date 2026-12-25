@@ -14,3 +14,6 @@ temp/
 /.manifest/
 /ui/tsconfig.tsbuildinfo
 /.zcode/
+
+# Local demo screenshots
+/demo-*.png
