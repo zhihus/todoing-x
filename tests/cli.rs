@@ -667,7 +667,7 @@ fn init_creates_a_new_store_and_refuses_reinitialization() {
             .unwrap()
             .starts_with("p-")
     );
-    assert_eq!(response["data"]["schema_version"], 3);
+    assert_eq!(response["data"]["schema_version"], 4);
     assert!(dir.path().join(".todoing/todoing.db").is_file());
     assert!(dir.path().join(".todoing/config.toml").is_file());
 
@@ -724,7 +724,7 @@ fn json_api_store_init_creates_a_project_store() {
     let response: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(response["request_id"], "bootstrap-1");
     assert_eq!(response["data"]["project_id"], "api-project");
-    assert_eq!(response["data"]["schema_version"], 3);
+    assert_eq!(response["data"]["schema_version"], 4);
 
     let info = serde_json::json!({
         "api_version": 1,
@@ -874,7 +874,7 @@ fn help_preserves_original_command_surface_and_adds_only_commit_extension() {
     let help = String::from_utf8_lossy(&output.stdout);
     for command in [
         "add", "ls", "see", "edit", "body", "append", "status", "label", "delete", "reindex",
-        "version", "commit",
+        "version", "commit", "group",
     ] {
         assert!(
             help.lines()
@@ -888,6 +888,31 @@ fn help_preserves_original_command_surface_and_adds_only_commit_extension() {
             .any(|line| line.trim_start().starts_with("search "))
     );
     assert!(help.contains("--json"));
+}
+
+#[test]
+fn group_help_lists_every_group_subcommand() {
+    let dir = tempdir().unwrap();
+    let cases: [(&[&str], &[&str]); 3] = [
+        (
+            &["group", "--help"],
+            &["add", "ls", "show", "set", "member", "link"],
+        ),
+        (&["group", "member", "--help"], &["add", "mv", "rm"]),
+        (&["group", "link", "--help"], &["add", "ls", "rm"]),
+    ];
+    for (args, expected) in cases {
+        let output = run(dir.path(), args);
+        assert!(output.status.success(), "{args:?} failed");
+        let help = String::from_utf8_lossy(&output.stdout);
+        for command in expected {
+            assert!(
+                help.lines()
+                    .any(|line| line.trim_start().starts_with(command)),
+                "missing {command} in {args:?} help: {help}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -2744,4 +2769,765 @@ fn api_acquire_and_init_ignore_env_lock_token() {
         &[("TODOING_LOCK_TOKEN", token.as_str())],
     );
     assert_api_ok(&init, "store.init with env token set");
+}
+
+fn sqlite_project_dir() -> tempfile::TempDir {
+    let dir = tempdir().unwrap();
+    let initialized = run(dir.path(), &["init", "--json"]);
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+    dir
+}
+
+fn run_json(root: &Path, args: &[&str]) -> (i32, Value, String) {
+    let output = run(root, args);
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "expected JSON from todoing {:?}: {error}: {}",
+            args,
+            String::from_utf8_lossy(&output.stdout)
+        )
+    });
+    (
+        output.status.code().unwrap_or(-1),
+        json,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn group_cli_create_list_show_and_set_round_trip() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+
+    let created = run_json(
+        root,
+        &[
+            "group",
+            "add",
+            "--id",
+            "g-1",
+            "Migrations",
+            "--goal",
+            "Move schema to v4",
+            "--done-when",
+            "All migrations applied",
+            "--json",
+        ],
+    );
+    assert_eq!(created.0, 0, "{}", created.2);
+    assert_eq!(created.1["ok"], true);
+    assert_eq!(created.1["data"]["id"], "g-1");
+    assert_eq!(created.1["data"]["title"], "Migrations");
+    assert_eq!(created.1["data"]["state"]["status"], "empty");
+
+    let duplicate = run_json(
+        root,
+        &[
+            "group",
+            "add",
+            "--id",
+            "g-1",
+            "Again",
+            "--goal",
+            "g",
+            "--done-when",
+            "d",
+            "--json",
+        ],
+    );
+    assert_eq!(duplicate.0, 4);
+    assert_eq!(duplicate.1["ok"], false);
+    assert_eq!(duplicate.1["error"]["code"], "group_already_exists");
+    assert!(
+        duplicate.2.contains("group ls"),
+        "duplicate hint missing: {}",
+        duplicate.2
+    );
+
+    let listed = run_json(root, &["group", "ls", "--json"]);
+    assert_eq!(listed.0, 0, "{}", listed.2);
+    assert_eq!(listed.1["data"].as_array().unwrap().len(), 1);
+    assert_eq!(listed.1["data"][0]["id"], "g-1");
+
+    let human = run(root, &["group", "ls"]);
+    assert!(human.status.success());
+    assert!(String::from_utf8_lossy(&human.stdout).contains("g-1"));
+
+    let shown = run_json(root, &["group", "show", "g-1", "--json"]);
+    assert_eq!(shown.0, 0, "{}", shown.2);
+    assert_eq!(shown.1["data"]["goal"], "Move schema to v4");
+
+    let missing = run_json(root, &["group", "show", "g-none", "--json"]);
+    assert_eq!(missing.0, 3);
+    assert_eq!(missing.1["error"]["code"], "group_not_found");
+
+    let updated = run_json(
+        root,
+        &[
+            "group", "set", "g-1", "--title", "Renamed", "--reason", "rename", "--json",
+        ],
+    );
+    assert_eq!(updated.0, 0, "{}", updated.2);
+    assert_eq!(updated.1["data"]["title"], "Renamed");
+
+    let blank_reason = run_json(
+        root,
+        &[
+            "group", "set", "g-1", "--title", "X", "--reason", "", "--json",
+        ],
+    );
+    assert_eq!(blank_reason.0, 2);
+    assert_eq!(blank_reason.1["error"]["code"], "group_reason_required");
+
+    let missing_set = run_json(root, &["group", "set", "g-none", "--reason", "r", "--json"]);
+    assert_eq!(missing_set.0, 3);
+    assert_eq!(missing_set.1["error"]["code"], "group_not_found");
+}
+
+#[test]
+fn group_member_cli_tracks_positions_and_error_codes() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    assert!(run(root, &["add", "beta", "--json"]).status.success());
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Crew",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+
+    let no_reason = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-1",
+            "1",
+            "--position",
+            "0",
+            "--json",
+        ],
+    );
+    assert_eq!(no_reason.0, 2);
+    assert_eq!(no_reason.1["error"]["code"], "group_reason_required");
+    let unchanged = run_json(root, &["group", "show", "g-1", "--json"]);
+    assert_eq!(unchanged.1["data"]["state"]["total"], 0);
+
+    let added = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-1",
+            "1",
+            "--position",
+            "0",
+            "--reason",
+            "first",
+            "--json",
+        ],
+    );
+    assert_eq!(added.0, 0, "{}", added.2);
+    assert_eq!(
+        added.1["data"]["group"]["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(added.1["data"]["no_op"], false);
+
+    let again = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-1",
+            "1",
+            "--position",
+            "0",
+            "--reason",
+            "again",
+            "--json",
+        ],
+    );
+    assert_eq!(again.0, 0, "{}", again.2);
+    assert_eq!(again.1["data"]["no_op"], true);
+
+    let shifted = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-1",
+            "2",
+            "--position",
+            "0",
+            "--reason",
+            "second",
+            "--json",
+        ],
+    );
+    assert_eq!(shifted.0, 0, "{}", shifted.2);
+    let members = shifted.1["data"]["group"]["members"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(members[0]["task_id"], 2);
+    assert_eq!(members[1]["task_id"], 1);
+
+    let moved = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-1",
+            "1",
+            "--position",
+            "0",
+            "--reason",
+            "swap",
+            "--json",
+        ],
+    );
+    assert_eq!(moved.0, 0, "{}", moved.2);
+    assert_eq!(moved.1["data"]["members"][0]["task_id"], 1);
+
+    let unknown_task = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-1",
+            "9",
+            "--position",
+            "0",
+            "--reason",
+            "r",
+            "--json",
+        ],
+    );
+    assert_eq!(unknown_task.0, 3);
+    assert_eq!(unknown_task.1["error"]["code"], "task_not_found");
+
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-2",
+                "Other",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+    let conflict = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-2",
+            "1",
+            "--position",
+            "0",
+            "--reason",
+            "steal",
+            "--json",
+        ],
+    );
+    assert_eq!(conflict.0, 4);
+    assert_eq!(conflict.1["error"]["code"], "group_member_conflict");
+
+    let missing_member = run_json(
+        root,
+        &[
+            "group", "member", "rm", "g-1", "9", "--reason", "r", "--json",
+        ],
+    );
+    assert_eq!(missing_member.0, 3);
+    assert_eq!(missing_member.1["error"]["code"], "group_member_not_found");
+
+    let removed = run_json(
+        root,
+        &[
+            "group", "member", "rm", "g-1", "1", "--reason", "dropped", "--json",
+        ],
+    );
+    assert_eq!(removed.0, 0, "{}", removed.2);
+    assert_eq!(removed.1["data"]["members"].as_array().unwrap().len(), 1);
+
+    assert!(run(root, &["archive", "2", "--json"]).status.success());
+    let archived_member = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-2",
+            "2",
+            "--position",
+            "0",
+            "--reason",
+            "r",
+            "--json",
+        ],
+    );
+    assert_eq!(archived_member.0, 4);
+    assert_eq!(archived_member.1["error"]["code"], "task_archived");
+}
+
+#[test]
+fn group_link_cli_enforces_reason_and_required_limit() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Launch",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+
+    let blank = run_json(
+        root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--kind",
+            "document",
+            "--path",
+            "docs/a.md",
+            "--answers",
+            "approved",
+            "--open-when",
+            "schema frozen",
+            "--reason",
+            "",
+            "--json",
+        ],
+    );
+    assert_eq!(blank.0, 2);
+    assert_eq!(blank.1["error"]["code"], "group_reason_required");
+
+    let added = run_json(
+        root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--kind",
+            "document",
+            "--path",
+            "docs/a.md",
+            "--answers",
+            "approved",
+            "--open-when",
+            "schema frozen",
+            "--reason",
+            "attach",
+            "--json",
+        ],
+    );
+    assert_eq!(added.0, 0, "{}", added.2);
+    let links = added.1["data"]["links"].as_array().unwrap().clone();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["kind"], "document");
+    assert!(links[0]["id"].as_str().unwrap().starts_with("l-"));
+    let link_id = links[0]["id"].as_str().unwrap().to_owned();
+
+    let listed = run_json(root, &["group", "link", "ls", "g-1", "--json"]);
+    assert_eq!(listed.0, 0, "{}", listed.2);
+    assert_eq!(listed.1["data"].as_array().unwrap().len(), 1);
+    let human = run(root, &["group", "link", "ls", "g-1"]);
+    assert!(String::from_utf8_lossy(&human.stdout).contains("docs/a.md"));
+
+    for index in 0..2 {
+        let required = run_json(
+            root,
+            &[
+                "group",
+                "link",
+                "add",
+                "g-1",
+                "--kind",
+                "specification",
+                "--path",
+                &format!("docs/spec{index}.md"),
+                "--answers",
+                "open",
+                "--open-when",
+                "ready",
+                "--required",
+                "--reason",
+                "required",
+                "--json",
+            ],
+        );
+        assert_eq!(required.0, 0, "{}", required.2);
+    }
+    let overflow = run_json(
+        root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--kind",
+            "url",
+            "--path",
+            "https://example.invalid",
+            "--answers",
+            "open",
+            "--open-when",
+            "ready",
+            "--required",
+            "--reason",
+            "required",
+            "--json",
+        ],
+    );
+    assert_eq!(overflow.0, 4);
+    assert_eq!(overflow.1["error"]["code"], "group_required_link_limit");
+
+    let removed = run_json(
+        root,
+        &[
+            "group", "link", "rm", "g-1", &link_id, "--reason", "obsolete", "--json",
+        ],
+    );
+    assert_eq!(removed.0, 0, "{}", removed.2);
+    assert_eq!(removed.1["data"]["links"].as_array().unwrap().len(), 2);
+
+    let missing = run_json(
+        root,
+        &[
+            "group",
+            "link",
+            "rm",
+            "g-1",
+            "l-deadbeef",
+            "--reason",
+            "r",
+            "--json",
+        ],
+    );
+    assert_eq!(missing.0, 3);
+    assert_eq!(missing.1["error"]["code"], "group_link_not_found");
+
+    let missing_group = run_json(root, &["group", "link", "ls", "g-none", "--json"]);
+    assert_eq!(missing_group.0, 3);
+    assert_eq!(missing_group.1["error"]["code"], "group_not_found");
+}
+
+#[test]
+fn group_link_cli_promotes_an_existing_link_by_id() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Launch",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+
+    let created = run_json(
+        root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--link-id",
+            "l-opt",
+            "--kind",
+            "document",
+            "--path",
+            "docs/a.md",
+            "--answers",
+            "approved",
+            "--open-when",
+            "ready",
+            "--reason",
+            "attach",
+            "--json",
+        ],
+    );
+    assert_eq!(created.0, 0, "{}", created.2);
+    let links = created.1["data"]["links"].as_array().unwrap().clone();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["id"], "l-opt");
+    assert_eq!(links[0]["required"], false);
+
+    let promoted = run_json(
+        root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--link-id",
+            "l-opt",
+            "--kind",
+            "document",
+            "--path",
+            "docs/a.md",
+            "--answers",
+            "approved",
+            "--open-when",
+            "ready",
+            "--required",
+            "--position",
+            "0",
+            "--reason",
+            "promote",
+            "--json",
+        ],
+    );
+    assert_eq!(promoted.0, 0, "{}", promoted.2);
+    let links = promoted.1["data"]["links"].as_array().unwrap().clone();
+    assert_eq!(
+        links.len(),
+        1,
+        "promotion must update in place: {}",
+        promoted.1
+    );
+    assert_eq!(links[0]["id"], "l-opt");
+    assert_eq!(links[0]["required"], true);
+}
+
+#[test]
+fn group_commands_refuse_legacy_backend_without_creating_files() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let tasks = root.join(".todoing").join("tasks");
+    fs::create_dir_all(&tasks).unwrap();
+    fs::write(tasks.join("1.md"), "legacy task").unwrap();
+
+    for args in [
+        vec!["group", "ls"],
+        vec![
+            "group",
+            "add",
+            "--id",
+            "g-1",
+            "T",
+            "--goal",
+            "g",
+            "--done-when",
+            "d",
+        ],
+    ] {
+        let output = run(root, &args);
+        assert!(!output.status.success(), "{args:?} must fail");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("SQLite"),
+            "{args:?} must name the SQLite backend: {stderr}"
+        );
+        assert!(
+            !root.join(".todoing").join("todoing.db").exists(),
+            "{args:?} must not create a database"
+        );
+    }
+    assert!(tasks.join("1.md").exists());
+}
+
+#[test]
+fn ls_json_reports_groups_beside_data_and_filters_select_them() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    assert!(run(root, &["add", "beta", "--json"]).status.success());
+
+    let plain = run_json(root, &["ls", "--json"]);
+    assert_eq!(plain.0, 0, "{}", plain.2);
+    assert_eq!(plain.1["api_version"], 1);
+    assert_eq!(plain.1["ok"], true);
+    assert!(
+        plain.1.get("groups").is_none(),
+        "no groups must mean no groups property: {}",
+        plain.1
+    );
+    assert_eq!(plain.1["data"].as_array().unwrap().len(), 2);
+    assert!(plain.1["data"][0].get("group_id").is_some());
+
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Crew",
+                "--goal",
+                "ship",
+                "--done-when",
+                "done",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+    // A goal is visible before its first member joins: the unfiltered
+    // listing reports every group (Q5).
+    let empty = run_json(root, &["ls", "--json"]);
+    assert_eq!(empty.0, 0, "{}", empty.2);
+    let empty_groups = empty.1["groups"].as_array().unwrap().clone();
+    assert_eq!(empty_groups.len(), 1, "{}", empty.1);
+    assert_eq!(empty_groups[0]["id"], "g-1");
+    assert!(empty_groups[0]["members"].as_array().unwrap().is_empty());
+    assert_eq!(empty_groups[0]["state"]["status"], "empty");
+
+    for (task_id, reason) in [("1", "first"), ("2", "second")] {
+        assert!(
+            run(
+                root,
+                &[
+                    "group",
+                    "member",
+                    "add",
+                    "g-1",
+                    task_id,
+                    "--position",
+                    "0",
+                    "--reason",
+                    reason,
+                    "--json"
+                ]
+            )
+            .status
+            .success()
+        );
+    }
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "link",
+                "add",
+                "g-1",
+                "--kind",
+                "document",
+                "--path",
+                "docs/a.md",
+                "--answers",
+                "approved",
+                "--open-when",
+                "ready",
+                "--reason",
+                "attach",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+
+    let with_groups = run_json(root, &["ls", "--json"]);
+    assert_eq!(with_groups.0, 0, "{}", with_groups.2);
+    assert_eq!(with_groups.1["data"].as_array().unwrap().len(), 2);
+    let groups = with_groups.1["groups"].as_array().unwrap().clone();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["id"], "g-1");
+    assert_eq!(groups[0]["goal"], "ship");
+    assert_eq!(groups[0]["done_when"], "done");
+    let members = groups[0]["members"].as_array().unwrap().clone();
+    assert_eq!(members.len(), 2);
+    assert!(members.iter().all(|member| member["reason"].is_string()));
+    assert_eq!(groups[0]["links"][0]["path"], "docs/a.md");
+
+    let filtered = run_json(root, &["ls", "-q", "beta", "--json"]);
+    assert_eq!(filtered.0, 0, "{}", filtered.2);
+    assert_eq!(filtered.1["data"].as_array().unwrap().len(), 1);
+    let groups = filtered.1["groups"].as_array().unwrap().clone();
+    assert_eq!(
+        groups.len(),
+        1,
+        "a matching member selects the whole group: {}",
+        filtered.1
+    );
+    assert_eq!(
+        groups[0]["members"].as_array().unwrap().len(),
+        2,
+        "selection must never trim the member list"
+    );
+
+    let unmatched = run_json(root, &["ls", "-q", "gamma", "--json"]);
+    assert_eq!(unmatched.0, 0, "{}", unmatched.2);
+    assert_eq!(unmatched.1["data"].as_array().unwrap().len(), 0);
+    assert!(unmatched.1.get("groups").is_none());
+
+    let limited = run_json(root, &["ls", "--limit", "1", "--json"]);
+    assert_eq!(limited.1["data"].as_array().unwrap().len(), 1);
+    assert_eq!(limited.1["groups"].as_array().unwrap().len(), 1);
+
+    let human = run(root, &["ls"]);
+    assert!(human.status.success());
+    let human_output = String::from_utf8_lossy(&human.stdout);
+    let lines: Vec<_> = human_output.lines().collect();
+    assert_eq!(lines.len(), 2, "human ls stays task-only: {}", lines.len());
 }
