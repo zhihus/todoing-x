@@ -1484,6 +1484,25 @@ fn format_sqlite_see(task: &SqliteTask, returns: u64) -> String {
     }
 }
 
+/// Task value shared by `see` and the action commands (`complete`, `cancel`,
+/// `reopen`, `status`): the serialized task with the derived `returns`
+/// integer attached, so every `--json` task projection carries the same
+/// field. Returns the count alongside for the human `see` line.
+fn cli_task_value(
+    repository: &TaskRepository,
+    task: &SqliteTask,
+    json_output: bool,
+) -> (serde_json::Value, u64) {
+    let returns = repository
+        .returns_count(task.id)
+        .unwrap_or_else(|error| fail_store(json_output, error));
+    let mut data = serde_json::to_value(task).expect("task serializes as an object");
+    data.as_object_mut()
+        .expect("task serializes as an object")
+        .insert("returns".to_owned(), serde_json::json!(returns));
+    (data, returns)
+}
+
 fn parse_edited_task(source: &str, original: &SqliteTask, json_output: bool) -> SqliteTask {
     let rest = source.strip_prefix("---\n").unwrap_or_else(|| {
         cli_failure(
@@ -1834,13 +1853,7 @@ fn run_sqlite(cli: Cli) {
             let task = repository
                 .get(task_id)
                 .unwrap_or_else(|error| fail_store(json_output, error));
-            let returns = repository
-                .returns_count(task_id)
-                .unwrap_or_else(|error| fail_store(json_output, error));
-            let mut data = serde_json::to_value(&task).unwrap();
-            data.as_object_mut()
-                .expect("task serializes as an object")
-                .insert("returns".to_owned(), serde_json::json!(returns));
+            let (data, returns) = cli_task_value(&repository, &task, json_output);
             cli_success(json_output, data, format_sqlite_see(&task, returns));
         }
         Some(Commands::Edit(args)) => {
@@ -1944,7 +1957,7 @@ fn run_sqlite(cli: Cli) {
                 .unwrap_or_else(|error| fail_store_for_task(json_output, task_id, error));
             cli_success(
                 json_output,
-                serde_json::to_value(&updated).unwrap(),
+                cli_task_value(&repository, &updated, json_output).0,
                 format!("(#{}) status -> {}", updated.id, updated.status_id),
             );
         }
@@ -2095,7 +2108,7 @@ fn run_sqlite(cli: Cli) {
                 .unwrap_or_else(|error| fail_store_for_task(json_output, task_id, error));
             cli_success(
                 json_output,
-                serde_json::to_value(&task).unwrap(),
+                cli_task_value(&repository, &task, json_output).0,
                 format!("(#{}) completed.", task.id),
             );
         }
@@ -2108,7 +2121,7 @@ fn run_sqlite(cli: Cli) {
                 .unwrap_or_else(|error| fail_store_for_task(json_output, task_id, error));
             cli_success(
                 json_output,
-                serde_json::to_value(&task).unwrap(),
+                cli_task_value(&repository, &task, json_output).0,
                 format!("(#{}) cancelled; task retained.", task.id),
             );
         }
@@ -2127,7 +2140,7 @@ fn run_sqlite(cli: Cli) {
                 .unwrap_or_else(|error| fail_store_for_task(json_output, task_id, error));
             cli_success(
                 json_output,
-                serde_json::to_value(&task).unwrap(),
+                cli_task_value(&repository, &task, json_output).0,
                 format!("(#{}) reopened.", task.id),
             );
         }

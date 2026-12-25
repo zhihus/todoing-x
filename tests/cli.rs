@@ -3837,3 +3837,51 @@ fn see_json_carries_returns_and_frontmatter_line_only_when_positive() {
         "positive count prints the line: {human}"
     );
 }
+
+// 1.4.6 Action commands carry returns on the task in data, matching see --json.
+#[test]
+fn action_json_responses_carry_returns() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    assert!(run(dir.path(), &["add", "action task"]).status.success());
+
+    let completed = run_json(dir.path(), &["complete", "1", "--json"]);
+    assert_eq!(completed.0, 0, "{}", completed.2);
+    assert_eq!(
+        completed.1["data"]["returns"], 0,
+        "complete carries returns as an integer"
+    );
+
+    // done -> todo is a backward move, so the reopen already counts 1.
+    let reopened = run_json(
+        dir.path(),
+        &["reopen", "1", "--reason", "needed again", "--json"],
+    );
+    assert_eq!(reopened.0, 0, "{}", reopened.2);
+    assert_eq!(reopened.1["data"]["returns"], 1);
+
+    let forward = run_json(dir.path(), &["status", "1", "in_progress", "--json"]);
+    assert_eq!(forward.0, 0, "{}", forward.2);
+    assert_eq!(forward.1["data"]["returns"], 1);
+
+    let backward = run_json(
+        dir.path(),
+        &["status", "1", "todo", "--reason", "grooming", "--json"],
+    );
+    assert_eq!(backward.0, 0, "{}", backward.2);
+    assert_eq!(backward.1["data"]["returns"], 2);
+
+    let cancelled = run_json(
+        dir.path(),
+        &["cancel", "1", "--reason", "dropped", "--json"],
+    );
+    assert_eq!(cancelled.0, 0, "{}", cancelled.2);
+    assert_eq!(cancelled.1["data"]["returns"], 2);
+
+    let shown = run_json(dir.path(), &["see", "1", "--json"]);
+    assert_eq!(shown.0, 0, "{}", shown.2);
+    assert_eq!(
+        shown.1["data"]["returns"], 2,
+        "see agrees with the action responses"
+    );
+}
