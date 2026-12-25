@@ -32,9 +32,11 @@ cargo test
   is a stable contract for scripts that compare versions with dotted-numeric parsing; it never
   carries a commit. `todoing version --json` returns the API v1 envelope whose `data` holds both
   `version` and `commit` (`null` when the build commit is unknown).
-- Releases are marked with annotated Git tags (`v2.0.3`, `v2.1.0`, `v2.2.0`, ...) placed at the
-  commit that bumped the version in `Cargo.toml`. To verify a binary, compare the commit reported
-  by `todoing --version` with `git tag --contains <sha>` or the release tag you expect.
+- Every released version is marked with an annotated Git tag: `v1.1.0`, `v1.2.0`, `v1.3.0`,
+  `v2.0.0`-`v2.0.4`, `v2.1.0`, `v2.2.0`. A tag marks the release commit; `v2.2.0` points at the
+  commit that also ships this provenance output. To verify a binary, check that the commit
+  reported by `todoing --version` is the tagged commit or one of its descendants, for example
+  `git merge-base --is-ancestor v2.2.0 <sha>`.
 
 ## Initialize a new project
 

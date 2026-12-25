@@ -38,8 +38,10 @@ implementation.
       `version` / `version --json` output shapes, the unknown-commit fallback, and the annotated
       release tags.
 - [x] 4.2 Annotated tags `v2.0.3` (613e563) and `v2.1.0` (1e18150) created at their
-      version-bump commits; `v2.2.0` created at the final commit of this change. Verified with
-      `git tag -n`. No push.
+      version-bump commits; `v2.2.0` created at the final commit of this change. Acceptance
+      (2026-12-25) backfilled the remaining released bumps: `v1.2.0` (126e56b), `v1.3.0`
+      (2bcee91), `v2.0.0` (5014150), `v2.0.1` (bf33142), `v2.0.2` (b5f4833), `v2.0.4`
+      (a04d27f). Verified with `git tag -n`. No push.
 
 ## 5. Verification
 

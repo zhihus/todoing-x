@@ -46,5 +46,7 @@ The `task.commit.finalize` behavior itself was triaged on 2026-12-24 and works
 - Accepted: plain `todoing version` stdout stays the bare semver (hard compatibility rule).
 - Accepted: unknown commit degrades to omission in `--version` and `null` in JSON, never an
   error or panic.
-- Preliminary: tag set limited to 2.0.3 / 2.1.0 / 2.2.0 as instructed; older 2.0.x bumps and
-  1.x tags are not backfilled.
+- Final (acceptance, 2026-12-25): every version-bump commit is tagged. The original set
+  (`v2.0.3`, `v2.1.0`, `v2.2.0`) was extended with `v1.2.0`, `v1.3.0`, `v2.0.0`, `v2.0.1`,
+  `v2.0.2`, and `v2.0.4`, because the task body names the missing `v1.3.0` tag and the Why
+  section lists the 2.0.4 bump among the untagged releases.
