@@ -4,6 +4,7 @@ use crate::domain::{ProjectId, TaskId};
 use crate::storage::TaskRepository;
 use rusqlite::Connection;
 use sha2::Digest;
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
 fn project_id() -> ProjectId {
@@ -93,7 +94,7 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 3);
+    assert_eq!(report.schema_version, 4);
 }
 
 #[test]
@@ -225,14 +226,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '5' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(4))
+        Err(StoreError::UnsupportedSchemaVersion(5))
     ));
 }
 
@@ -584,7 +585,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 3);
+    assert_eq!(report.schema_version, 4);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -764,7 +765,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 3);
+    assert_eq!(report.schema_version, 4);
 
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
     let legacy_version_diff = repository
@@ -960,4 +961,271 @@ fn failed_archive_schema_migration_rolls_back_all_ddl_and_version_changes() {
         |row| row.get(0),
     ).unwrap();
     assert_eq!(preserved_index, 1);
+}
+
+fn schema_checksum(migration: &str) -> String {
+    hex::encode(sha2::Sha256::digest(migration.as_bytes()))
+}
+
+fn build_v3_store(root: &Path) {
+    let todoing_dir = root.join(".todoing");
+    fs::create_dir_all(&todoing_dir).unwrap();
+    let connection = Connection::open(todoing_dir.join("todoing.db")).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+        )
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../../migrations/0001_initial.sql"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../../migrations/0002_task_archive.sql"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!(
+            "../../migrations/0003_task_references_reviews.sql"
+        ))
+        .unwrap();
+    let created_at = "2026-11-22T00:00:00Z";
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('schema_version', '3')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('project_id', 'test-project')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('created_at', ?1)",
+            [created_at],
+        )
+        .unwrap();
+    for (version, migration) in [
+        (1, include_str!("../../migrations/0001_initial.sql")),
+        (2, include_str!("../../migrations/0002_task_archive.sql")),
+        (
+            3,
+            include_str!("../../migrations/0003_task_references_reviews.sql"),
+        ),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![version, schema_checksum(migration), created_at],
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn fresh_store_reports_schema_version_four_with_four_checksum_rows() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+
+    assert_eq!(store.verify().unwrap().schema_version, 4);
+
+    let connection = store.connection().unwrap();
+    let version: String = connection
+        .query_row(
+            "SELECT value FROM store_metadata WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, "4");
+    let checksum_rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(checksum_rows, 4);
+    let group_objects: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name IN ('task_groups', 'task_group_members', 'task_group_links')) OR (type = 'index' AND name IN ('idx_group_members_task', 'idx_group_members_order', 'idx_group_links_order', 'idx_groups_updated'))",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(group_objects, 7);
+    let group_triggers: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'task_group%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(group_triggers, 0);
+}
+
+#[test]
+fn opening_a_v3_store_applies_groups_migration_and_preserves_existing_data() {
+    let root = tempdir().unwrap();
+    build_v3_store(root.path());
+    {
+        let connection = Connection::open(root.path().join(".todoing/todoing.db")).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO tasks(task_id, title, status_id, outcome, body, created_at, updated_at, archived_at, archived_by)
+             VALUES (42, 'v3 task', 'done', 'completed', 'v3 body', '2026-11-22T00:00:00Z', '2026-11-22T01:00:00Z', '2026-11-22T02:00:00Z', 'user:archive');
+             INSERT INTO task_versions(task_id, version_no, snapshot_json, created_at, actor_id)
+             VALUES (42, 1, '{\"title\":\"v3 task\"}', '2026-11-22T00:30:00Z', 'user:test');
+             INSERT INTO operation_history(task_id, actor_id, occurred_at, operation, outcome)
+             VALUES (42, 'user:test', '2026-11-22T00:30:00Z', 'task.create', 'succeeded');
+             INSERT INTO task_locks(task_id, state, owner_id, token_hash, acquired_at, heartbeat_at, expires_at, released_at, fencing_generation)
+             VALUES (42, 'released', NULL, NULL, 1000, 1000, NULL, 3000, 7);
+             INSERT INTO tasks(task_id, title, status_id, created_at, updated_at)
+             VALUES (43, 'v3 dependent', 'todo', '2026-11-22T00:00:00Z', '2026-11-22T00:00:00Z');
+             INSERT INTO task_dependencies(task_id, depends_on_task_id, created_at)
+             VALUES (43, 42, '2026-11-22T00:00:00Z');
+             INSERT INTO task_external_references(reference_id, task_id, namespace, value, relation, scope, created_at)
+             VALUES ('ref-1', 42, 'openspec', 'add-x', 'tracks', 'task', '2026-11-22T00:00:00Z');
+             INSERT INTO task_reviews(task_id, review_id, version_no, reviewer, outcome, comments_json, actor_id, created_at)
+             VALUES (42, 'review-1', 1, 'user:reviewer', 'approved', '{}', 'user:reviewer', '2026-11-22T00:40:00Z');",
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(root.path(), Some(&project_id())).unwrap();
+    assert_eq!(store.verify().unwrap().schema_version, 4);
+
+    let connection = store.connection().unwrap();
+    let task: (String, String, Option<String>, Option<String>, i64) = connection
+        .query_row(
+            "SELECT title, body, archived_at, archived_by, revision_count FROM tasks WHERE task_id = 42",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        task,
+        (
+            "v3 task".to_owned(),
+            "v3 body".to_owned(),
+            Some("2026-11-22T02:00:00Z".to_owned()),
+            Some("user:archive".to_owned()),
+            0,
+        )
+    );
+    for (query, expected) in [
+        (
+            "SELECT COUNT(*) FROM task_versions WHERE task_id = 42",
+            1i64,
+        ),
+        (
+            "SELECT COUNT(*) FROM operation_history WHERE task_id = 42",
+            1,
+        ),
+        ("SELECT COUNT(*) FROM task_locks WHERE task_id = 42", 1),
+        (
+            "SELECT COUNT(*) FROM task_external_references WHERE task_id = 42",
+            1,
+        ),
+        ("SELECT COUNT(*) FROM task_reviews WHERE task_id = 42", 1),
+    ] {
+        let count: i64 = connection.query_row(query, [], |row| row.get(0)).unwrap();
+        assert_eq!(count, expected, "query: {query}");
+    }
+    let history_task_id: Option<i64> = connection
+        .query_row(
+            "SELECT task_id FROM operation_history WHERE operation = 'task.create'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(history_task_id, Some(42));
+    let version: String = connection
+        .query_row(
+            "SELECT value FROM store_metadata WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, "4");
+    let checksum_rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(checksum_rows, 4);
+}
+
+#[test]
+fn open_rejects_v4_store_missing_group_objects() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    store
+        .connection()
+        .unwrap()
+        .execute("DROP TABLE task_group_members", [])
+        .unwrap();
+    drop(store);
+    assert!(matches!(
+        Store::open(root.path(), Some(&project_id())),
+        Err(StoreError::InvalidMetadata(_))
+    ));
+
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    store
+        .connection()
+        .unwrap()
+        .execute("DROP INDEX idx_group_members_order", [])
+        .unwrap();
+    drop(store);
+    assert!(matches!(
+        Store::open(root.path(), Some(&project_id())),
+        Err(StoreError::InvalidMetadata(_))
+    ));
+}
+
+#[test]
+fn failed_groups_migration_rolls_back_all_ddl_and_version_changes() {
+    let root = tempdir().unwrap();
+    build_v3_store(root.path());
+    {
+        // A stray object that collides with migration 0004 forces the DDL batch
+        // to fail mid-way; the transaction must roll the whole step back.
+        let connection = Connection::open(root.path().join(".todoing/todoing.db")).unwrap();
+        connection
+            .execute("CREATE INDEX idx_groups_updated ON tasks(updated_at)", [])
+            .unwrap();
+    }
+
+    assert!(Store::open(root.path(), Some(&project_id())).is_err());
+
+    let connection = Connection::open(root.path().join(".todoing/todoing.db")).unwrap();
+    let version: String = connection
+        .query_row(
+            "SELECT value FROM store_metadata WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, "3");
+    let group_objects: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('task_groups', 'task_group_members', 'task_group_links', 'idx_group_members_task', 'idx_group_members_order', 'idx_group_links_order')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(group_objects, 0);
+    let checksum_rows: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 4",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(checksum_rows, 0);
+    let task_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(task_count, 0);
 }

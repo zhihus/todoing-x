@@ -26,6 +26,9 @@ pub struct Task {
     pub labels: Vec<String>,
     pub commit_refs: Vec<String>,
     pub dependencies: Vec<TaskId>,
+    /// Group membership derived at read time from `task_group_members`; never
+    /// stored on the task row and absent from `TaskSnapshot`.
+    pub group_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2491,9 +2494,10 @@ fn same_task_state(current: &Task, requested: &Task) -> bool {
 fn load_task(connection: &Connection, id: TaskId) -> Result<Task, StoreError> {
     let row = connection
         .query_row(
-            "SELECT title, status_id, outcome, body, created_at, updated_at,
-                     archived_at, archived_by
-             FROM tasks WHERE task_id = ?1",
+            "SELECT t.title, t.status_id, t.outcome, t.body, t.created_at, t.updated_at,
+                     t.archived_at, t.archived_by, m.group_id
+             FROM tasks t LEFT JOIN task_group_members m ON m.task_id = t.task_id
+             WHERE t.task_id = ?1",
             params![id.get()],
             |row| {
                 Ok((
@@ -2505,6 +2509,7 @@ fn load_task(connection: &Connection, id: TaskId) -> Result<Task, StoreError> {
                     row.get::<_, String>(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             },
         )
@@ -2574,6 +2579,7 @@ fn load_task(connection: &Connection, id: TaskId) -> Result<Task, StoreError> {
         labels,
         commit_refs,
         dependencies,
+        group_id: row.8,
     })
 }
 
@@ -2702,7 +2708,7 @@ fn next_version_no(transaction: &Transaction<'_>, task_id: TaskId) -> Result<i64
 }
 
 #[allow(clippy::too_many_arguments)]
-fn insert_history(
+pub(super) fn insert_history(
     transaction: &Transaction<'_>,
     task_id: Option<TaskId>,
     actor_id: &str,
@@ -2907,6 +2913,6 @@ fn push_change<T: Serialize + PartialEq>(
     Ok(())
 }
 
-fn now_string() -> String {
+pub(super) fn now_string() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
 }

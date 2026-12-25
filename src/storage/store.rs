@@ -12,11 +12,12 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
 const EXTENSIONS_SCHEMA: &str = include_str!("../../migrations/0003_task_references_reviews.sql");
+const GROUPS_SCHEMA: &str = include_str!("../../migrations/0004_task_groups.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "store_metadata"),
@@ -30,6 +31,9 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "task_locks"),
     ("table", "task_external_references"),
     ("table", "task_reviews"),
+    ("table", "task_groups"),
+    ("table", "task_group_members"),
+    ("table", "task_group_links"),
     ("index", "idx_tasks_status"),
     ("index", "idx_task_labels_key"),
     ("index", "idx_task_commit_refs_sha"),
@@ -44,6 +48,10 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("index", "idx_external_ref_project_active"),
     ("index", "idx_external_ref_task_history"),
     ("index", "idx_task_reviews_task_record"),
+    ("index", "idx_group_members_task"),
+    ("index", "idx_group_members_order"),
+    ("index", "idx_group_links_order"),
+    ("index", "idx_groups_updated"),
     ("trigger", "tasks_no_delete"),
     ("trigger", "task_versions_no_update"),
     ("trigger", "task_versions_no_delete"),
@@ -146,6 +154,15 @@ impl Store {
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (3, ?1, ?2)",
             params![extensions_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(GROUPS_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = ?1 WHERE key = 'schema_version'",
+            params![SCHEMA_VERSION.to_string()],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (4, ?1, ?2)",
+            params![groups_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -694,6 +711,31 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.commit()?;
     }
 
+    if version <= 3 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 3 {
+            verify_migration_checksum(&transaction, 3, extensions_schema_checksum())?;
+            transaction.execute_batch(GROUPS_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (4, ?1, ?2)",
+                params![
+                    groups_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
     validate_schema(connection)
 }
 
@@ -739,6 +781,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 1, initial_schema_checksum())?;
     verify_migration_checksum(connection, 2, archive_schema_checksum())?;
     verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
+    verify_migration_checksum(connection, 4, groups_schema_checksum())?;
     Ok(())
 }
 
@@ -752,4 +795,8 @@ fn archive_schema_checksum() -> String {
 
 fn extensions_schema_checksum() -> String {
     hex::encode(Sha256::digest(EXTENSIONS_SCHEMA.as_bytes()))
+}
+
+fn groups_schema_checksum() -> String {
+    hex::encode(Sha256::digest(GROUPS_SCHEMA.as_bytes()))
 }

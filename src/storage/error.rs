@@ -16,6 +16,14 @@ pub enum StoreError {
     TaskArchived,
     DependencyNotFound(i64),
     DependencyCycle,
+    GroupInvalid(String),
+    GroupNotFound(String),
+    GroupAlreadyExists { group_id: String, hint: String },
+    GroupMemberNotFound { group_id: String, task_id: i64 },
+    GroupLinkNotFound { group_id: String, link_id: String },
+    GroupMemberConflict { task_id: i64, group_id: String },
+    GroupReasonRequired,
+    GroupRequiredLinkLimit,
     TaskLocked,
     LockCredentialRequired,
     LockExpired,
@@ -69,6 +77,35 @@ impl fmt::Display for StoreError {
                 write!(formatter, "Dependency task #{id} was not found")
             }
             Self::DependencyCycle => formatter.write_str("Dependency would create a cycle"),
+            Self::GroupInvalid(message) => write!(formatter, "Invalid group: {message}"),
+            Self::GroupNotFound(id) => write!(formatter, "Group '{id}' was not found"),
+            Self::GroupAlreadyExists { group_id, hint } => {
+                write!(formatter, "Group '{group_id}' already exists: {hint}")
+            }
+            Self::GroupMemberNotFound { group_id, task_id } => {
+                write!(
+                    formatter,
+                    "Task #{task_id} is not a member of group '{group_id}'"
+                )
+            }
+            Self::GroupLinkNotFound { group_id, link_id } => {
+                write!(
+                    formatter,
+                    "Link '{link_id}' was not found in group '{group_id}'"
+                )
+            }
+            Self::GroupMemberConflict { task_id, group_id } => {
+                write!(
+                    formatter,
+                    "Task #{task_id} already belongs to group '{group_id}'"
+                )
+            }
+            Self::GroupReasonRequired => {
+                formatter.write_str("A non-empty reason is required for this group change")
+            }
+            Self::GroupRequiredLinkLimit => {
+                formatter.write_str("A group can carry at most two required links")
+            }
             Self::TaskLocked => formatter.write_str("Task is locked by another client"),
             Self::LockCredentialRequired => formatter.write_str(
                 "Task is locked by this client, but the lock credential is missing. \
