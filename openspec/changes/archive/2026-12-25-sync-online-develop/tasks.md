@@ -27,7 +27,17 @@ Todoing task: #27. Stop criterion for the whole change: local and `origin` agree
 
 ## 3. Publish
 
-- [ ] 3.1 Push the three backup branches.
-- [ ] 3.2 Fast-forward and push `fix/add-default-status` and `develop`.
-- [ ] 3.3 Fast-forward local `main` to `origin/main`; delete nothing on `origin`.
-- [ ] 3.4 Verify: `git ls-remote` equals the local refs for every pushed branch.
+- [x] 3.1 Push the three backup branches.
+- [x] 3.2 Fast-forward and push `fix/add-default-status` and `develop`.
+- [x] 3.3 Fast-forward local `main` to `origin/main`; delete nothing on `origin`.
+- [x] 3.4 Verify: `git ls-remote` equals the local refs for every pushed branch.
+
+## Verification record (2026-12-25)
+
+- `cargo test` on the merge commit: 419 + 17 + 91 passed, 0 failed.
+- `git ls-remote` equals the local refs for `fix/add-default-status`, `develop`, `main` and the
+  three backup branches.
+- `git rev-list --count` between `fix/add-default-status` and `origin/develop` is 0 in both
+  directions.
+- Not verified: CI on the remote. The standing push ban was lifted by the project owner for this
+  change only.

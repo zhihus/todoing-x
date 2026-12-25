@@ -1,6 +1,13 @@
 # Task storage delta
 
-## MODIFIED Requirements
+## REMOVED Requirements
+
+### Requirement: Add the group schema as checksummed migration 4
+
+**Reason**: the group migration moves after the scheduling and recurrence migrations.
+**Migration**: stores created at version 4 by the local line are reconciled on open.
+
+## ADDED Requirements
 
 ### Requirement: Add the group schema as checksummed migration 17
 
