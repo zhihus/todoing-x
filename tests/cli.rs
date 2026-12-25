@@ -3885,3 +3885,60 @@ fn action_json_responses_carry_returns() {
         "see agrees with the action responses"
     );
 }
+
+fn build_commit_at_manifest() -> Option<String> {
+    let output = Command::new("git")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if sha.is_empty() {
+        None
+    } else {
+        Some(sha)
+    }
+}
+
+#[test]
+fn version_subcommand_prints_bare_semver_only() {
+    let dir = tempdir().unwrap();
+    let version = run(dir.path(), &["version"]);
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout),
+        format!("{}\n", env!("CARGO_PKG_VERSION")),
+        "plain `todoing version` must stay parseable as dotted-numeric semver"
+    );
+}
+
+#[test]
+fn version_flag_and_json_report_build_commit() {
+    let dir = tempdir().unwrap();
+    let expected = build_commit_at_manifest();
+
+    let flag = run(dir.path(), &["--version"]);
+    assert!(flag.status.success());
+    let flag_out = String::from_utf8_lossy(&flag.stdout).trim_end().to_string();
+    match &expected {
+        Some(sha) => assert_eq!(
+            flag_out,
+            format!("todoing {} ({})", env!("CARGO_PKG_VERSION"), sha)
+        ),
+        None => assert_eq!(flag_out, format!("todoing {}", env!("CARGO_PKG_VERSION"))),
+    }
+
+    let json = run(dir.path(), &["version", "--json"]);
+    assert!(json.status.success());
+    let value: Value = serde_json::from_slice(&json.stdout).unwrap();
+    match &expected {
+        Some(sha) => assert_eq!(value["data"]["commit"], Value::String(sha.clone())),
+        None => assert!(
+            value["data"]["commit"].is_null(),
+            "commit must be null when the build commit is unknown"
+        ),
+    }
+}
