@@ -36,7 +36,7 @@
 
 store.init creates a new project-local store only when no database exists. It validates and preserves an existing config.toml, or creates the generic default configuration when absent. It refuses to initialize over legacy Markdown task files or index.json; use store.migrate for those projects. A repeated or concurrent initialization that loses the no-clobber database activation returns store_already_initialized. The CLI may generate a project ID when --project-id is omitted; JSON API callers must supply project_id in the request envelope.
 
-store.info additionally reports todoing_version, the version of the binary that serves the request, and config, the effective project configuration. The config object has the same shape as the `todoing config --json` result: format_version, statuses (id, label, enabled, and outcome when set), transitions, policy, and locking. Both fields are additive; an older consumer that ignores unknown response fields keeps working unchanged.
+store.info additionally reports todoing_version, the version of the binary that serves the request, and config, the effective project configuration. The config object has the same shape as the `todoing config --json` result: format_version, statuses (id, label, enabled, and outcome when set), transitions, policy, locking, and the additive `status_hint` object. Both fields are additive; an older consumer that ignores unknown response fields keeps working unchanged.
 
 store.migrate is non-destructive. It refuses to overwrite an existing database. A dry run validates sources and reports expected actions without activating a database.
 
@@ -57,7 +57,7 @@ Optional:
 - status_id: enabled status ID; defaults to the first enabled status in configuration. An unknown or disabled status_id is rejected with `invalid_status`.
 - body: string; defaults to empty.
 - labels: array of non-empty strings; defaults to empty.
-- reason: cancellation reason; required when status_id maps to the cancelled outcome, optional otherwise. A missing, blank, or over-limit reason is rejected with `cancel_reason_required`. A non-empty reason is recorded in the `task.create` operation-history details as `{"reason": "<trimmed text>"}`.
+- reason: cancellation reason; required when status_id maps to the cancelled outcome, optional otherwise. A missing, blank, or over-limit reason is rejected with `reason_required`. A non-empty reason is recorded in the `task.create` operation-history details as `{"reason": "<trimmed text>"}`.
 
 Result: the created task, version 1, and event ID. The ID is allocated transactionally and never reused.
 
@@ -117,12 +117,16 @@ Result: updated task and new version.
 
 ### task.status.set
 
+The base status operation. `task.complete`, `task.cancel`, and `task.reopen` are synonyms of it: each resolves to a configured status and records its operation history under `task.status.set`.
+
 Required:
 - task_id.
-- status_id: enabled configured status.
-- reason: string; required (non-empty) when the target status is mapped to the cancelled outcome, optional otherwise.
+- status_id: enabled configured status. An unknown or disabled status is rejected with `invalid_status`.
 
-The transition must be explicitly permitted by config.toml. A task with a non-null outcome must be reopened before status changes. Entering a status mapped to an outcome sets that outcome. Moving to a cancelled-outcome status without a reason is rejected with cancel_reason_required; the reason is recorded in the operation history. The policy can be relaxed via [policy] require_cancel_reason = false in config.toml.
+Optional:
+- reason: string; non-empty. The single reason rule makes it mandatory for backward moves (a target earlier in board order), for moves that clear or change a terminal outcome, and for cancelled-outcome targets while `require_cancel_reason` is enabled; the policy never waives the first two. A missing, blank, or over-limit reason is rejected with `reason_required` (exit 2). The reason is recorded in the operation history.
+
+Movement between enabled statuses is free: the deprecated `[[transitions]]` configuration is not validated and no longer gates anything. A task with a terminal outcome must be reopened first (`task_terminal`); archived tasks are rejected with `task_archived`. When the status a synonym resolves to does not exist among the enabled statuses, the refusal is `target_status_unavailable` (exit 2) and names the `[[statuses]]` entry to add. Stored-state conflicts return `state_mismatch` (exit 70). Every status-pipeline refusal carries an optional `hint` naming the exact next command or field.
 
 Result: updated task and new version.
 
@@ -131,7 +135,7 @@ Result: updated task and new version.
 Required:
 - task_id.
 
-Sets outcome=completed and moves the task into the configured status mapped to the completed outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained. Rejects a task that already has a terminal outcome.
+Synonym of `task.status.set` to the first enabled status whose outcome is `completed`. Rejects a task that already has a terminal outcome. When no enabled status carries the completed outcome, the refusal is `target_status_unavailable`.
 
 ### task.cancel
 
@@ -139,7 +143,7 @@ Required:
 - task_id.
 - reason: string; non-empty cancellation reason, at most policy.max_cancel_reason_len characters (default 2000).
 
-Sets outcome=cancelled and moves the task into the configured status mapped to the cancelled outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained. A missing or blank reason is rejected with cancel_reason_required, as is an over-limit reason. The reason is recorded in operation-history details. Rejects a task that already has a terminal outcome. With [policy] require_cancel_reason = false the reason becomes optional again.
+Synonym of `task.status.set` to the first enabled status whose outcome is `cancelled`. A missing or blank reason is rejected with `reason_required`, as is an over-limit reason. The reason is recorded in operation-history details. When no enabled status carries the cancelled outcome, the refusal is `target_status_unavailable`. With [policy] require_cancel_reason = false the reason becomes optional again.
 
 ### task.reopen
 
@@ -147,9 +151,10 @@ Required:
 - task_id.
 
 Optional:
-- target_status_id: enabled configured status.
+- target_status_id: enabled configured status that carries no terminal outcome.
+- reason: string; mandatory while the task is terminal (single reason rule).
 
-Clears the terminal outcome. If the current status maps to an outcome, target_status_id is required and must be a permitted transition to a status without a terminal outcome. If the current status has no outcome mapping, target_status_id may be omitted and the current status is retained.
+Synonym of `task.status.set` back to a non-terminal status: `target_status_id` when given, otherwise the first enabled status without an outcome. A target that carries a terminal outcome, or a project without any outcome-less enabled status, is rejected with `target_status_unavailable` (exit 2), naming the `[[statuses]]` entry to add. Clears the terminal outcome; the history is recorded under `task.status.set`.
 
 Result: updated task and new version.
 
@@ -433,7 +438,7 @@ For every operation, tests must cover:
 
 `todoing ui` serves the same operations over HTTP on 127.0.0.1, reusing the in-process JSON API. Error responses map the stable API error code to an HTTP status and keep the human-readable message in `error` alongside the machine code in `code`:
 
-- 400: invalid_request, unsupported_api_version, project_id_mismatch, config_invalid, migration_required, cancel_reason_required, group_reason_required, invalid_status.
+- 400: invalid_request, unsupported_api_version, project_id_mismatch, config_invalid, migration_required, reason_required, target_status_unavailable, group_reason_required, invalid_status.
 - 404: task_not_found, version_not_found, dependency_not_found, external_ref_not_found, review_version_not_found, group_not_found, group_member_not_found, group_link_not_found.
 - 409: task_terminal, task_archived, task_locked, lock_expired, stale_lock, invalid_status_transition, dependency_cycle, external_ref_conflict, review_id_conflict, group_already_exists, group_member_conflict, group_required_link_limit.
 - 500: any other failure (store, I/O, internal errors).

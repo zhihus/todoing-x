@@ -34,6 +34,8 @@ Migration preserves legacy source files and imports task IDs, content, statuses/
 - Existing config.toml is validated and preserved by init; it is not silently replaced.
 - Status IDs and transitions are project-configurable. Inspect the project configuration rather than assuming a fixed workflow.
 - Physical task deletion is not supported. Use cancel for a terminal outcome or archive to hide a task from the active list. Archive and completion are separate concepts. Cancellation always requires a non-empty `--reason`; without it the operation is rejected.
+- `todoing config --json` carries `status_hint` in `data`: the declared statuses in board order (id, label, outcome, enabled — disabled included), the synonym resolutions (`complete`, `cancel`, `reopen` each mapped to a status id or `null`), and a `next` line naming the exact commands that close, cancel, and return a task. Plain `todoing config` prints the same information as lines after the TOML. `store.info` reports the identical `status_hint` in its config.
+- Every task object in `todoing see --json` (and API `task.get`/`task.list`) carries `returns`: how many times the task moved backward, 0 included. Plain `todoing see` prints a `returns: N` line only when N is positive.
 - Archived tasks retain history and relationships and can be restored.
 
 ## Common commands
@@ -68,13 +70,13 @@ Commit references are resolved to full Git commit SHAs and stored as traceabilit
 ```bash
 todoing complete 3
 todoing cancel 4 --reason "No longer needed"
-todoing reopen 4
+todoing reopen 4 --reason "Needed again"
 todoing archive 5
 todoing ls --archived
 todoing restore 5
 ```
 
-Completion/cancellation outcomes are distinct from workflow status. Cancellation requires `--reason` (the policy is configurable in `.todoing/config.toml` under `[policy]`). `add` without `-s` uses the first enabled configured status; `add -s <cancelled status>` requires `--reason` and records it in history. Archiving does not change status or outcome. Physical deletion is rejected.
+Completion/cancellation outcomes are distinct from workflow status. `todoing complete`, `todoing cancel`, and `todoing reopen` are synonyms of `todoing status <ID> <STATUS_ID> [--reason]` — the single base operation `task.status.set` — and their history is recorded under that base name. Movement between enabled statuses is free; the `[[transitions]]` config is deprecated and gates nothing. One reason rule: a backward move, a move that clears or changes a terminal outcome, and a cancelled-outcome target all require a non-empty `--reason`; a missing reason is rejected with `reason_required` (exit 2). A synonym whose target status does not exist among the enabled statuses is rejected with `target_status_unavailable` (exit 2); the message and hint name the `[[statuses]]` entry to add. The cancel policy is configurable in `.todoing/config.toml` under `[policy]`. `add` without `-s` uses the first enabled configured status; `add -s <cancelled status>` requires `--reason` and records it in history. Archiving does not change status or outcome. Physical deletion is rejected.
 
 ### Dependencies, history, and versions
 
@@ -143,7 +145,8 @@ The bundled hooks commands and scripts belong to the legacy Markdown workflow. D
 
 - Run commands from the project root so Todoing resolves the correct project-local store.
 - Use the CLI or JSON API; do not edit SQLite files directly.
-- Inspect the configured statuses before changing task status.
+- Inspect the configured statuses before changing task status; `todoing config` (or `status_hint` in `todoing config --json`) says which command closes, cancels, and reopens a task in this project.
+- On any status-pipeline failure, follow the hint: the CLI prints `Hint: ...` on stderr after `Error: ...`, and the JSON error carries the same text in `error.hint`. It names the exact next command or field — run it instead of guessing.
 - Use a lock for the full duration of an agent work session when exclusive ownership is required.
 - Record meaningful progress in the task body using append.
 - Do not mark a task complete until the work and the consuming workflow's checks are complete.

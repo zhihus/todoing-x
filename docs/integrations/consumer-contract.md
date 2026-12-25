@@ -33,7 +33,7 @@ cp target/release/todoing.exe ~/.local/bin/todoing.exe
 
 Rollback: `mv ~/.local/bin/todoing.bak-<timestamp> ~/.local/bin/todoing` on Linux, or the same with `todoing.exe` on Windows.
 
-`todoing --version` must report `todoing 2.1.0`. Anything still reporting `todoing 2.0.2` is the pre-fix build: it refuses read-only operations under a foreign lock, prints the `todo, in_progress, done, cancelled` status help and rejects the mandatory cancellation reason, so do not trust it for lock or status behaviour.
+`todoing --version` must report `todoing 2.2.0`. Anything still reporting `todoing 2.0.2` is the pre-fix build: it refuses read-only operations under a foreign lock, prints the `todo, in_progress, done, cancelled` status help and rejects the mandatory cancellation reason, so do not trust it for lock or status behaviour.
 
 Smoke check against a throwaway store with the four-status configuration:
 
@@ -108,6 +108,10 @@ Groups (`group.*` operations and the `todoing group` command tree) bundle tasks 
 ## 4. Statuses and outcomes
 Definitions/transitions live in `.todoing/config.toml` (TOML v1). The project controls IDs, labels, order, enabled state and transitions; Todoing imposes no consumer-specific status set or automatic sync.
 Disabled statuses remain in history but cannot be newly selected. Outcome (`completed|cancelled`) is distinct from status. Consumer owns status mapping; Todoing must not infer it from names/labels.
+
+Since 2.2.0 the status pipeline is agent-first. `task.status.set` is the single base operation; `task.complete`, `task.cancel` and `task.reopen` are synonyms that resolve to configured statuses and record history under the base name. Movement between enabled statuses is free; `[[transitions]]` is deprecated and no longer gates anything. One reason rule: backward moves, moves that clear or change a terminal outcome, and cancelled-outcome targets require a non-empty reason; a missing reason is rejected with `reason_required` (exit 2). The old code `cancel_reason_required` is never emitted again. A synonym whose target status is missing fails with `target_status_unavailable` (exit 2); stored-state conflicts return `state_mismatch` (exit 70).
+
+Additive fields for consumers: `todoing config --json` and `store.info` carry `status_hint` (declared statuses with id/label/outcome/enabled, synonym resolutions `complete`/`cancel`/`reopen`, and a `next` line naming the exact commands); every task object in `task.get`/`task.list` (and `todoing see --json`) carries `returns`, an integer count of backward moves (0 included); status-pipeline failures carry an optional `error.hint` string naming the exact next command or field — the CLI also prints it as `Hint: ...` on stderr. Treat all three as optional to read; they never change existing fields.
 
 ## 5. Exclusive locks
 For an exclusive agent session: acquire → retain owner ID/token/fencing generation → pass the credential (top-level `lock_token` envelope field or `TODOING_LOCK_TOKEN` for `todoing api`) → heartbeat → release.

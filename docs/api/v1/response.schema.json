@@ -168,6 +168,9 @@
                 "stale_lock",
                 "invalid_status_transition",
                 "invalid_status",
+                "reason_required",
+                "target_status_unavailable",
+                "state_mismatch",
                 "dependency_not_found",
                 "dependency_cycle",
                 "version_not_found",
@@ -202,6 +205,9 @@
             },
             "details": {
               "type": "object"
+            },
+            "hint": {
+              "type": "string"
             }
           },
           "additionalProperties": false
