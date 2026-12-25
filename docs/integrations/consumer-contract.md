@@ -33,7 +33,7 @@ cp target/release/todoing.exe ~/.local/bin/todoing.exe
 
 Rollback: `mv ~/.local/bin/todoing.bak-<timestamp> ~/.local/bin/todoing` on Linux, or the same with `todoing.exe` on Windows.
 
-`todoing --version` must report `todoing 2.0.3`. Anything still reporting `todoing 2.0.2` is the pre-fix build: it refuses read-only operations under a foreign lock, prints the `todo, in_progress, done, cancelled` status help and rejects the mandatory cancellation reason, so do not trust it for lock or status behaviour.
+`todoing --version` must report `todoing 2.1.0`. Anything still reporting `todoing 2.0.2` is the pre-fix build: it refuses read-only operations under a foreign lock, prints the `todo, in_progress, done, cancelled` status help and rejects the mandatory cancellation reason, so do not trust it for lock or status behaviour.
 
 Smoke check against a throwaway store with the four-status configuration:
 
@@ -103,6 +103,7 @@ One request per `todoing api` process. Required envelope: `api_version`, `projec
 One JSON response goes to stdout; diagnostics to stderr. Supplied `request_id` is echoed. Errors have stable codes and non-zero exit codes.
 
 `actor_id` is history attribution, not authentication. The consumer owns identity/trust. Normative operations and schemas: `docs/api/v1/` and `../api/v1/operations.md`.
+Groups (`group.*` operations and the `todoing group` command tree) bundle tasks under one goal: `task.list` returns `groups` next to `tasks` inside its data object — every group when no filter is applied, including an empty one, and otherwise the groups with at least one member matching the filter. A selected group is never trimmed: its full member list and links are always reported. `todoing ls --json` reports the same groups as a top-level `groups` property beside `data`. The CLI group commands expose the entities directly: `group ls --json` has the group array in `data`, `group show` and mutations have one group object in `data` (`group member add` adds `no_op`), while the API wraps them as `{"groups": [...]}` and `{"group": {...}}`.
 
 ## 4. Statuses and outcomes
 Definitions/transitions live in `.todoing/config.toml` (TOML v1). The project controls IDs, labels, order, enabled state and transitions; Todoing imposes no consumer-specific status set or automatic sync.

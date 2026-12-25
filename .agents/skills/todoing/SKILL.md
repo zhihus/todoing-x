@@ -95,6 +95,25 @@ todoing lock acquire 3
 
 The result includes an owner ID, secret lock token, and fencing generation. Keep the token secret and set TODOING_LOCK_TOKEN for owner operations; never put it in command-line arguments, task content, or Git. Heartbeat, release, and recovery require the owner ID and fencing generation. Locks gate writes only: writes to a locked task require the current owner's credential, while reads are never refused or filtered and list/search returns locked tasks with their fields.
 
+### Groups
+
+```bash
+todoing group add --id g-mvp "Ship the MVP" --goal "Core flow works end to end" --done-when "Demo is green"
+todoing group ls
+todoing group show g-mvp
+todoing group set g-mvp --goal "Core flow works end to end" --reason "Narrowed the scope"
+todoing group member add g-mvp 3 --position 0 --reason "Implements the core flow"
+todoing group member mv g-mvp 3 --position 1 --reason "Runs after task 2"
+todoing group member rm g-mvp 3 --reason "Moved to its own group"
+todoing group link add g-mvp --kind specification --path docs/core-flow.md --answers "What counts as the core flow" --open-when "Design changes" --reason "Reference spec"
+todoing group link ls g-mvp
+todoing group link rm g-mvp l-0a1b2c3d4e5f6071 --reason "Superseded"
+```
+
+A group bundles tasks under one goal with ordering, links, and a derived state. Membership and link changes always require a non-empty reason; `group.create` does not. A task belongs to at most one group, and at most two links per group may be `--required`; promote an existing link with `--link-id <id> --required` rather than adding a second card. `todoing ls --json` reports a top-level `groups` array beside `data` — every group when no filter is applied (an empty goal must stay visible), otherwise only groups with at least one matching member; a selected group always carries its full member list. Group state words describe membership, not success: `empty`, `pending`, `in_progress`, `partial` means closed with a cancelled member, `stalled` means all remaining work is archived, and `done` means every member is completed.
+
+CLI `--json` shapes differ by surface: `todoing group ls --json` puts the group array in `data`; `group add`, `group show`, `group set`, `member mv`, `member rm`, `link add`, and `link rm` put one group object in `data`; `group member add` puts `{"group": ..., "no_op": bool}`; `group link ls` puts the link array in `data`. The JSON API wraps instead: `group.list` returns `{"groups": [...]}`, `group.get` and group mutations return `{"group": {...}}`, `task.list` returns `{"tasks": [...], "groups": [...]}`, and `todoing ls --json` keeps `data` as the task array with `groups` in the envelope.
+
 ## JSON interface
 
 Use --json for machine-readable CLI output. API v1 processes one JSON request per invocation:
@@ -130,6 +149,8 @@ The bundled hooks commands and scripts belong to the legacy Markdown workflow. D
 - Do not mark a task complete until the work and the consuming workflow's checks are complete.
 - Use verify to check store integrity and snapshot to create a verified SQLite backup.
 - Use todoing migrate for legacy Markdown projects; do not use init to replace existing task data.
+- Never read a group's `partial` or `stalled` state as success: only `done` (every member completed) means the group finished; pass a non-empty reason on every group mutation.
+- Read a group's link cards (`todoing group link ls <id>`) before opening their targets: `answers` and `open-when` say what the document covers and when it matters, so load the whole file only when the card says it is needed.
 
 ## Self-dogfooding
 

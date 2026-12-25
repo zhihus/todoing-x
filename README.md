@@ -81,6 +81,10 @@ todoing depends add 6 4
 todoing depends list 6
 todoing history 4
 todoing version 4
+todoing group add --id g-mvp "Ship the MVP" --goal "Core flow works end to end" --done-when "Demo is green"
+todoing group ls
+todoing group show g-mvp
+todoing group member add g-mvp 3 --position 0 --reason "Implements the core flow"
 todoing verify
 todoing snapshot .todoing/snapshots/manual.db
 ```

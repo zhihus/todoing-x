@@ -76,6 +76,8 @@ Optional:
 
 Locks do not gate reads: a locked task is returned in list/search results with its fields and ID, like any other task. Every listed task object carries the `lock` field described under task.get.
 
+When the store contains groups, the task.list response data carries `groups` next to `tasks`. Without filters every group is returned, including a group whose members have all been archived out of the default view and a group that has no members yet. When a filter is applied — `status_id`, `outcome`, `labels`, `query`, or `archive_state: archived` — a group appears when at least one of its members survives the filters, and a selected group is never trimmed: it always carries its complete member list and links. Filters and limit/reverse shape `tasks` only. `task.get` never carries `groups`. Task objects in both responses are otherwise unchanged apart from one additive field, `group_id`: the owning group's id, or `null` when the task belongs to no group.
+
 ### task.get
 
 Required:
@@ -363,13 +365,57 @@ No lock token is accepted: an explicit envelope `lock_token` is rejected, and `t
 
 Returns the new owner_id, lock_token, fencing_generation, and expires_at. There is no automatic takeover and no force-recovery operation in the MVP.
 
-## 9. No-op semantics
+## 9. Groups
+
+Groups bundle tasks under one goal with an ordered membership and link cards to supporting
+artifacts. Group operations need the SQLite store, never take a task lock, and record their
+reason in group history (group.create is exempt). Group state words describe membership, not
+success: `empty` = no members, `partial` = closed with a cancelled member, `stalled` = all
+remaining work archived, `done` = every member completed.
+
+### group.create
+
+Args: `group_id` (client-chosen, 1..=128), `title` (1..=256), `goal` (1..=4096), `done_when`
+(1..=4096). Data: `{"group": ...}`. A duplicate id fails with `group_already_exists` (exit 4);
+`details` carries `group_id` and a `hint` that names `group.list`.
+
+### group.update
+
+Args: `group_id`, optional `title`/`goal`/`done_when`, `reason`. Supplying no change returns the
+current group; any change requires a non-empty `reason` (else `group_reason_required`, exit 2).
+Data: `{"group": ...}`.
+
+### group.list / group.get
+
+`group.list` takes no arguments and returns `{"groups": [...]}`. `group.get` takes `group_id` and
+returns `{"group": ...}`. A missing group fails with `group_not_found` (exit 3).
+
+### group.member.add / group.member.move / group.member.remove
+
+Args: `group_id`, `task_id`, `reason` (non-empty, else `group_reason_required`), and for
+add/move `position` (0-based; add shifts later members right, move reorders and renumbers).
+Data: `{"group": ...}`; `group.member.add` adds `no_op` (true when the task is already a member;
+a no-op writes no history). A task already in another group fails with `group_member_conflict`
+(exit 4); an archived task is refused with `task_archived` while a terminal task is accepted.
+
+### group.link.add / group.link.remove
+
+`group.link.add` args: `group_id`, `kind` (`document` | `specification` | `url`), `path`,
+`answers`, `open_when`, optional `anchor`, `required` (default false), `position` (default
+append), optional `link_id`, `reason`. Passing the `link_id` of an existing link of the same group
+updates that link in place instead of creating one — this is how an optional link is promoted to
+required — while an id owned by another group fails with `group_link_not_found`. A group holds at
+most two required links; a third, whether created or promoted, fails with
+`group_required_link_limit` (exit 4). `group.link.remove` args: `group_id`, `link_id`, `reason`.
+Data: `{"group": ...}`; unknown ids fail with `group_link_not_found` (exit 3).
+
+## 10. No-op semantics
 
 A successful request that does not change task state (for example, adding an already-present label or commit reference) returns the current task and no_op=true. The accepted operation is recorded in operation history, but no task version is created because no task state was saved.
 
 Lock heartbeat is not a task save. Lock events are recorded in operation history but do not create task versions.
 
-## 10. Contract test requirements
+## 11. Contract test requirements
 
 For every operation, tests must cover:
 - Valid request and exact response schema.
@@ -383,13 +429,13 @@ For every operation, tests must cover:
 - Atomic state/version/history behavior for mutations.
 - No-op behavior where applicable.
 
-## 11. Embedded UI server (HTTP transport)
+## 12. Embedded UI server (HTTP transport)
 
 `todoing ui` serves the same operations over HTTP on 127.0.0.1, reusing the in-process JSON API. Error responses map the stable API error code to an HTTP status and keep the human-readable message in `error` alongside the machine code in `code`:
 
-- 400: invalid_request, unsupported_api_version, project_id_mismatch, config_invalid, migration_required, cancel_reason_required, invalid_status.
-- 404: task_not_found, version_not_found, dependency_not_found, external_ref_not_found, review_version_not_found.
-- 409: task_terminal, task_archived, task_locked, lock_expired, stale_lock, invalid_status_transition, dependency_cycle, external_ref_conflict, review_id_conflict.
+- 400: invalid_request, unsupported_api_version, project_id_mismatch, config_invalid, migration_required, cancel_reason_required, group_reason_required, invalid_status.
+- 404: task_not_found, version_not_found, dependency_not_found, external_ref_not_found, review_version_not_found, group_not_found, group_member_not_found, group_link_not_found.
+- 409: task_terminal, task_archived, task_locked, lock_expired, stale_lock, invalid_status_transition, dependency_cycle, external_ref_conflict, review_id_conflict, group_already_exists, group_member_conflict, group_required_link_limit.
 - 500: any other failure (store, I/O, internal errors).
 
 Error body shape: `{"error": "<message>", "code": "<code>"}`.

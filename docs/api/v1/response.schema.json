@@ -23,7 +23,104 @@
           "const": true
         },
         "data": {
-          "type": "object"
+          "anyOf": [
+            { "type": "object" },
+            { "type": "array" }
+          ]
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "goal",
+              "done_when",
+              "state",
+              "members",
+              "links",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "goal": { "type": "string", "minLength": 1, "maxLength": 4096 },
+              "done_when": { "type": "string", "minLength": 1, "maxLength": 4096 },
+              "state": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "total",
+                  "completed",
+                  "cancelled",
+                  "archived",
+                  "open",
+                  "next_task_id"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": ["empty", "pending", "in_progress", "partial", "stalled", "done"]
+                  },
+                  "total": { "type": "integer", "minimum": 0 },
+                  "completed": { "type": "integer", "minimum": 0 },
+                  "cancelled": { "type": "integer", "minimum": 0 },
+                  "archived": { "type": "integer", "minimum": 0 },
+                  "open": { "type": "integer", "minimum": 0 },
+                  "next_task_id": { "type": ["integer", "null"] }
+                }
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "task_id",
+                    "position",
+                    "reason",
+                    "status_id",
+                    "outcome",
+                    "archived"
+                  ],
+                  "properties": {
+                    "task_id": { "type": "integer" },
+                    "position": { "type": "integer", "minimum": 0 },
+                    "reason": { "type": "string" },
+                    "status_id": { "type": "string" },
+                    "outcome": { "type": ["string", "null"] },
+                    "archived": { "type": "boolean" }
+                  }
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "kind",
+                    "path",
+                    "anchor",
+                    "answers",
+                    "open_when",
+                    "required"
+                  ],
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "kind": { "enum": ["document", "specification", "url"] },
+                    "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                    "anchor": { "type": ["string", "null"] },
+                    "answers": { "type": "string", "maxLength": 2048 },
+                    "open_when": { "type": "string", "maxLength": 2048 },
+                    "required": { "type": "boolean" }
+                  }
+                }
+              },
+              "created_at": { "type": "string" },
+              "updated_at": { "type": "string" }
+            }
+          }
         }
       },
       "additionalProperties": false
@@ -87,7 +184,14 @@
                 "store_already_initialized",
                 "migration_required",
                 "cancel_reason_required",
-                "snapshot_checksum_mismatch"
+                "snapshot_checksum_mismatch",
+                "group_already_exists",
+                "group_reason_required",
+                "group_not_found",
+                "group_member_not_found",
+                "group_link_not_found",
+                "group_member_conflict",
+                "group_required_link_limit"
               ]
             },
             "message": {

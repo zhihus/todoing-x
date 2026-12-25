@@ -69,7 +69,16 @@
         "task.external-ref.remove",
         "task.review.add",
         "task.review.list",
-        "task.commit.finalize"
+        "task.commit.finalize",
+        "group.create",
+        "group.update",
+        "group.list",
+        "group.get",
+        "group.member.add",
+        "group.member.move",
+        "group.member.remove",
+        "group.link.add",
+        "group.link.remove"
       ]
     },
     "args": {
