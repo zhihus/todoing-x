@@ -43,7 +43,15 @@ JSON responses, including errors, MUST be written to stdout. Diagnostics MUST be
 
 ### Requirement: Expose task operations
 
-The API MUST expose store info, integrity verification, migration, snapshots, task create/list/get/update/status, complete/cancel/reopen, labels, Git commit references, dependencies, history, versions, baseline approval, and task lock operations. `task.create` MUST default `status_id` to the first enabled status in configuration when omitted, MUST reject an unknown or disabled `status_id` with the stable code `invalid_status`, and MUST accept an optional `reason` that is required when the target status maps to the cancelled outcome; an accepted reason MUST be recorded in the `task.create` history details. `task.cancel` MUST require a non-empty `reason`. `task.status.set` MUST require `reason` when the target status maps to the cancelled outcome. `task.update` MUST NOT record cancellation.
+The API MUST treat `task.status.set` as the single base status operation; `task.complete`,
+`task.cancel`, and `task.reopen` remain documented synonyms resolving to the first enabled status
+with outcome `completed`, `cancelled`, or none. `task.reopen` accepts optional `reason` and an
+optional `target_status_id`; when the target is given it MUST be enabled and carry no outcome, and
+it is never silently ignored. `task.create` keeps its status defaults,
+`invalid_status` rejection, and cancelled-status reason rule. Status changes require `reason` for
+backward moves, outcome-changing moves, and cancelled targets under `require_cancel_reason`, else
+`reason_required` (exit 2); `cancel_reason_required` is never emitted. `task.update` never records
+cancellation.
 
 #### Scenario: Migrate through the API
 
@@ -59,26 +67,50 @@ The API MUST expose store info, integrity verification, migration, snapshots, ta
 #### Scenario: Cancel a task through the API
 
 - **WHEN** a client submits a cancellation request with a non-empty reason
-- **THEN** the task outcome becomes cancelled
-- **AND** the task moves into the configured cancelled-outcome status when one is enabled and reachable through a configured transition, otherwise the workflow status is retained
+- **THEN** the task lands in the first enabled cancelled-outcome status
+- **AND** its outcome becomes cancelled
 - **AND** history records the actor and the reason
 
 #### Scenario: Cancel without a reason through the API
 
-- **WHEN** a client submits `task.cancel` without a reason, or `task.status.set` to a cancelled-outcome status without a reason
-- **THEN** the request fails with error code `cancel_reason_required`
+- **WHEN** a client submits `task.cancel` without a reason, or `task.status.set` backward or to a
+  cancelled-outcome status without a mandatory reason
+- **THEN** the request fails with error code `reason_required` (exit 2)
+- **AND** the error carries a hint naming the `reason` field
 - **AND** the rejected attempt is recorded in history
 - **AND** the task outcome is unchanged
 
+#### Scenario: Complete through a synonym operation
+
+- **WHEN** a client submits `task.complete`
+- **THEN** the task lands in the first enabled completed-outcome status
+- **AND** the history event is written under `task.status.set`
+
+#### Scenario: Reopen through the API
+
+- **WHEN** a client submits `task.reopen` with a non-empty `reason` for a terminal task
+- **THEN** the terminal outcome is cleared and the task lands in the first enabled status without an
+  outcome, or in the requested enabled `target_status_id` that carries no outcome
+- **AND** without the reason the request fails with `reason_required`
+
+#### Scenario: Synonym without a resolvable target
+
+- **WHEN** no enabled status carries the outcome a synonym resolves to
+- **THEN** the request fails with `target_status_unavailable` (exit 2)
+- **AND** the message and hint list the enabled statuses and the exact `[[statuses]]` entry to add
+
 #### Scenario: Create a task in a cancelled-outcome status through the API
 
-- **WHEN** a client submits `task.create` with a cancelled-outcome `status_id` and a non-empty `reason`
-- **THEN** the task is created with outcome cancelled and the trimmed reason in the `task.create` history details
-- **AND** omitting or blanking the `reason` fails with `cancel_reason_required` and creates no task
+- **WHEN** a client submits `task.create` with a cancelled-outcome `status_id` and a non-empty
+  reason
+- **THEN** the task is created with outcome cancelled and the trimmed reason in the `task.create`
+  history details
+- **AND** omitting or blanking the `reason` fails with `reason_required` and creates no task
 
 #### Scenario: Create with an unknown or disabled status through the API
 
-- **WHEN** a client submits `task.create` with a `status_id` that is missing from or disabled in the configuration
+- **WHEN** a client submits `task.create` with a `status_id` that is missing from or disabled in the
+  configuration
 - **THEN** the request fails with error code `invalid_status`
 - **AND** no task is created
 
@@ -216,13 +248,18 @@ report and retained safety snapshot metadata.
 
 ### Requirement: Map API error codes to HTTP statuses in the embedded UI server
 
-The embedded UI server MUST map stable API error codes to HTTP statuses: client errors to 400 (invalid request, `cancel_reason_required`, `invalid_status`, `project_id_mismatch`, `config_invalid`), missing resources to 404, and state conflicts (terminal/archived task, lock conflicts, invalid transition) to 409; all other failures MUST remain 500. Error bodies MUST keep the `error` message and add the machine `code`.
+The embedded UI server MUST map stable API error codes to HTTP statuses: client errors to 400
+(invalid request, `reason_required`, `target_status_unavailable`, `invalid_status`,
+`project_id_mismatch`, `config_invalid`), missing resources to 404, and state conflicts
+(terminal/archived task, lock conflicts) to 409; `state_mismatch` and all other failures MUST remain
+500. Error bodies MUST keep the `error` message and add the machine `code`.
 
 #### Scenario: Cancel without a reason over HTTP
 
-- **WHEN** a client PATCHes a task status to a cancelled-outcome status without a reason through the UI server
+- **WHEN** a client PATCHes a task status to a cancelled-outcome status without a reason through the
+  UI server
 - **THEN** the response is HTTP 400
-- **AND** the body contains `code` `cancel_reason_required` and the `error` message
+- **AND** the body contains `code` `reason_required` and the `error` message
 
 #### Scenario: Create with an unknown status over HTTP
 
@@ -262,18 +299,24 @@ The `todoing api` stdin transport MUST accept the lock credential from the top-l
 
 ### Requirement: Report binary version and project configuration in store info
 
-`store.info` MUST include `todoing_version`, the version of the binary serving the request, and `config`, the effective project configuration, in addition to the existing fields. `config` MUST match the `todoing config --json` shape: `format_version`, `statuses` (id, label, enabled, outcome when set), `transitions`, `policy`, and `locking`. The fields MUST be additive: `api_version` stays 1 and no existing field changes meaning.
+`store.info` MUST include `todoing_version`, the serving binary's version, and `config`, the
+effective project configuration matching `todoing config --json`: `format_version`, `statuses`,
+`transitions` (deprecated, serialized unchanged), `policy`, `locking`, and `status_hint`. The fields
+are additive: `api_version` stays 1 and no existing field changes meaning.
 
 #### Scenario: An API-only consumer learns the binary version and project configuration
 
-- **WHEN** a client sends `store.info` to a project whose `.todoing/config.toml` defines custom statuses, transitions, policy, and locking
+- **WHEN** a client sends `store.info` to a project whose `.todoing/config.toml` defines custom
+  statuses, transitions, policy, and locking
 - **THEN** the result contains `todoing_version` equal to the serving binary's version
-- **AND** `config` reports exactly the configured statuses (with labels, enabled flags, and outcomes), transitions, policy settings, and locking settings
+- **AND** `config` reports exactly the configured statuses, transitions, policy settings, locking
+  settings, and a `status_hint` with resolved synonym targets
 
 #### Scenario: The API config never drifts from the CLI
 
-- **WHEN** a client compares the `config` object of a `store.info` result with the `data` object of `todoing config --json` for the same project
-- **THEN** the two JSON values are equal
+- **WHEN** a client compares the `config` object of a `store.info` result with the `data` object of
+  `todoing config --json` for the same project
+- **THEN** the two JSON values are equal, `status_hint` included
 
 ### Requirement: Report task lock state in task reads
 
@@ -446,3 +489,55 @@ documented exit codes and HTTP statuses.
 - **WHEN** a group error response is produced
 - **THEN** it uses the unchanged API v1 error envelope
 - **AND** no new envelope property is introduced
+
+### Requirement: Carry return counts in task objects
+
+Task objects returned by `task.get` and `task.list` MUST include `returns`: the number of successful
+status changes whose target is earlier than the source by the current board order, derived from the
+operation history at read time. The field MUST always be present as an integer, 0 included. No
+storage column and no backfill MAY be introduced for it.
+
+#### Scenario: Read an untouched task
+
+- **WHEN** a client reads a task that was never moved backward
+- **THEN** the task object reports `returns` as 0
+
+#### Scenario: Read a task after a backward move
+
+- **WHEN** a client moves a task to an earlier board-order status with a reason and reads it again
+- **THEN** the task object reports `returns` incremented by one
+
+### Requirement: Attach hints to status pipeline errors
+
+API error objects for status-pipeline rejections (`reason_required`,
+`target_status_unavailable`, `state_mismatch`, `task_terminal`, `task_archived`, `invalid_status`)
+MAY carry an optional `hint` string naming the exact next command or field. The field is additive:
+errors without a hint and clients that ignore `hint` MUST keep working.
+
+#### Scenario: A reason refusal names the field
+
+- **WHEN** `task.status.set` fails with `reason_required`
+- **THEN** the error object carries a `hint` naming the `reason` field
+
+#### Scenario: An unavailable target names the config entry
+
+- **WHEN** a terminal operation fails with `target_status_unavailable`
+- **THEN** the `hint` lists the enabled statuses and the exact `[[statuses]]` entry to add
+
+### Requirement: Verify stored state after a status change
+
+After writing a status change, the same transaction MUST re-read the task and compare its status and
+outcome with the requested intent. A mismatch MUST roll the transaction back and fail with the
+stable code `state_mismatch` (exit 70) and a hint to run `todoing verify`.
+
+#### Scenario: A verified write commits
+
+- **WHEN** a status change commits and the re-read state matches the intent
+- **THEN** the operation reports success
+
+#### Scenario: A divergent write is rejected
+
+- **WHEN** the re-read state diverges from the requested status or outcome
+- **THEN** the operation fails with `state_mismatch` (exit 70)
+- **AND** the hint tells the caller to run `todoing verify`
+- **AND** the divergent write is not committed
