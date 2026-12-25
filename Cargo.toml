@@ -1,6 +1,6 @@
 [package]
 name = "todoing"
-version = "2.0.4"
+version = "2.1.0"
 edition = "2024"
 description = "Local, git-friendly task manager for AI agents and humans"
 readme = "README.md"
