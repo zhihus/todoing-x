@@ -1,0 +1,91 @@
+# Tasks: agent ergonomics
+
+One change, one Todoing group (`g-agent-ergonomics`), ten tasks. The order below is the
+implementation order; each numbered section is one Todoing task and ends with one commit linked to
+that task (`todoing commit <id> <sha>`). Test-first per task: the test of the task MUST be written
+and observed failing before its implementation starts; paste the verbatim red and green runs into
+the execution record of that task.
+
+## A — #38 Show the group and dependencies on the task
+
+- [ ] A.1 Test first: `see` text card of a grouped task with dependencies shows `group:` and
+      `depends:`; an ungrouped task without dependencies shows neither line; `ls` text shows the
+      group id of grouped tasks and nothing extra for ungrouped ones; `see --json` and `ls --json`
+      keys are unchanged.
+- [ ] A.2 Implement; update SKILL.md where `see` and `ls` are described.
+
+## B — #39 `next_task_id` prefers `in_progress`
+
+- [ ] B.1 Test first: a group whose position-0 member is open in the first status and whose
+      position-2 member is `in_progress` reports `next_task_id` of the `in_progress` member; a
+      group without an `in_progress` member keeps the first open member by position; `done`,
+      `stalled`, and `empty` groups still report null.
+- [ ] B.2 Implement in the group projection; both `group show --json` and `group.get` agree.
+
+## C — #40 `depends list` reports status, outcome, and done-ness
+
+- [ ] C.1 Test first: `depends list --json` keeps `data` as task numbers and adds the detailed
+      objects (`task_id`, `status_id`, `outcome`, `satisfied`); `satisfied` is true for `completed`
+      and false for open and `cancelled`; text output shows the same data and a done mark.
+- [ ] C.2 Implement; update SKILL.md.
+
+## D — #41 Group errors carry a hint; `--reason` is documented as required
+
+- [ ] D.1 Test first: `group member add|mv|rm`, `link add|rm`, and `group set` without `--reason`
+      print `Hint:` with the ready-to-run command; `group_not_found`, `group_member_not_found`,
+      `group_link_not_found`, `group_already_exists`, and `group_required_link_limit` carry a hint
+      on CLI and API; help of every reason-taking command marks `--reason` required and has an
+      example.
+- [ ] D.2 Implement; update SKILL.md.
+
+## E — #42 Aliases and the `method` hint
+
+- [ ] E.1 Test first: `group member move` behaves as `member mv`; `group update` behaves as
+      `group set`; `mv` and `set` still work; a request with `method` instead of `operation` is
+      rejected with `invalid_request` and a hint naming `operation`.
+- [ ] E.2 Implement.
+
+## F — #43 Lock help
+
+- [ ] F.1 Test first: `lock release --help` shows an example with `TODOING_LOCK_TOKEN`;
+      `lock acquire --help` describes `<ID>`.
+- [ ] F.2 Implement.
+
+## G — #44 Move a task between groups in one command
+
+- [ ] G.1 Test first: `group member mv <from> <task> --to-group <to> --reason "..."` removes the
+      task from the source, inserts it into the target (at `--position`, else at the end), compacts
+      both groups, and appends one history row; `--to-group` equal to the current group is a plain
+      move; unknown target → `group_not_found`; archived task → `task_archived`; the API
+      `group.member.move` with `target_group_id` behaves the same.
+- [ ] G.2 Implement; update SKILL.md and `docs/api/v1/operations.md`.
+
+## H — #45 Group help states that no lock is needed
+
+- [ ] H.1 Test first: `todoing group --help` states that changing order and membership does not
+      require a task lock.
+- [ ] H.2 Implement.
+
+## I — #46 `group_member_conflict` exits with code 2
+
+- [ ] I.1 Test first: adding a task that belongs to another group exits with 2 on the CLI and
+      through the API; HTTP status stays 409.
+- [ ] I.2 Implement; update the docs that state exit 4 for this code.
+
+## J — #47 `history` prints events without `--json`
+
+- [ ] J.1 Test first: `todoing history <id>` prints one line per event with operation, actor, and
+      time; `--json` is unchanged.
+- [ ] J.2 Implement.
+
+## Gates
+
+- [ ] G.1 `cargo fmt` exits 0.
+- [ ] G.2 `cargo clippy --all-targets -- -D warnings` exits 0.
+- [ ] G.3 `cargo test` exits 0.
+- [ ] G.4 `openspec validate --all` and `openspec validate agent-ergonomics --strict` exit 0.
+
+## Execution record
+
+Filled in by the implementer: per task the verbatim red run, the verbatim green run, the commit
+SHA, and any existing test assertion edited because its text changed.
