@@ -118,6 +118,8 @@ CLI `--json` shapes differ by surface: `todoing group ls --json` puts the group 
 
 ## JSON interface
 
+For simple operations the plain CLI is the recommended surface — `todoing --json` (or `--json` after the command) gives machine-readable output and `--actor` sets the history actor. Use `todoing api` only for the operations that have no CLI command (`task.external-ref.*`, `task.review.*`, `task.commit.finalize`, `task.version.approve`, `task.version.compare`) and for programmatic lock heartbeat/fencing/recovery flows that use the envelope `lock_token` channel (the CLI's `lock acquire/heartbeat/release/recover` cover interactive use, with the token via TODOING_LOCK_TOKEN).
+
 Use --json for machine-readable CLI output. API v1 processes one JSON request per invocation:
 
 ```bash
@@ -145,6 +147,7 @@ The bundled hooks commands and scripts belong to the legacy Markdown workflow. D
 
 - Run commands from the project root so Todoing resolves the correct project-local store.
 - Use the CLI or JSON API; do not edit SQLite files directly.
+- Prefer the plain CLI (with `--json`/`--actor`) for simple operations; reach for `todoing api` only for the operations without a CLI command and for orchestrator-managed lock heartbeat/fencing/recovery.
 - Inspect the configured statuses before changing task status; `todoing config` (or `status_hint` in `todoing config --json`) says which command closes, cancels, and reopens a task in this project.
 - On any status-pipeline failure, follow the hint: the CLI prints `Hint: ...` on stderr after `Error: ...`, and the JSON error carries the same text in `error.hint`. It names the exact next command or field — run it instead of guessing.
 - Use a lock for the full duration of an agent work session when exclusive ownership is required.
