@@ -5,21 +5,54 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, backup::Backu
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File},
-    io::Read,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 4;
+const SCHEMA_VERSION: u32 = 17;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
 const EXTENSIONS_SCHEMA: &str = include_str!("../../migrations/0003_task_references_reviews.sql");
-const GROUPS_SCHEMA: &str = include_str!("../../migrations/0004_task_groups.sql");
+const TASK_GROUPS_SCHEMA: &str = include_str!("../../migrations/0017_task_groups.sql");
+/// SHA-256 of `migrations/0004_task_groups.sql` exactly as shipped by the local
+/// line (schema version 4). Stores created with that file recorded this value in
+/// `schema_migrations` row 4; reconciliation recognises them by this constant
+/// (the new idempotent 0017 file has a different checksum).
+const LOCAL_GROUP_SCHEMA_V4_CHECKSUM: &str =
+    "a7750ebf424d70aca8666f1c9a2bf12868b06d487a77d0b8de8335480ae12adc";
+const CALENDAR_SCHEMA: &str =
+    include_str!("../../migrations/0004_calendar_recurrence_delivery.sql");
+const EVENT_PARTICIPANTS_SCHEMA: &str =
+    include_str!("../../migrations/0005_calendar_event_participants.sql");
+const TASK_TIME_BLOCKING_SCHEMA: &str =
+    include_str!("../../migrations/0006_task_time_blocking.sql");
+const RECURRENCE_MATERIALIZATION_SCHEMA: &str =
+    include_str!("../../migrations/0007_recurrence_materialization.sql");
+const ALL_DAY_OCCURRENCE_DATES_SCHEMA: &str =
+    include_str!("../../migrations/0008_all_day_occurrence_dates.sql");
+const ALL_DAY_OVERRIDE_VALIDATION_SCHEMA: &str =
+    include_str!("../../migrations/0009_all_day_override_validation.sql");
+const RECURRENCE_SERIES_SEGMENTS_SCHEMA: &str =
+    include_str!("../../migrations/0010_recurrence_series_segments.sql");
+const RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA: &str =
+    include_str!("../../migrations/0011_recurrence_series_segment_activation.sql");
+const SCHEDULER_CLAIMS_SCHEMA: &str =
+    include_str!("../../migrations/0012_scheduler_claims_and_watermark.sql");
+const DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA: &str =
+    include_str!("../../migrations/0013_delivery_recipient_snapshot.sql");
+const RECOVERY_SUMMARIES_SCHEMA: &str =
+    include_str!("../../migrations/0014_recovery_summaries.sql");
+const FALLBACK_DELIVERIES_SCHEMA: &str =
+    include_str!("../../migrations/0015_fallback_delivery.sql");
+const API_REQUEST_IDEMPOTENCY_SCHEMA: &str =
+    include_str!("../../migrations/0016_api_request_idempotency.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
+    ("table", "api_requests"),
     ("table", "store_metadata"),
     ("table", "tasks"),
     ("table", "task_labels"),
@@ -34,7 +67,40 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "task_groups"),
     ("table", "task_group_members"),
     ("table", "task_group_links"),
+    ("table", "calendar_events"),
+    ("table", "calendar_event_participants"),
+    ("table", "calendar_event_history"),
+    ("table", "recurrence_series"),
+    ("index", "idx_recurrence_series_task_root"),
+    ("index", "idx_recurrence_series_event_root"),
+    ("index", "idx_recurrence_series_parent"),
+    ("index", "idx_recurrence_series_active_parent"),
+    ("trigger", "recurrence_series_segment_shape_insert"),
+    ("trigger", "recurrence_series_segment_shape_update"),
+    ("table", "occurrences"),
+    ("table", "occurrence_overrides"),
+    ("table", "recurrence_exdates"),
+    ("table", "occurrence_history"),
+    ("table", "alarms"),
+    ("table", "alarm_recipients"),
+    ("table", "deliveries"),
+    ("table", "delivery_attempts"),
+    ("table", "recovery_batches"),
+    ("table", "recovery_missed_deliveries"),
+    ("table", "recovery_batch_attempts"),
+    ("table", "scheduler_state"),
+    ("table", "holiday_dataset_versions"),
+    ("table", "holiday_dates"),
+    ("table", "api_idempotency"),
     ("index", "idx_tasks_status"),
+    ("index", "idx_tasks_due_at"),
+    ("index", "idx_tasks_start_at"),
+    ("index", "idx_tasks_time_blocking_start"),
+    ("index", "idx_occurrences_series_start"),
+    ("index", "idx_occurrences_series_start_date"),
+    ("index", "idx_occurrences_task_start_date"),
+    ("index", "idx_occurrences_event_start_date"),
+    ("index", "idx_occurrence_history_occurrence"),
     ("index", "idx_task_labels_key"),
     ("index", "idx_task_commit_refs_sha"),
     ("index", "idx_tasks_outcome"),
@@ -52,9 +118,39 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("index", "idx_group_members_order"),
     ("index", "idx_group_links_order"),
     ("index", "idx_groups_updated"),
+    ("index", "idx_event_participants_event_order"),
+    ("index", "idx_calendar_event_history_event"),
+    ("index", "idx_occurrences_task_due"),
+    ("index", "idx_occurrences_event_start"),
+    ("index", "idx_occurrences_series_status"),
+    ("index", "idx_alarms_task"),
+    ("index", "idx_alarms_event"),
+    ("index", "idx_alarms_occurrence"),
+    ("index", "idx_deliveries_alarm_occurrence_recipient"),
+    ("index", "idx_deliveries_alarm_once_recipient"),
+    ("index", "idx_deliveries_due"),
+    ("index", "idx_deliveries_recipient_status"),
+    ("index", "idx_delivery_attempts_cycle"),
+    ("index", "idx_recovery_batches_recipient_status"),
+    ("index", "idx_deliveries_claim_expiry"),
+    ("index", "idx_deliveries_fallback_parent"),
+    ("index", "idx_deliveries_kind_due"),
+    ("trigger", "deliveries_validate_kind_insert"),
+    ("trigger", "deliveries_validate_kind_update"),
+    ("trigger", "deliveries_prevent_fallback_parent_delete"),
+    ("index", "idx_recovery_batches_claim_expiry"),
+    ("index", "idx_recovery_missed_window"),
+    ("index", "idx_recovery_attempts_batch"),
+    ("index", "idx_holiday_dates_date"),
     ("trigger", "tasks_no_delete"),
     ("trigger", "task_versions_no_update"),
     ("trigger", "task_versions_no_delete"),
+    ("trigger", "occurrence_history_no_update"),
+    ("trigger", "occurrence_history_no_delete"),
+    ("trigger", "occurrences_date_shape_insert"),
+    ("trigger", "occurrences_date_shape_update"),
+    ("trigger", "occurrence_overrides_date_shape_insert"),
+    ("trigger", "occurrence_overrides_date_shape_update"),
     ("trigger", "operation_history_no_update"),
     ("trigger", "operation_history_no_delete"),
     ("trigger", "task_locks_no_delete"),
@@ -62,6 +158,10 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("trigger", "tasks_archive_metadata_update"),
     ("trigger", "task_reviews_no_update"),
     ("trigger", "task_reviews_no_delete"),
+    ("trigger", "calendar_event_history_no_update"),
+    ("trigger", "calendar_event_history_no_delete"),
+    ("trigger", "delivery_attempts_no_update"),
+    ("trigger", "delivery_attempts_no_delete"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -103,8 +203,8 @@ pub struct Store {
 impl Store {
     pub fn initialize(root: impl AsRef<Path>, project_id: ProjectId) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
+        crate::security::prepare_project_store(&root).map_err(StoreError::InvalidConfig)?;
         let todoing_dir = root.join(".todoing");
-        fs::create_dir_all(&todoing_dir)?;
 
         let database_path = todoing_dir.join("todoing.db");
         if database_path.exists() {
@@ -139,8 +239,8 @@ impl Store {
         )?;
         connection.execute_batch(ARCHIVE_SCHEMA)?;
         connection.execute(
-            "UPDATE store_metadata SET value = ?1 WHERE key = 'schema_version'",
-            params![SCHEMA_VERSION.to_string()],
+            "UPDATE store_metadata SET value = '2' WHERE key = 'schema_version'",
+            [],
         )?;
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (2, ?1, ?2)",
@@ -148,21 +248,141 @@ impl Store {
         )?;
         connection.execute_batch(EXTENSIONS_SCHEMA)?;
         connection.execute(
-            "UPDATE store_metadata SET value = ?1 WHERE key = 'schema_version'",
-            params![SCHEMA_VERSION.to_string()],
+            "UPDATE store_metadata SET value = '3' WHERE key = 'schema_version'",
+            [],
         )?;
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (3, ?1, ?2)",
             params![extensions_schema_checksum(), created_at],
         )?;
-        connection.execute_batch(GROUPS_SCHEMA)?;
+        connection.execute_batch(CALENDAR_SCHEMA)?;
         connection.execute(
-            "UPDATE store_metadata SET value = ?1 WHERE key = 'schema_version'",
-            params![SCHEMA_VERSION.to_string()],
+            "UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'",
+            [],
         )?;
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (4, ?1, ?2)",
-            params![groups_schema_checksum(), created_at],
+            params![calendar_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(EVENT_PARTICIPANTS_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '5' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (5, ?1, ?2)",
+            params![event_participants_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(TASK_TIME_BLOCKING_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '6' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (6, ?1, ?2)",
+            params![task_time_blocking_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(RECURRENCE_MATERIALIZATION_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '7' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (7, ?1, ?2)",
+            params![recurrence_materialization_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(ALL_DAY_OCCURRENCE_DATES_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '8' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (8, ?1, ?2)",
+            params![all_day_occurrence_dates_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '9' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (9, ?1, ?2)",
+            params![all_day_override_validation_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(RECURRENCE_SERIES_SEGMENTS_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '10' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (10, ?1, ?2)",
+            params![recurrence_series_segments_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '11' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (11, ?1, ?2)",
+            params![
+                recurrence_series_segment_activation_schema_checksum(),
+                created_at
+            ],
+        )?;
+        connection.execute_batch(SCHEDULER_CLAIMS_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '12' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (12, ?1, ?2)",
+            params![scheduler_claims_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '13' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (13, ?1, ?2)",
+            params![delivery_recipient_snapshot_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(RECOVERY_SUMMARIES_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '14' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (14, ?1, ?2)",
+            params![recovery_summaries_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(FALLBACK_DELIVERIES_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '15' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (15, ?1, ?2)",
+            params![fallback_deliveries_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(API_REQUEST_IDEMPOTENCY_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '16' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (16, ?1, ?2)",
+            params![api_request_idempotency_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(TASK_GROUPS_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '17' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (17, ?1, ?2)",
+            params![task_groups_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -190,6 +410,7 @@ impl Store {
         expected_project_id: Option<&ProjectId>,
     ) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
+        crate::security::secure_project_store(&root).map_err(StoreError::InvalidConfig)?;
         let todoing_dir = root.join(".todoing");
         let database_path = todoing_dir.join("todoing.db");
         if !database_path.is_file() {
@@ -208,7 +429,7 @@ impl Store {
                 actual: project_id_raw,
             });
         }
-        migrate_schema(&mut connection)?;
+        migrate_schema(&mut connection, &todoing_dir, &project_id)?;
         drop(connection);
 
         let store = Self {
@@ -652,7 +873,11 @@ fn metadata_value(connection: &Connection, key: &str) -> Result<String, StoreErr
         .ok_or_else(|| StoreError::MissingMetadata(key.to_owned()))
 }
 
-fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
+fn migrate_schema(
+    connection: &mut Connection,
+    todoing_dir: &Path,
+    project_id: &ProjectId,
+) -> Result<(), StoreError> {
     let version_raw = metadata_value(connection, "schema_version")?;
     let version = version_raw
         .parse::<u32>()
@@ -661,7 +886,22 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
         return Err(StoreError::UnsupportedSchemaVersion(version));
     }
 
+    // The OS releases this lock automatically if the process exits unexpectedly.
+    let _migration_lock = if version < SCHEMA_VERSION {
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(todoing_dir.join("migration.lock"))?;
+        lock_file.lock()?;
+        Some(lock_file)
+    } else {
+        None
+    };
+
     if version == 1 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 1, 2)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let locked_version = metadata_value(&transaction, "schema_version")?
             .parse::<u32>()
@@ -687,6 +927,7 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
     }
 
     if version <= 2 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 2, 3)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let locked_version = metadata_value(&transaction, "schema_version")?
             .parse::<u32>()
@@ -712,13 +953,14 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
     }
 
     if version <= 3 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 3, 4)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let locked_version = metadata_value(&transaction, "schema_version")?
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 3 {
             verify_migration_checksum(&transaction, 3, extensions_schema_checksum())?;
-            transaction.execute_batch(GROUPS_SCHEMA)?;
+            transaction.execute_batch(CALENDAR_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'",
                 [],
@@ -726,7 +968,374 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
             transaction.execute(
                 "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (4, ?1, ?2)",
                 params![
-                    groups_schema_checksum(),
+                    calendar_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 4 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 4, 5)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 4 {
+            let row4_checksum: String = transaction.query_row(
+                "SELECT checksum FROM schema_migrations WHERE version = 4",
+                [],
+                |row| row.get(0),
+            )?;
+            if row4_checksum == LOCAL_GROUP_SCHEMA_V4_CHECKSUM {
+                reconcile_legacy_group_store(&transaction)?;
+            } else {
+                verify_migration_checksum(&transaction, 4, calendar_schema_checksum())?;
+                transaction.execute_batch(EVENT_PARTICIPANTS_SCHEMA)?;
+                transaction.execute(
+                    "UPDATE store_metadata SET value = '5' WHERE key = 'schema_version'",
+                    [],
+                )?;
+                transaction.execute(
+                    "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (5, ?1, ?2)",
+                    params![
+                        event_participants_schema_checksum(),
+                        Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                    ],
+                )?;
+            }
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 5 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 5, 6)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 5 {
+            verify_migration_checksum(&transaction, 5, event_participants_schema_checksum())?;
+            transaction.execute_batch(TASK_TIME_BLOCKING_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '6' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (6, ?1, ?2)",
+                params![
+                    task_time_blocking_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 6 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 6, 7)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 6 {
+            verify_migration_checksum(&transaction, 6, task_time_blocking_schema_checksum())?;
+            transaction.execute_batch(RECURRENCE_MATERIALIZATION_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '7' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (7, ?1, ?2)",
+                params![
+                    recurrence_materialization_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 7 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 7, 8)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 7 {
+            verify_migration_checksum(
+                &transaction,
+                7,
+                recurrence_materialization_schema_checksum(),
+            )?;
+            transaction.execute_batch(ALL_DAY_OCCURRENCE_DATES_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '8' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (8, ?1, ?2)",
+                params![
+                    all_day_occurrence_dates_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 8 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 8, 9)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 8 {
+            verify_migration_checksum(&transaction, 8, all_day_occurrence_dates_schema_checksum())?;
+            transaction.execute_batch(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '9' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (9, ?1, ?2)",
+                params![
+                    all_day_override_validation_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 9 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 9, 10)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 9 {
+            verify_migration_checksum(
+                &transaction,
+                9,
+                all_day_override_validation_schema_checksum(),
+            )?;
+            transaction.execute_batch(RECURRENCE_SERIES_SEGMENTS_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '10' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (10, ?1, ?2)",
+                params![
+                    recurrence_series_segments_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 10 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 10, 11)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 10 {
+            verify_migration_checksum(
+                &transaction,
+                10,
+                recurrence_series_segments_schema_checksum(),
+            )?;
+            transaction.execute_batch(RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '11' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (11, ?1, ?2)",
+                params![
+                    recurrence_series_segment_activation_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 11 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 11, 12)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 11 {
+            verify_migration_checksum(
+                &transaction,
+                11,
+                recurrence_series_segment_activation_schema_checksum(),
+            )?;
+            transaction.execute_batch(SCHEDULER_CLAIMS_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '12' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (12, ?1, ?2)",
+                params![
+                    scheduler_claims_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 12 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 12, 13)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 12 {
+            verify_migration_checksum(&transaction, 12, scheduler_claims_schema_checksum())?;
+            transaction.execute_batch(DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '13' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (13, ?1, ?2)",
+                params![
+                    delivery_recipient_snapshot_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 13 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 13, 14)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 13 {
+            verify_migration_checksum(
+                &transaction,
+                13,
+                delivery_recipient_snapshot_schema_checksum(),
+            )?;
+            transaction.execute_batch(RECOVERY_SUMMARIES_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '14' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (14, ?1, ?2)",
+                params![
+                    recovery_summaries_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 14 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 14, 15)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 14 {
+            verify_migration_checksum(&transaction, 14, recovery_summaries_schema_checksum())?;
+            transaction.execute_batch(FALLBACK_DELIVERIES_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '15' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (15, ?1, ?2)",
+                params![
+                    fallback_deliveries_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 15 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 15, 16)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 15 {
+            verify_migration_checksum(&transaction, 15, fallback_deliveries_schema_checksum())?;
+            transaction.execute_batch(API_REQUEST_IDEMPOTENCY_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '16' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (16, ?1, ?2)",
+                params![
+                    api_request_idempotency_schema_checksum(),
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                ],
+            )?;
+        } else if locked_version > SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+        }
+        transaction.commit()?;
+    }
+
+    if version <= 16 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 16, 17)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let locked_version = metadata_value(&transaction, "schema_version")?
+            .parse::<u32>()
+            .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+        if locked_version == 16 {
+            verify_migration_checksum(&transaction, 16, api_request_idempotency_schema_checksum())?;
+            transaction.execute_batch(TASK_GROUPS_SCHEMA)?;
+            transaction.execute(
+                "UPDATE store_metadata SET value = '17' WHERE key = 'schema_version'",
+                [],
+            )?;
+            transaction.execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (17, ?1, ?2)",
+                params![
+                    task_groups_schema_checksum(),
                     Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
                 ],
             )?;
@@ -737,6 +1346,314 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StoreError> {
     }
 
     validate_schema(connection)
+}
+
+/// Brings a legacy local-line store (schema version 4 whose row 4 carries the
+/// checksum of the old `0004_task_groups.sql`) up to version 17 inside the
+/// caller's exclusive transaction: row 4 is replaced by the calendar checksum,
+/// migrations 5-16 are applied in order, and the idempotent group schema
+/// (0017) is recorded without touching the already existing group tables.
+fn reconcile_legacy_group_store(transaction: &Connection) -> Result<(), StoreError> {
+    transaction.execute_batch(CALENDAR_SCHEMA)?;
+    transaction.execute(
+        "UPDATE schema_migrations SET checksum = ?1 WHERE version = 4",
+        params![calendar_schema_checksum()],
+    )?;
+    let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+    let steps: [(&str, u32, String); 12] = [
+        (
+            EVENT_PARTICIPANTS_SCHEMA,
+            5,
+            event_participants_schema_checksum(),
+        ),
+        (
+            TASK_TIME_BLOCKING_SCHEMA,
+            6,
+            task_time_blocking_schema_checksum(),
+        ),
+        (
+            RECURRENCE_MATERIALIZATION_SCHEMA,
+            7,
+            recurrence_materialization_schema_checksum(),
+        ),
+        (
+            ALL_DAY_OCCURRENCE_DATES_SCHEMA,
+            8,
+            all_day_occurrence_dates_schema_checksum(),
+        ),
+        (
+            ALL_DAY_OVERRIDE_VALIDATION_SCHEMA,
+            9,
+            all_day_override_validation_schema_checksum(),
+        ),
+        (
+            RECURRENCE_SERIES_SEGMENTS_SCHEMA,
+            10,
+            recurrence_series_segments_schema_checksum(),
+        ),
+        (
+            RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA,
+            11,
+            recurrence_series_segment_activation_schema_checksum(),
+        ),
+        (
+            SCHEDULER_CLAIMS_SCHEMA,
+            12,
+            scheduler_claims_schema_checksum(),
+        ),
+        (
+            DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA,
+            13,
+            delivery_recipient_snapshot_schema_checksum(),
+        ),
+        (
+            RECOVERY_SUMMARIES_SCHEMA,
+            14,
+            recovery_summaries_schema_checksum(),
+        ),
+        (
+            FALLBACK_DELIVERIES_SCHEMA,
+            15,
+            fallback_deliveries_schema_checksum(),
+        ),
+        (
+            API_REQUEST_IDEMPOTENCY_SCHEMA,
+            16,
+            api_request_idempotency_schema_checksum(),
+        ),
+    ];
+    for (schema, version, checksum) in steps {
+        transaction.execute_batch(schema)?;
+        transaction.execute(
+            "UPDATE store_metadata SET value = ?1 WHERE key = 'schema_version'",
+            params![version.to_string()],
+        )?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (?1, ?2, ?3)",
+            params![version, checksum, created_at],
+        )?;
+    }
+    transaction.execute_batch(TASK_GROUPS_SCHEMA)?;
+    transaction.execute(
+        "UPDATE store_metadata SET value = '17' WHERE key = 'schema_version'",
+        [],
+    )?;
+    transaction.execute(
+        "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (17, ?1, ?2)",
+        params![task_groups_schema_checksum(), created_at],
+    )?;
+    Ok(())
+}
+
+fn create_pre_upgrade_snapshot(
+    connection: &mut Connection,
+    todoing_dir: &Path,
+    project_id: &ProjectId,
+    from_version: u32,
+    to_version: u32,
+) -> Result<(), StoreError> {
+    // A store that already reached `to_version` (e.g. a reconciled legacy v4
+    // group store that jumped straight to 17) needs no pre-upgrade snapshot.
+    let current_version = metadata_value(connection, "schema_version")?
+        .parse::<u32>()
+        .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+    if current_version >= to_version {
+        return Ok(());
+    }
+
+    let backup_dir = todoing_dir.join("backups");
+    fs::create_dir_all(&backup_dir)?;
+
+    // Hold a SQLite write reservation while the Online Backup API copies the database.
+    let migration_guard = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let source = Connection::open(todoing_dir.join("todoing.db"))?;
+    configure_connection(&source)?;
+
+    let temporary = NamedTempFile::new_in(&backup_dir)?;
+    let temporary_path = temporary.into_temp_path();
+    let mut target = Connection::open(&temporary_path)?;
+    configure_connection(&target)?;
+    {
+        let backup = Backup::new(&source, &mut target)?;
+        backup.run_to_completion(5, Duration::from_millis(100), None)?;
+    }
+    drop(target);
+    drop(source);
+
+    let snapshot = Connection::open(&temporary_path)?;
+    snapshot.busy_timeout(BUSY_TIMEOUT)?;
+    verify_pre_upgrade_snapshot(&snapshot, project_id, from_version)?;
+    drop(snapshot);
+
+    let (size_bytes, sha256) = file_digest(&temporary_path)?;
+    OpenOptions::new()
+        .write(true)
+        .open(&temporary_path)?
+        .sync_all()?;
+
+    let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.6fZ");
+    let file_name = format!(
+        "pre-upgrade-v{from_version}-to-v{to_version}-{stamp}-{}.db",
+        std::process::id()
+    );
+    let snapshot_path = backup_dir.join(&file_name);
+    persist_backup_file(temporary_path, &snapshot_path)?;
+    sync_directory(&backup_dir)?;
+
+    let manifest = serde_json::json!({
+        "from_schema_version": from_version,
+        "to_schema_version": to_version,
+        "created_at": created_at,
+        "application_version": env!("CARGO_PKG_VERSION"),
+        "snapshot_file": file_name,
+        "size_bytes": size_bytes,
+        "sha256": sha256,
+    });
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|error| StoreError::InvalidMetadata(format!("backup_manifest: {error}")))?;
+    let manifest_temp = NamedTempFile::new_in(&backup_dir)?;
+    let manifest_temp_path = manifest_temp.into_temp_path();
+    {
+        let mut manifest_file = File::create(&manifest_temp_path)?;
+        manifest_file.write_all(&manifest_bytes)?;
+        manifest_file.sync_all()?;
+    }
+    let manifest_path = backup_dir.join(format!("{file_name}.manifest.json"));
+    persist_backup_file(manifest_temp_path, &manifest_path)?;
+    sync_directory(&backup_dir)?;
+
+    // A snapshot without a durable manifest does not satisfy the backup gate.
+    migration_guard.commit()?;
+    Ok(())
+}
+
+fn verify_pre_upgrade_snapshot(
+    connection: &Connection,
+    project_id: &ProjectId,
+    expected_version: u32,
+) -> Result<(), StoreError> {
+    let actual_project_id = metadata_value(connection, "project_id")?;
+    if actual_project_id != project_id.as_str() {
+        return Err(StoreError::ProjectIdMismatch {
+            expected: project_id.as_str().to_owned(),
+            actual: actual_project_id,
+        });
+    }
+
+    let version = metadata_value(connection, "schema_version")?
+        .parse::<u32>()
+        .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+    if version != expected_version {
+        return Err(StoreError::UnsupportedSchemaVersion(version));
+    }
+
+    let integrity: String = connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if integrity != "ok" {
+        return Err(StoreError::IntegrityCheckFailed(integrity));
+    }
+
+    let mut statement = connection.prepare("PRAGMA foreign_key_check")?;
+    let rows = statement.query_map([], |_| Ok(()))?;
+    let mut violations = 0;
+    for row in rows {
+        row?;
+        violations += 1;
+    }
+    if violations != 0 {
+        return Err(StoreError::ForeignKeyViolations(violations));
+    }
+
+    verify_migration_checksum(connection, 1, initial_schema_checksum())?;
+    if expected_version >= 2 {
+        verify_migration_checksum(connection, 2, archive_schema_checksum())?;
+    }
+    if expected_version >= 3 {
+        verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
+    }
+    if expected_version >= 4 {
+        // A v4 store is either the normal calendar schema or the legacy local
+        // group schema (row 4 carries the group checksum and is reconciled on
+        // the next open). Both are valid pre-upgrade sources.
+        let row4: String = connection
+            .query_row(
+                "SELECT checksum FROM schema_migrations WHERE version = 4",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_default();
+        if row4 != calendar_schema_checksum() && row4 != LOCAL_GROUP_SCHEMA_V4_CHECKSUM {
+            return Err(StoreError::MigrationChecksumMismatch { version: 4 });
+        }
+    }
+    if expected_version >= 5 {
+        verify_migration_checksum(connection, 5, event_participants_schema_checksum())?;
+    }
+    Ok(())
+}
+
+fn persist_backup_file(temporary_path: TempPath, destination: &Path) -> Result<(), StoreError> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+
+        const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
+        #[link(name = "Kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(
+                existing_file_name: *const u16,
+                new_file_name: *const u16,
+                flags: u32,
+            ) -> i32;
+        }
+
+        let source_path = temporary_path.to_path_buf();
+        let source: Vec<u16> = source_path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let target: Vec<u16> = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // Same-volume MoveFileEx is atomic; WRITE_THROUGH makes the move durable
+        // before returning. Omitting REPLACE_EXISTING preserves no-overwrite semantics.
+        let moved =
+            unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+        if moved == 0 {
+            return Err(StoreError::Io(std::io::Error::last_os_error()));
+        }
+        drop(temporary_path);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        temporary_path
+            .persist_noclobber(destination)
+            .map(|_| ())
+            .map_err(|error| {
+                if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                    StoreError::AlreadyExists(destination.to_path_buf())
+                } else {
+                    StoreError::Io(error.error)
+                }
+            })
+    }
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<(), StoreError> {
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn sync_directory(_path: &Path) -> Result<(), StoreError> {
+    // Windows directory handles cannot be flushed through std::fs::File.
+    // The same-volume MoveFileExW calls above use MOVEFILE_WRITE_THROUGH.
+    Ok(())
 }
 
 fn verify_migration_checksum(
@@ -781,7 +1698,28 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 1, initial_schema_checksum())?;
     verify_migration_checksum(connection, 2, archive_schema_checksum())?;
     verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
-    verify_migration_checksum(connection, 4, groups_schema_checksum())?;
+    verify_migration_checksum(connection, 4, calendar_schema_checksum())?;
+    verify_migration_checksum(connection, 5, event_participants_schema_checksum())?;
+    verify_migration_checksum(connection, 6, task_time_blocking_schema_checksum())?;
+    verify_migration_checksum(connection, 7, recurrence_materialization_schema_checksum())?;
+    verify_migration_checksum(connection, 8, all_day_occurrence_dates_schema_checksum())?;
+    verify_migration_checksum(connection, 9, all_day_override_validation_schema_checksum())?;
+    verify_migration_checksum(connection, 10, recurrence_series_segments_schema_checksum())?;
+    verify_migration_checksum(
+        connection,
+        11,
+        recurrence_series_segment_activation_schema_checksum(),
+    )?;
+    verify_migration_checksum(connection, 12, scheduler_claims_schema_checksum())?;
+    verify_migration_checksum(
+        connection,
+        13,
+        delivery_recipient_snapshot_schema_checksum(),
+    )?;
+    verify_migration_checksum(connection, 14, recovery_summaries_schema_checksum())?;
+    verify_migration_checksum(connection, 15, fallback_deliveries_schema_checksum())?;
+    verify_migration_checksum(connection, 16, api_request_idempotency_schema_checksum())?;
+    verify_migration_checksum(connection, 17, task_groups_schema_checksum())?;
     Ok(())
 }
 
@@ -797,6 +1735,64 @@ fn extensions_schema_checksum() -> String {
     hex::encode(Sha256::digest(EXTENSIONS_SCHEMA.as_bytes()))
 }
 
-fn groups_schema_checksum() -> String {
-    hex::encode(Sha256::digest(GROUPS_SCHEMA.as_bytes()))
+fn task_groups_schema_checksum() -> String {
+    hex::encode(Sha256::digest(TASK_GROUPS_SCHEMA.as_bytes()))
+}
+
+fn calendar_schema_checksum() -> String {
+    hex::encode(Sha256::digest(CALENDAR_SCHEMA.as_bytes()))
+}
+
+fn event_participants_schema_checksum() -> String {
+    hex::encode(Sha256::digest(EVENT_PARTICIPANTS_SCHEMA.as_bytes()))
+}
+
+fn task_time_blocking_schema_checksum() -> String {
+    hex::encode(Sha256::digest(TASK_TIME_BLOCKING_SCHEMA.as_bytes()))
+}
+
+fn recurrence_materialization_schema_checksum() -> String {
+    hex::encode(Sha256::digest(RECURRENCE_MATERIALIZATION_SCHEMA.as_bytes()))
+}
+
+fn all_day_occurrence_dates_schema_checksum() -> String {
+    hex::encode(Sha256::digest(ALL_DAY_OCCURRENCE_DATES_SCHEMA.as_bytes()))
+}
+
+fn all_day_override_validation_schema_checksum() -> String {
+    hex::encode(Sha256::digest(
+        ALL_DAY_OVERRIDE_VALIDATION_SCHEMA.as_bytes(),
+    ))
+}
+
+fn recurrence_series_segments_schema_checksum() -> String {
+    hex::encode(Sha256::digest(RECURRENCE_SERIES_SEGMENTS_SCHEMA.as_bytes()))
+}
+
+fn recurrence_series_segment_activation_schema_checksum() -> String {
+    hex::encode(Sha256::digest(
+        RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA.as_bytes(),
+    ))
+}
+
+fn scheduler_claims_schema_checksum() -> String {
+    hex::encode(Sha256::digest(SCHEDULER_CLAIMS_SCHEMA.as_bytes()))
+}
+
+fn delivery_recipient_snapshot_schema_checksum() -> String {
+    hex::encode(Sha256::digest(
+        DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA.as_bytes(),
+    ))
+}
+
+fn recovery_summaries_schema_checksum() -> String {
+    hex::encode(Sha256::digest(RECOVERY_SUMMARIES_SCHEMA.as_bytes()))
+}
+
+fn fallback_deliveries_schema_checksum() -> String {
+    hex::encode(Sha256::digest(FALLBACK_DELIVERIES_SCHEMA.as_bytes()))
+}
+
+fn api_request_idempotency_schema_checksum() -> String {
+    hex::encode(Sha256::digest(API_REQUEST_IDEMPOTENCY_SCHEMA.as_bytes()))
 }

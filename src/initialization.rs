@@ -7,19 +7,40 @@ use crate::{
 use std::{fs, io::Write, path::Path};
 use tempfile::NamedTempFile;
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct InitializationReport {
     pub project_id: String,
     pub schema_version: u32,
+    pub timezone_id: String,
+    pub region_detection: crate::region::SystemRegionDetection,
+    pub project_country_code: Option<String>,
+    pub project_subdivision_code: Option<String>,
 }
 
 pub fn initialize(
     root: &Path,
     requested_project_id: Option<ProjectId>,
+    requested_timezone_id: Option<&str>,
+) -> Result<InitializationReport, StoreError> {
+    initialize_with_region(
+        root,
+        requested_project_id,
+        requested_timezone_id,
+        None,
+        None,
+    )
+}
+
+pub fn initialize_with_region(
+    root: &Path,
+    requested_project_id: Option<ProjectId>,
+    requested_timezone_id: Option<&str>,
+    requested_country_code: Option<&str>,
+    requested_subdivision_code: Option<&str>,
 ) -> Result<InitializationReport, StoreError> {
     crate::git_safety::protect_private_project_data(root)?;
+    crate::security::prepare_project_store(root).map_err(StoreError::InvalidConfig)?;
     let todoing_dir = root.join(TODOING_DIR);
-    fs::create_dir_all(&todoing_dir)?;
 
     let database_path = todoing_dir.join("todoing.db");
     if database_path.exists() {
@@ -28,6 +49,14 @@ pub fn initialize(
 
     reject_legacy_store(root)?;
     ensure_project_config(&todoing_dir)?;
+    let timezone = crate::timezone::initialize_project_timezone(root, requested_timezone_id)
+        .map_err(|error| StoreError::InvalidConfig(error.to_string()))?;
+    let region = crate::region::initialize_project_region(
+        root,
+        requested_country_code,
+        requested_subdivision_code,
+    )
+    .map_err(StoreError::InvalidConfig)?;
 
     let project_id = match requested_project_id {
         Some(project_id) => project_id,
@@ -39,6 +68,10 @@ pub fn initialize(
     Ok(InitializationReport {
         project_id: store.project_id().as_str().to_owned(),
         schema_version: integrity.schema_version,
+        timezone_id: timezone.project_timezone_id,
+        region_detection: region.system_region_at_init,
+        project_country_code: region.project_country_code,
+        project_subdivision_code: region.project_subdivision_code,
     })
 }
 
@@ -115,16 +148,45 @@ mod tests {
     #[test]
     fn initializes_new_store_and_generates_project_id_when_omitted() {
         let root = tempdir().unwrap();
-        let report = initialize(root.path(), None).unwrap();
+        let report = initialize(root.path(), None, None).unwrap();
         assert!(report.project_id.starts_with("p-"));
         assert_eq!(report.project_id.len(), 34);
-        assert_eq!(report.schema_version, 4);
+        assert_eq!(report.schema_version, 17);
         let store = Store::open(
             root.path(),
             Some(&ProjectId::new(report.project_id).unwrap()),
         )
         .unwrap();
         assert_eq!(store.verify().unwrap().integrity_check, "ok");
+    }
+
+    #[test]
+    fn initializes_project_timezone_from_explicit_iana_id() {
+        let root = tempdir().unwrap();
+        let report = initialize(
+            root.path(),
+            Some(ProjectId::new("timezone-project").unwrap()),
+            Some("Europe/Berlin"),
+        )
+        .unwrap();
+
+        assert_eq!(report.timezone_id, "Europe/Berlin");
+        let timezone = crate::timezone::read_project_timezone(root.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(timezone.project_timezone_id, "Europe/Berlin");
+    }
+
+    #[test]
+    fn preserves_existing_project_timezone_when_system_timezone_may_differ() {
+        let root = tempdir().unwrap();
+        let original =
+            crate::timezone::initialize_project_timezone(root.path(), Some("Europe/Berlin"))
+                .unwrap();
+        let reopened = crate::timezone::initialize_project_timezone(root.path(), None).unwrap();
+
+        assert_eq!(reopened, original);
+        assert_eq!(reopened.project_timezone_id, "Europe/Berlin");
     }
 
     #[test]
@@ -136,7 +198,12 @@ mod tests {
         let source = ProjectConfig::default().to_toml().unwrap();
         fs::write(&config_path, &source).unwrap();
 
-        initialize(root.path(), Some(ProjectId::new("test-project").unwrap())).unwrap();
+        initialize(
+            root.path(),
+            Some(ProjectId::new("test-project").unwrap()),
+            None,
+        )
+        .unwrap();
 
         assert_eq!(fs::read_to_string(config_path).unwrap(), source);
     }
@@ -149,7 +216,11 @@ mod tests {
         fs::write(config_dir.join("config.toml"), "not = [valid").unwrap();
 
         assert!(matches!(
-            initialize(root.path(), Some(ProjectId::new("test-project").unwrap())),
+            initialize(
+                root.path(),
+                Some(ProjectId::new("test-project").unwrap()),
+                None
+            ),
             Err(StoreError::InvalidConfig(_))
         ));
         assert!(!config_dir.join("todoing.db").exists());
@@ -161,7 +232,7 @@ mod tests {
         let id = ProjectId::new("test-project").unwrap();
         Store::initialize(root.path(), id.clone()).unwrap();
         assert!(matches!(
-            initialize(root.path(), Some(id)),
+            initialize(root.path(), Some(id), None),
             Err(StoreError::AlreadyExists(_))
         ));
     }
@@ -173,12 +244,12 @@ mod tests {
         let root_b = root.path().to_path_buf();
 
         let first = std::thread::spawn(move || {
-            initialize(&root_a, Some(ProjectId::new("project-a").unwrap()))
+            initialize(&root_a, Some(ProjectId::new("project-a").unwrap()), None)
                 .map(|report| report.project_id)
                 .map_err(|error| error.to_string())
         });
         let second = std::thread::spawn(move || {
-            initialize(&root_b, Some(ProjectId::new("project-b").unwrap()))
+            initialize(&root_b, Some(ProjectId::new("project-b").unwrap()), None)
                 .map(|report| report.project_id)
                 .map_err(|error| error.to_string())
         });
@@ -208,7 +279,11 @@ mod tests {
         fs::write(tasks.join("1.md"), "legacy task").unwrap();
 
         assert!(matches!(
-            initialize(root.path(), Some(ProjectId::new("test-project").unwrap())),
+            initialize(
+                root.path(),
+                Some(ProjectId::new("test-project").unwrap()),
+                None
+            ),
             Err(StoreError::InvalidTask(_))
         ));
         assert!(!root.path().join(TODOING_DIR).join("todoing.db").exists());

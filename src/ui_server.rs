@@ -263,10 +263,23 @@ fn task_update(task_id: Option<&str>, body: &str, ctx: &Ctx) -> (u16, String, St
     )
 }
 
+/// Fresh UUIDv4-shaped request id for the embedded UI server. Mutating API
+/// operations are idempotency-gated and reject requests without one; every
+/// UI action is a distinct mutation, so a monotonically numbered id is enough.
+fn ui_request_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "00000000-0000-4000-8000-{:012x}",
+        COUNTER.fetch_add(1, Ordering::SeqCst) + 1
+    )
+}
+
 /// Build a JSON API v1 request and run it in-process via `api::handle`.
 fn call(ctx: &Ctx, operation: &str, args: Value, lock_token: Option<&str>) -> (u16, Value) {
     let mut request = json!({
         "api_version": 1,
+        "request_id": ui_request_id(),
         "project_id": ctx.project_id,
         "actor_id": ACTOR_ID,
         "operation": operation,
@@ -414,6 +427,13 @@ to = "cancelled"
         (root, ctx)
     }
 
+    fn dummy_context() -> Ctx {
+        Ctx {
+            root: std::path::PathBuf::from("."),
+            project_id: "ui-server-test".into(),
+        }
+    }
+
     #[test]
     fn status_route_maps_reason_required_to_http_400() {
         let (_root, ctx) = test_context();
@@ -443,5 +463,42 @@ to = "cancelled"
         assert_eq!(status, 400, "client error must not be a server error");
         let body: Value = serde_json::from_str(&payload).expect("error JSON");
         assert_eq!(body["code"], "invalid_status");
+    }
+
+    #[test]
+    fn health_route_returns_project_identity() {
+        let (status, content_type, body) = route("GET", "/api/health", "", &dummy_context());
+
+        assert_eq!(status, 200);
+        assert!(content_type.starts_with("application/json"));
+        let payload: Value = serde_json::from_str(&body).expect("valid JSON");
+        assert!(payload["ok"].as_bool().unwrap_or(false));
+        assert_eq!(payload["project_id"], "ui-server-test");
+    }
+
+    #[test]
+    fn label_route_rejects_empty_label_before_storage_access() {
+        let (status, _, body) = route("POST", "/api/tasks/1/labels", "{}", &dummy_context());
+
+        assert_eq!(status, 400);
+        let payload: Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(payload["error"], "Invalid label");
+    }
+
+    #[test]
+    fn unknown_api_route_returns_not_found() {
+        let (status, _, body) = route("GET", "/api/not-a-route", "", &dummy_context());
+
+        assert_eq!(status, 404);
+        let payload: Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(payload["error"], "Not found");
+    }
+
+    #[test]
+    fn static_file_route_rejects_path_traversal() {
+        let (status, _, body) = route("GET", "/../Cargo.toml", "", &dummy_context());
+
+        assert_eq!(status, 403);
+        assert_eq!(body, "Forbidden");
     }
 }

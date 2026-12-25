@@ -45,6 +45,9 @@ For a new project without legacy task files, initialize the local SQLite store:
 ```bash
 todoing init
 todoing init --project-id my-project
+todoing init --country-code ES --subdivision-code ES-MD
+todoing region set --country-code ES --subdivision-code ES-MD
+todoing region status
 ```
 
 The project ID is generated when omitted. Initialization creates the default .todoing/config.toml only when absent, validates and preserves an existing configuration, and refuses to overwrite an existing database. If legacy Markdown task files or index.json exist, use the migration workflow instead.
@@ -105,11 +108,15 @@ todoing group show g-mvp
 todoing group member add g-mvp 3 --position 0 --reason "Implements the core flow"
 todoing verify
 todoing snapshot .todoing/snapshots/manual.db
+todoing holidays refresh --year 2027
+todoing holidays status
 ```
 
 Long bodies do not need to travel as command-line strings: `add`, `body`, and `append` accept `--body-file <PATH>`, where `-` reads stdin. The content is read as UTF-8 and used exactly as read, including any trailing newline (the legacy Markdown backend trims surrounding whitespace from bodies when reading them back, as it always has; the SQLite backend stores the content verbatim). A missing file, an unreadable file, or invalid UTF-8 fails with `io_error` (exit 5) and leaves the task unchanged. For `add`, `-b/--body` and `--body-file` are mutually exclusive; for `body` and `append`, exactly one of the positional text or `--body-file` is required. The JSON API is unaffected: it always receives the body as a JSON string.
 
 Statuses are user-configurable in `.todoing/config.toml`; `todoing status --help` derives "New status: ..." from the enabled configured statuses of the current project (the built-in `todo, in_progress, done, cancelled` list remains only as the fallback for legacy projects or unreadable configs). `add` without `-s` uses the first enabled configured status; an unknown or disabled `-s` value is rejected with `invalid_status` (exit 2), and a disallowed transition with `invalid_status_transition` (exit 4); both messages list the configured statuses. A cancellation requires a non-empty `--reason` (or API `reason`) while the policy is enabled — including when `add` targets a cancelled-outcome status directly; the reason is recorded in the task history. The policy lives in the `[policy]` section (`require_cancel_reason = true` by default, `max_cancel_reason_len = 2000`); with `require_cancel_reason = false` the cancellation reason is optional.
+
+Holiday data is downloaded only by the explicit `todoing holidays refresh --year YYYY` command. The implemented holiday commands maintain a local versioned cache. The planned recurrence scheduler and `tick` will read this cache only and will fail closed on missing coverage; `tick` is not implemented yet.
 
 Physical deletion is disabled. The legacy `delete` command remains recognized but always rejects deletion; use `cancel` to record a terminal outcome while retaining task history.
 
@@ -180,6 +187,7 @@ The optional bundled `on-create`, `before-done-git`, and `before-done-openspec` 
   tasks/                 # retained legacy source after migration
   index.json             # retained legacy source after migration
   hooks/                 # legacy hook launchers
+  holidays/              # immutable local holiday datasets and current pointers
 ```
 
 **Private project data — never commit it.** The entire `.todoing/` directory is local-only and is excluded from Git by Todoing during `init` and `migrate`. It contains the SQLite database, project-specific `config.toml`, legacy task files, migration reports, and snapshots. Do not force-add these files. Keep backups outside the source repository. Todoing refuses initialization or migration if any `.todoing/` path is already tracked.

@@ -94,7 +94,343 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 4);
+    assert_eq!(report.schema_version, 17);
+}
+
+#[test]
+fn schema_v12_adds_fenced_delivery_claims_and_scheduler_watermark() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+
+    let delivery_columns: Vec<String> = {
+        let mut statement = connection.prepare("PRAGMA table_info(deliveries)").unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    for column in [
+        "claim_token",
+        "claim_expires_at",
+        "claim_generation",
+        "error_classification",
+        "failure_reason",
+        "acknowledged_at",
+        "completed_at",
+        "skipped_at",
+    ] {
+        assert!(
+            delivery_columns.iter().any(|value| value == column),
+            "missing {column}"
+        );
+    }
+    let recovery_columns: Vec<String> = {
+        let mut statement = connection
+            .prepare("PRAGMA table_info(recovery_batches)")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    for column in ["claim_token", "claim_expires_at", "claim_generation"] {
+        assert!(
+            recovery_columns.iter().any(|value| value == column),
+            "missing {column}"
+        );
+    }
+    let scheduler_table: i64 = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduler_state')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(scheduler_table, 1);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
+}
+
+#[test]
+fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let database = store.database_path().to_path_buf();
+    drop(store);
+
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TRIGGER deliveries_validate_kind_insert;
+         DROP TRIGGER deliveries_validate_kind_update;
+         DROP TRIGGER deliveries_prevent_fallback_parent_delete;
+         DROP INDEX idx_deliveries_fallback_parent;
+         DROP INDEX idx_deliveries_kind_due;
+         DROP INDEX idx_deliveries_alarm_occurrence_recipient;
+         DROP INDEX idx_deliveries_alarm_once_recipient;
+         ALTER TABLE deliveries DROP COLUMN parent_delivery_id;
+         ALTER TABLE deliveries DROP COLUMN delivery_kind;
+         CREATE UNIQUE INDEX idx_deliveries_alarm_occurrence_recipient
+             ON deliveries(alarm_id,occurrence_id,recipient_key) WHERE occurrence_id IS NOT NULL;
+         CREATE UNIQUE INDEX idx_deliveries_alarm_once_recipient
+             ON deliveries(alarm_id,recipient_key) WHERE occurrence_id IS NULL;
+         DROP TABLE recovery_batch_attempts;
+         DROP TABLE recovery_missed_deliveries;
+         ALTER TABLE deliveries DROP COLUMN missed_reason;
+         ALTER TABLE deliveries DROP COLUMN missed_at;
+         ALTER TABLE recovery_batches DROP COLUMN attempt_count;
+         ALTER TABLE recovery_batches DROP COLUMN recipient_snapshot_json;
+         DROP TABLE scheduler_state;
+         DROP INDEX idx_deliveries_claim_expiry;
+         DROP INDEX idx_recovery_batches_claim_expiry;
+         ALTER TABLE deliveries DROP COLUMN skipped_at;
+         ALTER TABLE deliveries DROP COLUMN completed_at;
+         ALTER TABLE deliveries DROP COLUMN acknowledged_at;
+         ALTER TABLE deliveries DROP COLUMN failure_reason;
+         ALTER TABLE deliveries DROP COLUMN error_classification;
+         ALTER TABLE deliveries DROP COLUMN claim_generation;
+         ALTER TABLE deliveries DROP COLUMN claim_expires_at;
+         ALTER TABLE deliveries DROP COLUMN claim_token;
+         ALTER TABLE recovery_batches DROP COLUMN claim_generation;
+         ALTER TABLE recovery_batches DROP COLUMN claim_expires_at;
+         ALTER TABLE recovery_batches DROP COLUMN claim_token;
+         ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
+         DROP TABLE api_requests;
+         DELETE FROM schema_migrations WHERE version IN (12,13,14,15,16,17);
+         UPDATE store_metadata SET value='11' WHERE key='schema_version';",
+        )
+        .unwrap();
+    drop(connection);
+
+    let migrated = Store::open(root.path(), None).unwrap();
+    assert_eq!(migrated.verify().unwrap().schema_version, 17);
+    let backup_dir = root.path().join(".todoing").join("backups");
+    let manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-upgrade-v11-to-v12")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        manifests.len(),
+        2,
+        "v11-to-v12 backup database and manifest must exist"
+    );
+    let next_manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-upgrade-v12-to-v13")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        next_manifests.len(),
+        2,
+        "v12-to-v13 backup database and manifest must exist"
+    );
+    let final_manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-upgrade-v13-to-v14")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        final_manifests.len(),
+        2,
+        "v13-to-v14 backup database and manifest must exist"
+    );
+    let latest_manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-upgrade-v14-to-v15")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        latest_manifests.len(),
+        2,
+        "v14-to-v15 backup database and manifest must exist"
+    );
+}
+
+#[test]
+fn schema_v13_persists_immutable_delivery_recipient_snapshot() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    let column: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='recipient_snapshot_json'",
+        [], |row| row.get(0)
+    ).unwrap();
+    assert_eq!(column, 1);
+    let default_value: String = connection.query_row(
+        "SELECT dflt_value FROM pragma_table_info('deliveries') WHERE name='recipient_snapshot_json'",
+        [], |row| row.get(0)
+    ).unwrap();
+    assert_eq!(default_value, "'{}'");
+    assert_eq!(store.verify().unwrap().schema_version, 17);
+}
+
+#[test]
+fn schema_v15_supports_explicit_fallback_delivery_identity() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    let kind: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='delivery_kind'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let parent: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('deliveries') WHERE name='parent_delivery_id'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kind, 1);
+    assert_eq!(parent, 1);
+    let fallback_index: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_deliveries_fallback_parent'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fallback_index, 1);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
+}
+
+#[test]
+fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    connection
+        .execute(
+            "INSERT INTO tasks(title, status_id, created_at, updated_at)
+         VALUES ('scheduled task', 'todo', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    connection.execute(
+        "INSERT INTO calendar_events(event_id, title, start_at, end_at, timezone_id, created_at, updated_at)
+         VALUES ('event-1', 'Planning', '2026-11-30T09:00:00Z', '2026-11-30T10:00:00Z', 'Europe/Tallinn', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+        [],
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO recurrence_series(series_id, event_id, recurrence_rule, timezone_id, dtstart, created_at, updated_at)
+         VALUES ('series-1', 'event-1', 'FREQ=DAILY', 'Europe/Tallinn', '2026-11-30T09:00:00', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+        [],
+    ).unwrap();
+    assert!(connection.execute(
+        "INSERT INTO recurrence_series(series_id, event_id, recurrence_rule, timezone_id, dtstart, created_at, updated_at)
+         VALUES ('series-duplicate-root', 'event-1', 'FREQ=WEEKLY', 'Europe/Tallinn', '2026-12-01T09:00:00', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+        [],
+    ).is_err());
+    connection.execute(
+        "INSERT INTO recurrence_series(series_id, event_id, recurrence_rule, timezone_id, dtstart, created_at, updated_at, parent_series_id, segment_start_recurrence_id, segment_boundary_recurrence_id)
+         VALUES ('series-2', 'event-1', 'FREQ=WEEKLY', 'Europe/Tallinn', '2026-12-07T09:00:00', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z', 'series-1', '2026-12-07T09:00:00', '2026-11-30T09:00:00')",
+        [],
+    ).unwrap();
+    assert!(connection.execute(
+        "INSERT INTO recurrence_series(series_id, event_id, recurrence_rule, timezone_id, dtstart, created_at, updated_at, parent_series_id)
+         VALUES ('series-invalid-segment', 'event-1', 'FREQ=WEEKLY', 'Europe/Tallinn', '2026-12-07T09:00:00', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z', 'series-1')",
+        [],
+    ).is_err());
+    connection.execute(
+        "INSERT INTO occurrences(occurrence_id, series_id, recurrence_id, event_id, start_at, end_at, created_at, updated_at)
+         VALUES ('occ-1', 'series-1', '2026-11-30T09:00:00', 'event-1', '2026-11-30T09:00:00Z', '2026-11-30T10:00:00Z', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+        [],
+    ).unwrap();
+    assert!(connection.execute(
+        "INSERT INTO occurrences(occurrence_id, series_id, recurrence_id, event_id, created_at, updated_at)
+         VALUES ('occ-duplicate', 'series-1', '2026-11-30T09:00:00', 'event-1', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+        [],
+    ).is_err());
+    connection.execute(
+        "INSERT INTO alarms(alarm_id, occurrence_id, trigger_type, trigger_at, created_at, updated_at)
+         VALUES ('alarm-1', 'occ-1', 'absolute', '2026-11-30T08:00:00Z', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+        [],
+    ).unwrap();
+    let delivery = "INSERT INTO deliveries(delivery_id, alarm_id, recipient_key, idempotency_key, status, scheduled_at, cycle_id, created_at, updated_at)
+        VALUES (?1, 'alarm-1', 'user:1', ?2, 'pending', '2026-11-30T08:00:00Z', 'cycle-1', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')";
+    connection
+        .execute(delivery, rusqlite::params!["delivery-1", "key-1"])
+        .unwrap();
+    assert!(
+        connection
+            .execute(delivery, rusqlite::params!["delivery-2", "key-2"])
+            .is_err()
+    );
+    connection.execute(
+        "INSERT INTO delivery_attempts(delivery_id, cycle_id, attempt_number, started_at, completed_at, outcome)
+         VALUES ('delivery-1', 'cycle-1', 1, '2026-11-30T08:00:00Z', '2026-11-30T08:00:01Z', 'success')",
+        [],
+    ).unwrap();
+    assert!(
+        connection
+            .execute(
+                "UPDATE delivery_attempts SET outcome = 'transient_failure' WHERE attempt_id = 1",
+                [],
+            )
+            .is_err()
+    );
+    assert!(
+        connection
+            .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
+            .is_err()
+    );
+    assert_eq!(store.verify().unwrap().schema_version, 17);
+}
+
+#[test]
+fn task_time_blocking_defaults_false_and_rejects_non_boolean_values() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    connection
+        .execute(
+            "INSERT INTO tasks(title, status_id, created_at, updated_at)
+             VALUES ('non-blocking by default', 'todo', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let value: i64 = connection
+        .query_row(
+            "SELECT time_blocking FROM tasks WHERE task_id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(value, 0);
+    assert!(
+        connection
+            .execute("UPDATE tasks SET time_blocking = 2 WHERE task_id = 1", [])
+            .is_err()
+    );
 }
 
 #[test]
@@ -226,14 +562,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '5' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '18' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(5))
+        Err(StoreError::UnsupportedSchemaVersion(18))
     ));
 }
 
@@ -245,15 +581,92 @@ fn verify_rejects_migration_checksum_drift() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE schema_migrations SET checksum = 'invalid' WHERE version = 3",
+            "UPDATE schema_migrations SET checksum = 'invalid' WHERE version = 4",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         store.verify(),
-        Err(StoreError::MigrationChecksumMismatch { version: 3 })
+        Err(StoreError::MigrationChecksumMismatch { version: 4 })
     ));
+}
+
+#[test]
+fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE api_requests;
+             DELETE FROM schema_migrations WHERE version IN (16,17);
+             UPDATE store_metadata SET value='15' WHERE key='schema_version';",
+        )
+        .unwrap();
+    drop(connection);
+
+    let reopened = Store::open(root.path(), None).unwrap();
+    assert_eq!(reopened.verify().unwrap().schema_version, 17);
+    let ledger_exists: i64 = reopened
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_requests')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ledger_exists, 1);
+
+    let backup_dir = root.path().join(".todoing").join("backups");
+    let backup_found = std::fs::read_dir(backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("pre-upgrade-v15-to-v16")
+        });
+    assert!(
+        backup_found,
+        "v15-to-v16 migration must create a pre-upgrade backup"
+    );
+}
+
+#[test]
+fn open_rejects_checksum_drift_and_succeeds_after_checksum_repair() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    store
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE schema_migrations SET checksum = 'invalid' WHERE version = 4",
+            [],
+        )
+        .unwrap();
+
+    assert!(matches!(
+        Store::open(root.path(), None),
+        Err(StoreError::MigrationChecksumMismatch { version: 4 })
+    ));
+
+    let connection = Connection::open(store.database_path()).unwrap();
+    let expected = hex::encode(sha2::Sha256::digest(
+        include_str!("../../migrations/0004_calendar_recurrence_delivery.sql").as_bytes(),
+    ));
+    connection
+        .execute(
+            "UPDATE schema_migrations SET checksum = ?1 WHERE version = 4",
+            [expected],
+        )
+        .unwrap();
+    drop(connection);
+
+    let reopened = Store::open(root.path(), None).unwrap();
+    assert_eq!(reopened.verify().unwrap().schema_version, 17);
 }
 
 #[test]
@@ -584,8 +997,30 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         Some(&ProjectId::new("task-repository-tests").unwrap()),
     )
     .unwrap();
+
+    let backup_dir = todoing_dir.join("backups");
+    let backup_files: Vec<_> = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
+        .collect();
+    assert_eq!(backup_files.len(), 16);
+    for backup_path in &backup_files {
+        let manifest_path = backup_path.with_file_name(format!(
+            "{}.manifest.json",
+            backup_path.file_name().unwrap().to_string_lossy()
+        ));
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(manifest_path).unwrap()).unwrap();
+        assert_eq!(
+            manifest["size_bytes"].as_u64().unwrap(),
+            std::fs::metadata(backup_path).unwrap().len()
+        );
+        assert_eq!(manifest["sha256"].as_str().unwrap().len(), 64);
+    }
+
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 4);
+    assert_eq!(report.schema_version, 17);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -765,7 +1200,66 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 4);
+    assert_eq!(report.schema_version, 17);
+
+    let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
+        .collect::<Vec<_>>();
+    assert_eq!(backup_files.len(), 15);
+    let manifests = backup_files
+        .iter()
+        .map(|backup_path| {
+            let backup_name = backup_path.file_name().unwrap().to_string_lossy();
+            serde_json::from_slice::<serde_json::Value>(
+                &std::fs::read(
+                    todoing_dir
+                        .join("backups")
+                        .join(format!("{backup_name}.manifest.json")),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 2
+                && manifest["to_schema_version"] == 3)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 3
+                && manifest["to_schema_version"] == 4)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 4
+                && manifest["to_schema_version"] == 5)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 5
+                && manifest["to_schema_version"] == 6)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|manifest| manifest["from_schema_version"] == 6
+                && manifest["to_schema_version"] == 7)
+    );
+    assert!(manifests.iter().any(
+        |manifest| manifest["from_schema_version"] == 9 && manifest["to_schema_version"] == 10
+    ));
+    assert!(manifests.iter().any(
+        |manifest| manifest["from_schema_version"] == 10 && manifest["to_schema_version"] == 11
+    ));
 
     let repository = TaskRepository::new(store.clone(), ProjectConfig::default()).unwrap();
     let legacy_version_diff = repository
@@ -961,6 +1455,270 @@ fn failed_archive_schema_migration_rolls_back_all_ddl_and_version_changes() {
         |row| row.get(0),
     ).unwrap();
     assert_eq!(preserved_index, 1);
+
+    // A failed migration is restart-safe: after removing the conflicting object,
+    // a fresh open retries the migration from the unchanged v1 database.
+    let connection = Connection::open(&database_path).unwrap();
+    connection
+        .execute_batch("DROP INDEX idx_tasks_archive;")
+        .unwrap();
+    drop(connection);
+
+    let reopened = Store::open(
+        root.path(),
+        Some(&ProjectId::new("task-repository-tests").unwrap()),
+    )
+    .unwrap();
+    assert_eq!(reopened.verify().unwrap().schema_version, 17);
+    let migrated = reopened.connection().unwrap();
+    let archive_index: i64 = migrated
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_tasks_archive'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(archive_index, 1);
+}
+
+#[test]
+fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
+    let root = tempdir().unwrap();
+    let todoing_dir = root.path().join(".todoing");
+    std::fs::create_dir_all(&todoing_dir).unwrap();
+    let database_path = todoing_dir.join("todoing.db");
+    let connection = Connection::open(&database_path).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+        )
+        .unwrap();
+
+    let created_at = "2026-11-20T12:00:00Z";
+    let project = "task-repository-tests";
+    let migrations = [
+        include_str!("../../migrations/0001_initial.sql"),
+        include_str!("../../migrations/0002_task_archive.sql"),
+        include_str!("../../migrations/0003_task_references_reviews.sql"),
+    ];
+    connection.execute_batch(migrations[0]).unwrap();
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('schema_version', '1')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('project_id', ?1)",
+            [project],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('created_at', ?1)",
+            [created_at],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (1, ?1, ?2)",
+            rusqlite::params![
+                hex::encode(sha2::Sha256::digest(migrations[0].as_bytes())),
+                created_at
+            ],
+        )
+        .unwrap();
+
+    connection.execute_batch(migrations[1]).unwrap();
+    connection
+        .execute(
+            "UPDATE store_metadata SET value='2' WHERE key='schema_version'",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (2, ?1, ?2)",
+            rusqlite::params![
+                hex::encode(sha2::Sha256::digest(migrations[1].as_bytes())),
+                created_at
+            ],
+        )
+        .unwrap();
+
+    connection.execute_batch(migrations[2]).unwrap();
+    connection
+        .execute(
+            "UPDATE store_metadata SET value='3' WHERE key='schema_version'",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (3, ?1, ?2)",
+            rusqlite::params![
+                hex::encode(sha2::Sha256::digest(migrations[2].as_bytes())),
+                created_at
+            ],
+        )
+        .unwrap();
+
+    connection
+        .execute(
+            "INSERT INTO tasks(task_id,title,status_id,outcome,body,created_at,updated_at,archived_at,archived_by,revision_count,final_commit_sha)
+             VALUES (42,'Representative v3 task','todo',NULL,'body from v3',?1,?1,NULL,NULL,2,?2)",
+            rusqlite::params![created_at, "0123456789abcdef0123456789abcdef01234567"],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_labels(task_id,position,label,label_key) VALUES (42,0,'Legacy','legacy')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_commit_refs(task_id,position,sha) VALUES (42,0,?1)",
+            ["0123456789abcdef0123456789abcdef01234567"],
+        )
+        .unwrap();
+    let snapshot = serde_json::json!({
+        "task_id":42,"title":"Representative v3 task","status_id":"todo",
+        "outcome":null,"body":"body from v3","created_at":created_at,
+        "updated_at":created_at,"archived_at":null,"archived_by":null,
+        "revision_count":2,"final_commit_sha":"0123456789abcdef0123456789abcdef01234567",
+        "labels":["Legacy"],"commit_refs":["0123456789abcdef0123456789abcdef01234567"],
+        "dependencies":[]
+    })
+    .to_string();
+    connection
+        .execute(
+            "INSERT INTO task_versions(task_id,version_no,snapshot_json,created_at,actor_id) VALUES (42,1,?1,?2,'user:v3')",
+            rusqlite::params![snapshot, created_at],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_external_references(reference_id,task_id,namespace,value,relation,scope,created_at)
+             VALUES ('ref-v3',42,'openspec.change','legacy-change','implements','task',?1)",
+            [created_at],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_reviews(task_id,review_id,version_no,reviewer,outcome,comments_json,actor_id,created_at)
+             VALUES (42,'review-v3',1,'reviewer','approved','[]','user:reviewer',?1)",
+            [created_at],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO operation_history(task_id,actor_id,occurred_at,operation,outcome)
+             VALUES (42,'user:v3',?1,'task.create','succeeded')",
+            [created_at],
+        )
+        .unwrap();
+    drop(connection);
+
+    // Keep an independent byte-for-byte copy of the pre-upgrade database.
+    let source_copy = root.path().join("representative-v3-source.db");
+    std::fs::copy(&database_path, &source_copy).unwrap();
+    let source_hash = hex::encode(sha2::Sha256::digest(std::fs::read(&source_copy).unwrap()));
+
+    let store = Store::open(root.path(), Some(&ProjectId::new(project).unwrap())).unwrap();
+    assert_eq!(store.verify().unwrap().schema_version, 17);
+
+    let source_after = std::fs::read(&source_copy).unwrap();
+    assert_eq!(
+        hex::encode(sha2::Sha256::digest(&source_after)),
+        source_hash
+    );
+    let source_connection = Connection::open(&source_copy).unwrap();
+    let source_version: String = source_connection
+        .query_row(
+            "SELECT value FROM store_metadata WHERE key='schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(source_version, "3");
+    let source_title: String = source_connection
+        .query_row("SELECT title FROM tasks WHERE task_id=42", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(source_title, "Representative v3 task");
+
+    let migrated = store.connection().unwrap();
+    let task: (String, String, i64, Option<String>) = migrated
+        .query_row(
+            "SELECT title,body,revision_count,final_commit_sha FROM tasks WHERE task_id=42",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        task,
+        (
+            "Representative v3 task".into(),
+            "body from v3".into(),
+            2,
+            Some("0123456789abcdef0123456789abcdef01234567".into()),
+        )
+    );
+    let preserved: (i64, i64, i64) = migrated
+        .query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM task_external_references WHERE reference_id='ref-v3'),
+               (SELECT COUNT(*) FROM task_reviews WHERE review_id='review-v3'),
+               (SELECT COUNT(*) FROM operation_history WHERE task_id=42)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(preserved, (1, 1, 1));
+
+    let backup_dir = todoing_dir.join("backups");
+    let manifests = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .map(|path| {
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 3 && m["to_schema_version"] == 4)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 4 && m["to_schema_version"] == 5)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 5 && m["to_schema_version"] == 6)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 6 && m["to_schema_version"] == 7)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 9 && m["to_schema_version"] == 10)
+    );
+    assert!(
+        manifests
+            .iter()
+            .any(|m| m["from_schema_version"] == 10 && m["to_schema_version"] == 11)
+    );
 }
 
 fn schema_checksum(migration: &str) -> String {
@@ -1024,11 +1782,11 @@ fn build_v3_store(root: &Path) {
 }
 
 #[test]
-fn fresh_store_reports_schema_version_four_with_four_checksum_rows() {
+fn fresh_store_reports_schema_version_seventeen_with_seventeen_checksum_rows() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
 
-    assert_eq!(store.verify().unwrap().schema_version, 4);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
 
     let connection = store.connection().unwrap();
     let version: String = connection
@@ -1038,13 +1796,13 @@ fn fresh_store_reports_schema_version_four_with_four_checksum_rows() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "4");
+    assert_eq!(version, "17");
     let checksum_rows: i64 = connection
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(checksum_rows, 4);
+    assert_eq!(checksum_rows, 17);
     let group_objects: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name IN ('task_groups', 'task_group_members', 'task_group_links')) OR (type = 'index' AND name IN ('idx_group_members_task', 'idx_group_members_order', 'idx_group_links_order', 'idx_groups_updated'))",
@@ -1064,7 +1822,7 @@ fn fresh_store_reports_schema_version_four_with_four_checksum_rows() {
 }
 
 #[test]
-fn opening_a_v3_store_applies_groups_migration_and_preserves_existing_data() {
+fn opening_a_v3_store_applies_all_migrations_and_preserves_existing_data() {
     let root = tempdir().unwrap();
     build_v3_store(root.path());
     {
@@ -1092,7 +1850,7 @@ fn opening_a_v3_store_applies_groups_migration_and_preserves_existing_data() {
     }
 
     let store = Store::open(root.path(), Some(&project_id())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 4);
+    assert_eq!(store.verify().unwrap().schema_version, 17);
 
     let connection = store.connection().unwrap();
     let task: (String, String, Option<String>, Option<String>, i64) = connection
@@ -1146,13 +1904,13 @@ fn opening_a_v3_store_applies_groups_migration_and_preserves_existing_data() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "4");
+    assert_eq!(version, "17");
     let checksum_rows: i64 = connection
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(checksum_rows, 4);
+    assert_eq!(checksum_rows, 17);
 }
 
 #[test]
@@ -1184,16 +1942,276 @@ fn open_rejects_v4_store_missing_group_objects() {
     ));
 }
 
+// The exact bytes of the local line's former migrations/0004_task_groups.sql
+// (pre-merge). Its SHA-256 is the marker that identifies a legacy v4 group
+// store during reconciliation.
+const LEGACY_V4_GROUP_SCHEMA: &str = r#"CREATE TABLE task_groups (
+    group_id    TEXT PRIMARY KEY CHECK (length(trim(group_id)) BETWEEN 1 AND 128),
+    title       TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 256),
+    goal        TEXT NOT NULL CHECK (length(trim(goal)) BETWEEN 1 AND 4096),
+    done_when   TEXT NOT NULL CHECK (length(trim(done_when)) BETWEEN 1 AND 4096),
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    created_by  TEXT NOT NULL CHECK (length(trim(created_by)) > 0)
+);
+
+CREATE TABLE task_group_members (
+    group_id    TEXT NOT NULL REFERENCES task_groups(group_id) ON DELETE RESTRICT,
+    task_id     INTEGER NOT NULL REFERENCES tasks(task_id) ON DELETE RESTRICT,
+    position    INTEGER NOT NULL CHECK (position >= 0),
+    reason      TEXT NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 2048),
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (group_id, task_id),
+    UNIQUE (task_id)
+);
+
+CREATE TABLE task_group_links (
+    link_id     TEXT PRIMARY KEY CHECK (length(trim(link_id)) BETWEEN 1 AND 128),
+    group_id    TEXT NOT NULL REFERENCES task_groups(group_id) ON DELETE RESTRICT,
+    kind        TEXT NOT NULL CHECK (kind IN ('document', 'specification', 'url')),
+    path        TEXT NOT NULL CHECK (length(trim(path)) BETWEEN 1 AND 1024),
+    anchor      TEXT CHECK (anchor IS NULL OR length(trim(anchor)) BETWEEN 1 AND 256),
+    answers     TEXT NOT NULL CHECK (length(trim(answers)) BETWEEN 1 AND 2048),
+    open_when   TEXT NOT NULL CHECK (length(trim(open_when)) BETWEEN 1 AND 2048),
+    required    INTEGER NOT NULL CHECK (required IN (0, 1)),
+    position    INTEGER NOT NULL CHECK (position >= 0),
+    created_at  TEXT NOT NULL
+);
+
+CREATE INDEX idx_group_members_task ON task_group_members(task_id);
+CREATE INDEX idx_group_members_order ON task_group_members(group_id, position);
+CREATE INDEX idx_group_links_order ON task_group_links(group_id, position);
+CREATE INDEX idx_groups_updated ON task_groups(updated_at);"#;
+
+const LEGACY_V4_GROUP_CHECKSUM: &str =
+    "a7750ebf424d70aca8666f1c9a2bf12868b06d487a77d0b8de8335480ae12adc";
+
+fn build_legacy_v4_group_store(root: &Path) {
+    let todoing_dir = root.join(".todoing");
+    fs::create_dir_all(&todoing_dir).unwrap();
+    let connection = Connection::open(todoing_dir.join("todoing.db")).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+        )
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../../migrations/0001_initial.sql"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../../migrations/0002_task_archive.sql"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!(
+            "../../migrations/0003_task_references_reviews.sql"
+        ))
+        .unwrap();
+    connection.execute_batch(LEGACY_V4_GROUP_SCHEMA).unwrap();
+    let created_at = "2026-11-22T00:00:00Z";
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('schema_version', '4')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('project_id', 'test-project')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO store_metadata(key, value) VALUES ('created_at', ?1)",
+            [created_at],
+        )
+        .unwrap();
+    for (version, migration) in [
+        (1, include_str!("../../migrations/0001_initial.sql")),
+        (2, include_str!("../../migrations/0002_task_archive.sql")),
+        (
+            3,
+            include_str!("../../migrations/0003_task_references_reviews.sql"),
+        ),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![version, schema_checksum(migration), created_at],
+            )
+            .unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (4, ?1, ?2)",
+            rusqlite::params![LEGACY_V4_GROUP_CHECKSUM, created_at],
+        )
+        .unwrap();
+}
+
 #[test]
-fn failed_groups_migration_rolls_back_all_ddl_and_version_changes() {
+fn opening_a_legacy_v4_group_store_reconciles_to_schema_seventeen() {
+    let root = tempdir().unwrap();
+    build_legacy_v4_group_store(root.path());
+    assert_eq!(
+        schema_checksum(LEGACY_V4_GROUP_SCHEMA),
+        LEGACY_V4_GROUP_CHECKSUM
+    );
+    {
+        let connection = Connection::open(root.path().join(".todoing/todoing.db")).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO tasks(task_id, title, status_id, created_at, updated_at)
+                 VALUES (42, 'legacy task', 'todo', '2026-11-22T00:00:00Z', '2026-11-22T00:00:00Z');
+                 INSERT INTO task_groups(group_id, title, goal, done_when, created_at, updated_at, created_by)
+                 VALUES ('group-1', 'legacy group', 'goal', 'done when', '2026-11-22T00:00:00Z', '2026-11-22T00:00:00Z', 'user:test');
+                 INSERT INTO task_group_members(group_id, task_id, position, reason, created_at, updated_at)
+                 VALUES ('group-1', 42, 0, 'reason', '2026-11-22T00:00:00Z', '2026-11-22T00:00:00Z');",
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(root.path(), Some(&project_id())).unwrap();
+    assert_eq!(store.verify().unwrap().schema_version, 17);
+
+    let connection = store.connection().unwrap();
+    let version: String = connection
+        .query_row(
+            "SELECT value FROM store_metadata WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, "17");
+    let checksum_rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(checksum_rows, 17);
+    // Row 4 must now carry the calendar checksum, not the legacy group one.
+    let row4: String = connection
+        .query_row(
+            "SELECT checksum FROM schema_migrations WHERE version = 4",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        row4,
+        schema_checksum(include_str!(
+            "../../migrations/0004_calendar_recurrence_delivery.sql"
+        ))
+    );
+    let group_objects: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name IN ('task_groups', 'task_group_members', 'task_group_links')) OR (type = 'index' AND name IN ('idx_group_members_task', 'idx_group_members_order', 'idx_group_links_order', 'idx_groups_updated'))",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(group_objects, 7);
+    let calendar_objects: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('calendar_events', 'recurrence_series', 'occurrences', 'calendar_event_participants', 'api_requests')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(calendar_objects, 5);
+    // Legacy group data and task data survive reconciliation untouched.
+    let title: String = connection
+        .query_row("SELECT title FROM tasks WHERE task_id = 42", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(title, "legacy task");
+    let members: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM task_group_members WHERE group_id = 'group-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(members, 1);
+}
+
+#[test]
+fn opening_a_v16_store_applies_the_groups_migration_normally() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE task_group_members;
+             DROP TABLE task_group_links;
+             DROP TABLE task_groups;
+             DELETE FROM schema_migrations WHERE version = 17;
+             UPDATE store_metadata SET value = '16' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+    drop(connection);
+    drop(store);
+
+    let reopened = Store::open(root.path(), Some(&project_id())).unwrap();
+    assert_eq!(reopened.verify().unwrap().schema_version, 17);
+    let group_objects: i64 = reopened
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name IN ('task_groups', 'task_group_members', 'task_group_links')) OR (type = 'index' AND name IN ('idx_group_members_task', 'idx_group_members_order', 'idx_group_links_order', 'idx_groups_updated'))",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(group_objects, 7);
+    let backup_found = std::fs::read_dir(root.path().join(".todoing").join("backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("pre-upgrade-v16-to-v17")
+        });
+    assert!(
+        backup_found,
+        "v16-to-v17 migration must create a pre-upgrade backup"
+    );
+}
+
+#[test]
+fn open_rejects_schema_seventeen_checksum_drift() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    store
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE schema_migrations SET checksum = 'invalid' WHERE version = 17",
+            [],
+        )
+        .unwrap();
+    drop(store);
+
+    assert!(matches!(
+        Store::open(root.path(), Some(&project_id())),
+        Err(StoreError::MigrationChecksumMismatch { version: 17 })
+    ));
+}
+
+#[test]
+fn failed_migration_rolls_back_all_ddl_and_version_changes() {
     let root = tempdir().unwrap();
     build_v3_store(root.path());
     {
-        // A stray object that collides with migration 0004 forces the DDL batch
-        // to fail mid-way; the transaction must roll the whole step back.
+        // A stray object that collides with the calendar migration forces the
+        // DDL batch to fail mid-way; the transaction must roll the whole step
+        // back.
         let connection = Connection::open(root.path().join(".todoing/todoing.db")).unwrap();
         connection
-            .execute("CREATE INDEX idx_groups_updated ON tasks(updated_at)", [])
+            .execute("CREATE TABLE calendar_events (stray TEXT)", [])
             .unwrap();
     }
 
@@ -1208,14 +2226,15 @@ fn failed_groups_migration_rolls_back_all_ddl_and_version_changes() {
         )
         .unwrap();
     assert_eq!(version, "3");
-    let group_objects: i64 = connection
+    let calendar_objects: i64 = connection
         .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('task_groups', 'task_group_members', 'task_group_links', 'idx_group_members_task', 'idx_group_members_order', 'idx_group_links_order')",
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('calendar_events', 'recurrence_series', 'occurrences')",
             [],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(group_objects, 0);
+    // Only the stray object the test planted itself may remain.
+    assert_eq!(calendar_objects, 1);
     let checksum_rows: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM schema_migrations WHERE version = 4",

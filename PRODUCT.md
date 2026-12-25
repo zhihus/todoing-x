@@ -5,7 +5,7 @@
 
 ## 1. Purpose
 
-Todoing is a local-first, project-scoped task manager for humans and AI agents. It provides a reliable task store and a machine-friendly CLI so agents can create, inspect, update, and transition tasks without depending on a particular agent harness or orchestration framework.
+Todoing is a local-first, project-scoped task and scheduling system for humans and AI agents. It provides a reliable store for tasks, calendar events, recurrence, schedules and reminders, with machine-friendly CLI/JSON interfaces that do not depend on a particular agent harness or orchestration framework. The scheduling expansion was approved on 2026-11-29; its implementation is not yet complete.
 
 Todoing is an independent Rust application. It must remain useful without Manifest.
 
@@ -22,6 +22,10 @@ Todoing is an independent Rust application. It must remain useful without Manife
 - A CLI and a stable, versioned JSON interface.
 - Generic, optional lifecycle events/hooks.
 - Task archival and restoration as separate operations.
+- Project-local calendar events, recurrence rules and occurrence instances.
+- Schedule and busy/agenda queries.
+- Reminder definitions, recipient-specific delivery history and retry state.
+- A tick-driven reminder scheduler; the operating system invokes it, and Todoing does not require a permanent daemon.
 - Import/export and data-integrity validation (post-MVP).
 
 ### Todoing does not own
@@ -31,13 +35,14 @@ Todoing is an independent Rust application. It must remain useful without Manife
 - Git branch, commit, review, merge, release, or project-governance policy.
 - Manifest-specific statuses, gates, hooks, or validation rules.
 - A central multi-project service or mandatory graphical interface.
+- Agent registration, dispatch, supervision, role/tool orchestration, handoff or agent-run lifecycle. Agents remain ordinary Todoing clients; Todoing's tick processes reminders only.
 
 Manifest may consume Todoing through its public CLI/JSON contract and apply its own policies externally. Todoing must not contain Manifest-specific logic or require Manifest to operate.
 
 ## 3. Operating model
 
-- Each project has its own Todoing task store.
-- An agent operates on the task store belonging to its current project.
+- Each project has its own private Todoing store containing its tasks, events, schedules, recurrence and reminder state.
+- An agent operates on the store belonging to its current project.
 - A central task database shared by unrelated projects is out of scope for the MVP.
 - Git versions only Todoing application source, specifications, tests, and documentation. Project task data is private local data and MUST NOT enter any Git repository.
 - Todoing must preserve data integrity independently of whether the project is under Git.
@@ -92,9 +97,15 @@ Manifest may consume Todoing through its public CLI/JSON contract and apply its 
 - Commands must expose task operations, status configuration, dependencies, history/version inspection, and lock operations.
 - The CLI and JSON API v1 operation set is documented in README.md and docs/api/v1/operations.md. API v1 processes one JSON request per todoing api invocation, reading stdin and writing one response to stdout. The store.init operation initializes a new store before ordinary store operations.
 
-## 9. Events and hooks
+## 9. Calendar events, schedules and hooks
 
-- A generic lifecycle event/hook mechanism is a deferred capability; it is not part of the current SQLite backend contract.
+- Calendar events are first-class records, separate from tasks.
+- Tasks may have optional temporal attributes; a deadline alone does not reserve busy time.
+- Recurring tasks are represented as one logical series with independently tracked occurrences.
+- Schedule queries expose agenda, busy intervals and overlap warnings.
+- Reminders use durable per-recipient delivery records, retry history and external configured sinks. Delivery is at-least-once; sink-side idempotency is required to suppress duplicate user-visible messages.
+- Initial scheduling is tick-driven by the operating system; no always-running daemon is required.
+- A generic lifecycle event/hook mechanism remains a separate deferred capability; it is not the scheduler or the reminder transport.
 - Todoing does not know what OpenSpec, Manifest, or a particular harness is and does not enforce their policies.
 - Consumers may integrate optional checks externally, but core correctness must not depend on handlers.
 - Event payload schema, delivery guarantees, ordering, failure handling, and configuration remain undecided until a concrete use case justifies the design.
@@ -127,7 +138,11 @@ The SQLite database is the sole writable source of task state after initializati
 7. Deliver the CLI and versioned JSON contract.
 8. Provide migration planning and a safe migration path from the current format.
 
-### After MVP
+### Approved post-baseline capability: project-local scheduling
+
+The product boundary was expanded by explicit approval on 2026-11-29. The implementation is specified in `openspec/changes/add-time-events-recurrence-reminders/` and is not yet complete. It must not be treated as delivered until implementation and verification are complete.
+
+### Other deferred capabilities
 
 - Generic optional lifecycle events/hooks and consumer integration.
 - Manifest integration contract, project identity binding, and cross-component consistency checks.
@@ -159,6 +174,9 @@ Deferred capabilities include generic lifecycle events/hooks, automatic archival
 7. Machine interfaces are stable, versioned contracts.
 8. Git contains application development files only; all project task data remains local and is never committed.
 9. Undecided technical choices remain explicitly undecided until investigated and approved.
+10. Tasks are never physically deleted; archive/restore preserves identity, history and relationships.
+11. An authorized agent may act without asking when a domain rule determines one unambiguous result. For recurrence-series changes, if the rules do not uniquely determine the result, the agent must ask the user and make no mutation.
+12. Todoing is not an agent orchestrator; agents use its ordinary CLI/JSON interfaces as clients.
 
 
 ## 15. Implementation status and integration boundary
@@ -178,3 +196,10 @@ Deferred capabilities include generic lifecycle events/hooks, automatic archival
 - Integrations are optional. A consumer runs checks only for components it has connected and configured.
 - Todoing stores Git commit references for traceability; it does not treat them as proof of completion or enforce Git policy.
 - Status mapping, consumer trust/authentication, and event-delivery semantics require explicit decisions at the integration boundary; Todoing must not invent them.
+
+
+## 16. Approved scheduling expansion (2026-11-29)
+
+Todoing's product boundary includes project-local tasks, calendar events, schedules, recurrence and reminders. Each project keeps its own private `.todoing/` data. A recurring task is one logical series with independently tracked occurrences. The approved behavioral baseline and remaining technical questions are maintained in `docs/architecture/time-events-decisions.md`; the detailed architecture and OpenSpec change are the implementation source of truth.
+
+The expansion does not add a central calendar, cross-project data store, always-running daemon, messaging provider, or agent orchestration. Todoing's `tick` handles reminder scheduling and delivery only.

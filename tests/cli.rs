@@ -667,7 +667,7 @@ fn init_creates_a_new_store_and_refuses_reinitialization() {
             .unwrap()
             .starts_with("p-")
     );
-    assert_eq!(response["data"]["schema_version"], 4);
+    assert_eq!(response["data"]["schema_version"], 17);
     assert!(dir.path().join(".todoing/todoing.db").is_file());
     assert!(dir.path().join(".todoing/config.toml").is_file());
 
@@ -724,7 +724,7 @@ fn json_api_store_init_creates_a_project_store() {
     let response: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(response["request_id"], "bootstrap-1");
     assert_eq!(response["data"]["project_id"], "api-project");
-    assert_eq!(response["data"]["schema_version"], 4);
+    assert_eq!(response["data"]["schema_version"], 17);
 
     let info = serde_json::json!({
         "api_version": 1,
@@ -2039,7 +2039,7 @@ fn json_api_transport_covers_migration_snapshot_response_and_exit_contract() {
 
     let snapshot_request = serde_json::json!({
         "api_version": 1,
-        "request_id": "snapshot",
+        "request_id": "00000000-0000-4000-8000-000000000401",
         "project_id": "api-transport-project",
         "actor_id": "integration-test",
         "operation": "store.snapshot",
@@ -2151,7 +2151,12 @@ fn sqlite_cli_archive_restore_is_explicit_non_destructive_and_versioned() {
     let archived: Value = serde_json::from_slice(&archived.stdout).unwrap();
     assert_eq!(archived["data"]["no_op"], false);
     assert!(archived["data"]["task"]["archived_at"].is_string());
-    assert_eq!(archived["data"]["task"]["archived_by"], "cli-user");
+    // The CLI attributes writes to the OS principal via the shared actor model
+    // (actor_key("cli")), not to a free-form label.
+    assert_eq!(
+        archived["data"]["task"]["archived_by"],
+        todoing::security::actor_key("cli").unwrap()
+    );
 
     let active_list = run(dir.path(), &["ls", "--json"]);
     assert!(active_list.status.success());
@@ -2734,6 +2739,7 @@ fn api_write_without_lock_token_on_self_held_lock_blames_the_credential() {
         "actor_id": "api-tester",
         "operation": "task.status.set",
         "args": {"task_id": 1, "status_id": "in_progress"},
+        "request_id": "00000000-0000-4000-8000-0000000000a1",
         "lock_token": null
     });
     let refused =
@@ -2754,6 +2760,7 @@ fn api_write_without_lock_token_on_self_held_lock_blames_the_credential() {
         "actor_id": "api-tester",
         "operation": "task.status.set",
         "args": {"task_id": 1, "status_id": "in_progress"},
+        "request_id": "00000000-0000-4000-8000-0000000000a2",
         "lock_token": token
     });
     let accepted = run_with_input(dir.path(), &["--json", "api"], &request.to_string());
@@ -2793,12 +2800,21 @@ fn run_with_input_and_env(
 }
 
 fn api_request(project_id: &str, operation: &str, args: Value) -> Value {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    // Mutating operations require a UUIDv4/v7 request_id (durable replay
+    // protection); a per-call counter keeps every request distinct.
+    let request_id = format!(
+        "00000000-0000-4000-8000-{:012x}",
+        COUNTER.fetch_add(1, Ordering::SeqCst) + 1
+    );
     serde_json::json!({
         "api_version": 1,
         "project_id": project_id,
         "actor_id": "api-tester",
         "operation": operation,
-        "args": args
+        "args": args,
+        "request_id": request_id
     })
 }
 

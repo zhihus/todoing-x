@@ -19,6 +19,9 @@ use todoing::{
     },
 };
 
+mod scheduler;
+mod sink;
+
 #[cfg(not(windows))]
 const GIT_HOOK_UNIX: &str = include_str!("../hooks/before-done-git");
 #[cfg(not(windows))]
@@ -113,6 +116,10 @@ enum Commands {
     Config,
     #[command(about = "Initialize a new project-local SQLite task store.")]
     Init(InitArgs),
+    #[command(about = "Set or inspect the project country and subdivision.")]
+    Region(RegionArgs),
+    #[command(about = "Refresh or inspect the local public-holiday dataset.")]
+    Holidays(HolidaysArgs),
     #[command(about = "Migrate legacy Markdown tasks to SQLite.")]
     Migrate(MigrateArgs),
     #[command(about = "Verify the SQLite task store.")]
@@ -132,6 +139,8 @@ enum Commands {
         after_help = "Use --describe to print every operation with its required/optional args, error codes, and the response envelope; combine it with --json for machine-readable output. Operation contract: docs/api/v1/operations.md; schemas: docs/api/v1/request.schema.json and docs/api/v1/response.schema.json."
     )]
     Api(ApiArgs),
+    #[command(about = "Plan and dispatch due alarm deliveries.")]
+    Tick(TickArgs),
     #[command(about = "Start the embedded Kanban UI on a loopback port.")]
     Ui(UiArgs),
 }
@@ -154,6 +163,30 @@ struct UiArgs {
         help = "Loopback port to listen on"
     )]
     port: u16,
+}
+
+#[derive(Args)]
+struct TickArgs {
+    #[arg(
+        long,
+        default_value_t = 100,
+        help = "Maximum deliveries claimed in one run"
+    )]
+    limit: usize,
+    #[arg(
+        long = "lease-seconds",
+        default_value_t = 120,
+        help = "Delivery claim lease duration"
+    )]
+    lease_seconds: u64,
+    #[arg(
+        long = "recovery-threshold-seconds",
+        default_value_t = 600,
+        help = "Treat a tick gap longer than this as downtime and summarize missed reminders"
+    )]
+    recovery_threshold_seconds: u64,
+    #[arg(long, help = "Plan and persist deliveries without dispatching them")]
+    plan_only: bool,
 }
 
 #[derive(Args)]
@@ -522,6 +555,61 @@ enum GroupLinkCommands {
 struct InitArgs {
     #[arg(long)]
     project_id: Option<String>,
+    #[arg(
+        long,
+        value_name = "IANA_TZID",
+        help = "Explicit project timezone (e.g. Europe/Berlin) when system detection is unavailable or a different project timezone is required"
+    )]
+    timezone_id: Option<String>,
+    #[arg(
+        long,
+        value_name = "ISO_3166_1_ALPHA2",
+        help = "Explicit project country code, e.g. ES"
+    )]
+    country_code: Option<String>,
+    #[arg(
+        long,
+        value_name = "ISO_3166_2",
+        requires = "country_code",
+        help = "Explicit first-level subdivision, e.g. ES-MD"
+    )]
+    subdivision_code: Option<String>,
+}
+
+#[derive(Args)]
+struct HolidaysArgs {
+    #[command(subcommand)]
+    command: HolidayCommands,
+}
+
+#[derive(Subcommand)]
+enum HolidayCommands {
+    #[command(about = "Explicitly download and install one year's public holidays.")]
+    Refresh {
+        #[arg(long)]
+        year: i32,
+    },
+    #[command(about = "List installed local holiday datasets.")]
+    Status,
+}
+
+#[derive(Args)]
+struct RegionArgs {
+    #[command(subcommand)]
+    command: RegionCommands,
+}
+
+#[derive(Subcommand)]
+enum RegionCommands {
+    #[command(about = "Explicitly set the project country and optional first-level subdivision.")]
+    Set {
+        #[arg(long)]
+        country_code: String,
+        #[arg(long)]
+        subdivision_code: Option<String>,
+    },
+    #[command(about = "Show the configured project region and current system-region status.")]
+    Status,
 }
 
 #[derive(Args)]
@@ -1220,6 +1308,12 @@ fn run_legacy(cli: Cli) {
         Some(Commands::Init(_)) => {
             fail("The init command requires the SQLite initialization path.")
         }
+        Some(Commands::Holidays(_)) => {
+            fail("Holiday datasets require the initialized SQLite project store.")
+        }
+        Some(Commands::Region(_)) => {
+            fail("Project region settings require the initialized SQLite project store.")
+        }
         Some(Commands::Archive(_)) | Some(Commands::Restore(_)) => {
             cli_failure(
                 json,
@@ -1243,7 +1337,8 @@ fn run_legacy(cli: Cli) {
         | Some(Commands::Snapshot(_))
         | Some(Commands::SnapshotVerify(_))
         | Some(Commands::SnapshotRestore(_))
-        | Some(Commands::Ui(_)) => fail(
+        | Some(Commands::Ui(_))
+        | Some(Commands::Tick(_)) => fail(
             "This command requires the SQLite store. Run 'todoing migrate --project-id <id>' first.",
         ),
         None => {}
@@ -1454,9 +1549,21 @@ fn parse_cli_task_id(raw: &str, json_output: bool) -> TaskId {
 
 fn open_sqlite_context(
     root: &std::path::Path,
-    actor_raw: &str,
+    _actor_raw: &str,
     json_output: bool,
+    required_operation: &str,
 ) -> SqliteContext {
+    let store =
+        SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
+    if let Err(message) = todoing::security::authorize_operation(root, required_operation) {
+        todoing::security::record_denial(root, "cli", required_operation, &message);
+        let code = if message.starts_with("auth.permission_denied") {
+            "auth.permission_denied"
+        } else {
+            "auth.store_acl_invalid"
+        };
+        cli_failure(json_output, code, 4, message, false);
+    }
     let config_path = root.join(".todoing").join("config.toml");
     let config_text = fs::read_to_string(&config_path).unwrap_or_else(|error| {
         cli_failure(
@@ -1470,11 +1577,25 @@ fn open_sqlite_context(
     let config = ProjectConfig::from_toml(&config_text).unwrap_or_else(|error| {
         cli_failure(json_output, "config_invalid", 2, error.to_string(), false)
     });
-    let actor_id = ActorId::new(actor_raw.to_owned()).unwrap_or_else(|error| {
-        cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
+    let actor_id = ActorId::new(
+        todoing::security::actor_key("cli").unwrap_or_else(|message| {
+            cli_failure(json_output, "auth.store_acl_invalid", 2, message, false)
+        }),
+    )
+    .unwrap_or_else(|error| {
+        cli_failure(
+            json_output,
+            "auth.store_acl_invalid",
+            2,
+            error.to_string(),
+            false,
+        )
     });
-    let store =
-        SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
+    if let Ok(Some(status)) = todoing::timezone::project_timezone_status(root)
+        && let Some(warning) = status.warning
+    {
+        eprintln!("warning: {warning}");
+    }
     let repository = TaskRepository::new(store.clone(), config.clone())
         .unwrap_or_else(|error| fail_store(json_output, error))
         .with_local_owner_id(owner_id_for_root(root));
@@ -1772,30 +1893,49 @@ fn run_sqlite(cli: Cli) {
             .unwrap_or_else(|error| {
                 cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
             });
-        let report =
-            todoing::initialization::initialize(&root, project_id).unwrap_or_else(|error| {
-                let (code, exit) = match &error {
-                    StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
-                    StoreError::InvalidConfig(_) => ("config_invalid", 2),
-                    StoreError::InvalidTask(_) => ("migration_required", 2),
-                    StoreError::Io(_) => ("io_error", 5),
-                    _ => ("internal_error", 70),
-                };
-                cli_failure(json_output, code, exit, error.to_string(), false)
-            });
+        let report = todoing::initialization::initialize_with_region(
+            &root,
+            project_id,
+            args.timezone_id.as_deref(),
+            args.country_code.as_deref(),
+            args.subdivision_code.as_deref(),
+        )
+        .unwrap_or_else(|error| {
+            let (code, exit) = match &error {
+                StoreError::AlreadyExists(_) => ("store_already_initialized", 6),
+                StoreError::InvalidConfig(_) => ("config_invalid", 2),
+                StoreError::InvalidTask(_) => ("migration_required", 2),
+                StoreError::Io(_) => ("io_error", 5),
+                _ => ("internal_error", 70),
+            };
+            cli_failure(json_output, code, exit, error.to_string(), false)
+        });
         cli_success(
             json_output,
             serde_json::json!({
                 "project_id": report.project_id.clone(),
                 "schema_version": report.schema_version,
-                "api_version": 1
+                "api_version": 1,
+                "timezone_id": report.timezone_id.clone(),
+                "region_detection": report.region_detection.clone(),
+                "project_country_code": report.project_country_code,
+                "project_subdivision_code": report.project_subdivision_code
             }),
             format!(
-                "Initialized Todoing project {} (schema {})",
-                report.project_id, report.schema_version
+                "Initialized Todoing project {} (schema {}, timezone {}; region status: {:?})",
+                report.project_id,
+                report.schema_version,
+                report.timezone_id,
+                report.region_detection.status
             ),
         );
         return;
+    }
+    if !matches!(&cli.command, Some(Commands::Api(_)))
+        && let Ok(Some(status)) = todoing::region::project_region_status(&root)
+        && let Some(warning) = status.warning.as_deref()
+    {
+        eprintln!("warning: {warning}");
     }
     if let Some(Commands::Api(args)) = &cli.command {
         if args.describe {
@@ -1826,8 +1966,17 @@ fn run_sqlite(cli: Cli) {
         let project_id = ProjectId::new(args.project_id.clone()).unwrap_or_else(|error| {
             cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
         });
-        let actor_id = ActorId::new(actor_raw).unwrap_or_else(|error| {
-            cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
+        let actor_id = ActorId::new(todoing::security::actor_key("cli").unwrap_or_else(
+            |message| cli_failure(json_output, "auth.store_acl_invalid", 2, message, false),
+        ))
+        .unwrap_or_else(|error| {
+            cli_failure(
+                json_output,
+                "auth.store_acl_invalid",
+                2,
+                error.to_string(),
+                false,
+            )
         });
         let report = migration::migrate(&root, &project_id, &actor_id, args.dry_run)
             .unwrap_or_else(|error| {
@@ -1855,7 +2004,30 @@ fn run_sqlite(cli: Cli) {
         return;
     }
 
-    let context = open_sqlite_context(&root, &actor_raw, json_output);
+    let required_operation = match cli.command.as_ref() {
+        Some(Commands::Ls(_))
+        | Some(Commands::See(_))
+        | Some(Commands::History(_))
+        | Some(Commands::Version(_))
+        | Some(Commands::Config)
+        | Some(Commands::Verify) => "task.list",
+        Some(Commands::Holidays(args))
+            if matches!(&args.command, HolidayCommands::Refresh { .. }) =>
+        {
+            "holidays.refresh"
+        }
+        Some(Commands::Holidays(_)) => "holidays.status",
+        Some(Commands::Region(args)) if matches!(&args.command, RegionCommands::Set { .. }) => {
+            "region.set"
+        }
+        Some(Commands::Region(_)) => "region.status",
+        Some(Commands::SnapshotRestore(_)) => "store.snapshot.restore",
+        Some(Commands::Snapshot(_)) => "store.snapshot",
+        Some(Commands::SnapshotVerify(_)) => "store.snapshot.verify",
+        Some(Commands::Hooks(_)) => "security.role.set",
+        _ => "task.create",
+    };
+    let context = open_sqlite_context(&root, &actor_raw, json_output, required_operation);
     match cli.command {
         Some(Commands::Add(args)) => {
             let status_input = match args.status {
@@ -2741,6 +2913,40 @@ fn run_sqlite(cli: Cli) {
                 "SQLite integrity check passed.",
             );
         }
+        Some(Commands::Tick(args)) => {
+            let report = scheduler::run_tick(
+                &context.store,
+                &root,
+                chrono::Utc::now(),
+                args.limit,
+                std::time::Duration::from_secs(args.lease_seconds),
+                std::time::Duration::from_secs(args.recovery_threshold_seconds),
+                args.plan_only,
+            )
+            .unwrap_or_else(|error| cli_failure(json_output, "tick_failed", 70, error, true));
+            let data = serde_json::to_value(&report).unwrap_or_else(|error| {
+                cli_failure(json_output, "internal_error", 70, error.to_string(), false)
+            });
+            cli_success(
+                json_output,
+                data,
+                format!(
+                    "Tick: planned {}, delivered {}, recovery summaries {}/{}, claimed {}, failed {} (stale claims {}).{}",
+                    report.planned_created,
+                    report.delivered,
+                    report.recovery_delivered,
+                    report.recovery_claimed,
+                    report.claimed,
+                    report.transient_failed + report.permanent_failed,
+                    report.stale_claims,
+                    if report.dispatch_deferred_no_sink_config {
+                        " Dispatch deferred: no sink configuration."
+                    } else {
+                        ""
+                    }
+                ),
+            );
+        }
         Some(Commands::Snapshot(args)) => {
             let report = context
                 .store
@@ -2771,6 +2977,127 @@ fn run_sqlite(cli: Cli) {
                 ),
             );
         }
+        Some(Commands::Region(args)) => match args.command {
+            RegionCommands::Set {
+                country_code,
+                subdivision_code,
+            } => {
+                let config = todoing::region::set_project_region(
+                    &root,
+                    &country_code,
+                    subdivision_code.as_deref(),
+                )
+                .unwrap_or_else(|error| {
+                    cli_failure(json_output, "config_invalid", 2, error, false)
+                });
+                cli_success(
+                    json_output,
+                    serde_json::json!({
+                        "project_country_code": config.project_country_code.clone(),
+                        "project_subdivision_code": config.project_subdivision_code.clone()
+                    }),
+                    format!(
+                        "Project region set to {}{}.",
+                        config.project_country_code.as_deref().unwrap_or("unknown"),
+                        config
+                            .project_subdivision_code
+                            .as_deref()
+                            .map(|code| format!(" ({code})"))
+                            .unwrap_or_default()
+                    ),
+                );
+            }
+            RegionCommands::Status => {
+                let status = todoing::region::project_region_status(&root)
+                    .unwrap_or_else(|error| {
+                        cli_failure(json_output, "config_invalid", 2, error, false)
+                    })
+                    .unwrap_or_else(|| {
+                        cli_failure(
+                            json_output,
+                            "holiday.region_required",
+                            2,
+                            "Project region is not configured.",
+                            false,
+                        )
+                    });
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&status).unwrap(),
+                    format!(
+                        "Project region: {}{}; system region changed: {}.",
+                        status.project_country_code.as_deref().unwrap_or("unknown"),
+                        status
+                            .project_subdivision_code
+                            .as_deref()
+                            .map(|code| format!(" ({code})"))
+                            .unwrap_or_default(),
+                        status.system_region_changed
+                    ),
+                );
+            }
+        },
+        Some(Commands::Holidays(args)) => match args.command {
+            HolidayCommands::Refresh { year } => {
+                let report = todoing::holiday::refresh_project_calendar(&root, year)
+                    .unwrap_or_else(|error| {
+                        let exit = if matches!(
+                            error.code(),
+                            "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt"
+                        ) {
+                            5
+                        } else {
+                            2
+                        };
+                        let retryable = error.code() == "holiday.source_unavailable";
+                        cli_failure(
+                            json_output,
+                            error.code(),
+                            exit,
+                            error.to_string(),
+                            retryable,
+                        )
+                    });
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&report).unwrap(),
+                    format!(
+                        "Installed {} public holidays for {} in {} (dataset {}).",
+                        report.holiday_count,
+                        report.country_code,
+                        report.year,
+                        report.dataset_version
+                    ),
+                );
+            }
+            HolidayCommands::Status => {
+                let report =
+                    todoing::holiday::list_project_calendars(&root).unwrap_or_else(|error| {
+                        let exit = if matches!(
+                            error.code(),
+                            "io_error" | "holiday.source_unavailable" | "holiday.cache_corrupt"
+                        ) {
+                            5
+                        } else {
+                            2
+                        };
+                        let retryable = error.code() == "holiday.source_unavailable";
+                        cli_failure(
+                            json_output,
+                            error.code(),
+                            exit,
+                            error.to_string(),
+                            retryable,
+                        )
+                    });
+                let count = report.len();
+                cli_success(
+                    json_output,
+                    serde_json::to_value(&report).unwrap(),
+                    format!("{count} local holiday datasets installed."),
+                );
+            }
+        },
         Some(Commands::SnapshotRestore(args)) => {
             let report = context
                 .store
@@ -2859,6 +3186,9 @@ fn run() {
             | Some(Commands::SnapshotRestore(_))
             | Some(Commands::Version(_))
             | Some(Commands::Ui(_))
+            | Some(Commands::Holidays(_))
+            | Some(Commands::Region(_))
+            | Some(Commands::Tick(_))
     );
     let legacy_only = matches!(
         &cli.command,
@@ -2898,6 +3228,29 @@ mod sqlite_cli_tests {
     }
 
     #[test]
+    fn tick_command_parses_plan_only_and_delivery_limits() {
+        let cli = Cli::try_parse_from([
+            "todoing",
+            "tick",
+            "--plan-only",
+            "--limit",
+            "25",
+            "--lease-seconds",
+            "90",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Tick(TickArgs {
+                limit: 25,
+                lease_seconds: 90,
+                recovery_threshold_seconds: 600,
+                plan_only: true
+            }))
+        ));
+    }
+
+    #[test]
     fn sqlite_edit_markdown_round_trips_supported_fields() {
         let original = sample_task();
         let markdown = format_sqlite_see(&original, 0);
@@ -2921,6 +3274,47 @@ mod sqlite_cli_tests {
         assert_eq!(edited.status_id.as_str(), "in_progress");
         assert_eq!(edited.body, "revised body");
         assert_eq!(edited.outcome, None);
+    }
+
+    #[test]
+    fn region_cli_supports_explicit_country_and_subdivision_updates() {
+        let parsed = Cli::try_parse_from([
+            "todoing",
+            "region",
+            "set",
+            "--country-code",
+            "ES",
+            "--subdivision-code",
+            "ES-MD",
+        ])
+        .unwrap();
+        match parsed.command {
+            Some(Commands::Region(RegionArgs {
+                command:
+                    RegionCommands::Set {
+                        country_code,
+                        subdivision_code,
+                    },
+            })) => {
+                assert_eq!(country_code, "ES");
+                assert_eq!(subdivision_code.as_deref(), Some("ES-MD"));
+            }
+            _ => panic!("expected region set command"),
+        }
+        assert!(Cli::try_parse_from(["todoing", "region", "status"]).is_ok());
+    }
+
+    #[test]
+    fn holiday_refresh_cli_requires_an_explicit_year() {
+        let parsed =
+            Cli::try_parse_from(["todoing", "holidays", "refresh", "--year", "2027"]).unwrap();
+        match parsed.command {
+            Some(Commands::Holidays(HolidaysArgs {
+                command: HolidayCommands::Refresh { year },
+            })) => assert_eq!(year, 2027),
+            _ => panic!("expected holidays refresh command"),
+        }
+        assert!(Cli::try_parse_from(["todoing", "holidays", "refresh"]).is_err());
     }
 
     #[test]

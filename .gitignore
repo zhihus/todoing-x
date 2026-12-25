@@ -13,3 +13,4 @@ temp/
 /.playwright-mcp/
 /.manifest/
 /ui/tsconfig.tsbuildinfo
+/.zcode/

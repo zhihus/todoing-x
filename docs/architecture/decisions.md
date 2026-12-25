@@ -10,7 +10,7 @@
 |---|---|
 | Product identity | Todoing is a standalone product and must remain usable without Manifest. |
 | Implementation | Todoing is being rewritten/maintained in Rust. |
-| Responsibility boundary | Todoing manages tasks only. It does not implement Manifest orchestration, OpenSpec policy, Git workflow, or harness configuration. |
+| Responsibility boundary | Todoing manages project-local tasks, calendar events, schedules, recurrence and reminders (approved 2026-11-29). It does not implement Manifest orchestration, OpenSpec policy, Git workflow, or harness configuration. |
 | Integration | Manifest is an external consumer. It uses Todoing's public CLI/JSON interface and owns integration policy and cross-component checks. |
 | Project scope | Each project has its own task store. No central multi-project task database in the MVP. |
 | Statuses | User-configurable; Manifest may provide a recommended configuration but does not impose or automatically synchronize it. |
@@ -128,3 +128,10 @@ This section records static repository inspection. It does not claim that tests 
 - `.todoing/` MUST be ignored by Git. `init` and `migrate` MUST refuse to proceed if any path under it is already tracked, and MUST verify the ignore rule before creating or activating the store.
 - Todoing does not synchronize task data to GitHub, online databases, or other projects. No hybrid/offline replication mode is provided.
 - Existing tracked private files are never automatically untracked or erased. The user must remove them from the index and assess repository history.
+
+
+## 10. Approved product-boundary expansion: scheduling and reminders
+
+The approved expansion of Todoing from task-only storage to project-local tasks, events, recurrence, alarms and delivery history is documented in `docs/architecture/time-events-recurrence-reminders.md` and the OpenSpec change `add-time-events-recurrence-reminders`. The 31 product decisions are recorded in `docs/architecture/time-events-decisions.md`. Implementation is partial: temporal fields, calendar events, recurrence/series editing, agenda/busy queries and local holiday datasets are implemented; alarm delivery, scheduler/tick, sink adapters, trusted authorization and OS ACL enforcement remain open. The OpenSpec task checklist is authoritative for implementation status.
+
+Full agent orchestration remains outside the accepted Todoing boundary. Agents use Todoing as ordinary clients. Tasks are archived rather than physically deleted; recurrence edits follow explicit rules, and unresolved ambiguity requires user input without mutation. The gap analysis is in `docs/architecture/agent-autonomy-gap-analysis.md`.

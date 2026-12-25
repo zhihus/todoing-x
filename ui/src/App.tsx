@@ -149,8 +149,8 @@ function App() {
         <div className="brand">
           <span className="brand-mark">T</span>
           <div>
-            <strong>todoing</strong>
-            <small>PROJECT TASK BOARD</small>
+            <strong>todoing-x</strong>
+            <small>AGENT PROJECT TASK BOARD</small>
           </div>
         </div>
         <div className="top-actions">
@@ -160,9 +160,8 @@ function App() {
 
       <section className="board-heading">
         <div>
-          <p className="eyebrow">WORKSPACE</p>
+          <p className="eyebrow">WORKSPACE / AGENT PROJECT</p>
           <h1>Доска задач</h1>
-          <p className="subheading">Задачи хранятся в Todoing. Доска — только интерфейс.</p>
         </div>
         <div className="board-stats">
           <strong>{board.tasks.length}</strong>
