@@ -13,8 +13,8 @@ use todoing::{
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId, TaskOutcome},
     migration,
     storage::{
-        LockGrant, NewTask, Store as SqliteStore, StoreError, Task as SqliteTask, TaskRepository,
-        owner_id_for_root,
+        Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate, LockGrant, NewTask,
+        Store as SqliteStore, StoreError, Task as SqliteTask, TaskRepository, owner_id_for_root,
     },
 };
 
@@ -85,6 +85,8 @@ enum Commands {
     History(HistoryArgs),
     #[command(about = "Manage exclusive task locks.")]
     Lock(LockArgs),
+    #[command(about = "Manage task groups.")]
+    Group(GroupArgs),
     #[command(about = "Show project configuration.")]
     Config,
     #[command(about = "Initialize a new project-local SQLite task store.")]
@@ -308,6 +310,145 @@ enum LockCommands {
         id: String,
         owner_id: String,
         fencing_generation: i64,
+    },
+}
+
+#[derive(Args)]
+struct GroupArgs {
+    #[command(subcommand)]
+    command: GroupCommands,
+}
+
+#[derive(Subcommand)]
+enum GroupCommands {
+    #[command(about = "Create a new group.")]
+    Add {
+        #[arg(long, help = "Client-chosen group ID")]
+        id: String,
+        #[arg(help = "Group title")]
+        title: String,
+        #[arg(long, help = "Group goal")]
+        goal: String,
+        #[arg(long, help = "Completion criterion for the group")]
+        done_when: String,
+    },
+    #[command(about = "List groups with their state.")]
+    Ls,
+    #[command(about = "Show one group with members and links.")]
+    Show {
+        #[arg(help = "Group ID")]
+        id: String,
+    },
+    #[command(about = "Update a group's title, goal, or done-when.")]
+    Set {
+        #[arg(help = "Group ID")]
+        id: String,
+        #[arg(long, help = "New group title")]
+        title: Option<String>,
+        #[arg(long, help = "New group goal")]
+        goal: Option<String>,
+        #[arg(long, help = "New completion criterion")]
+        done_when: Option<String>,
+        #[arg(
+            long,
+            help = "Reason recorded in group history (required for a change)"
+        )]
+        reason: Option<String>,
+    },
+    #[command(about = "Manage group membership.")]
+    Member {
+        #[command(subcommand)]
+        command: GroupMemberCommands,
+    },
+    #[command(about = "Manage group link cards.")]
+    Link {
+        #[command(subcommand)]
+        command: GroupLinkCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum GroupMemberCommands {
+    #[command(about = "Add a task to a group.")]
+    Add {
+        #[arg(help = "Group ID")]
+        group_id: String,
+        #[arg(help = "Task ID, e.g. #1 or 1")]
+        task_id: String,
+        #[arg(long, help = "Insert position (0-based, shifts later members)")]
+        position: i64,
+        #[arg(long, help = "Reason recorded in group history")]
+        reason: Option<String>,
+    },
+    #[command(about = "Move a member to a new position.")]
+    Mv {
+        #[arg(help = "Group ID")]
+        group_id: String,
+        #[arg(help = "Task ID, e.g. #1 or 1")]
+        task_id: String,
+        #[arg(long, help = "Target position (0-based)")]
+        position: i64,
+        #[arg(long, help = "Reason recorded in group history")]
+        reason: Option<String>,
+    },
+    #[command(about = "Remove a member from a group.")]
+    Rm {
+        #[arg(help = "Group ID")]
+        group_id: String,
+        #[arg(help = "Task ID, e.g. #1 or 1")]
+        task_id: String,
+        #[arg(long, help = "Reason recorded in group history")]
+        reason: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct GroupLinkAddFlags {
+    #[arg(
+        long,
+        help = "Existing link ID to replace in place (for example to promote it)"
+    )]
+    link_id: Option<String>,
+    #[arg(long, help = "Link kind: document, specification, or url")]
+    kind: String,
+    #[arg(long, help = "Path or URL of the linked artifact")]
+    path: String,
+    #[arg(long, help = "Answers the link provides")]
+    answers: String,
+    #[arg(long, help = "Condition that keeps the link open")]
+    open_when: String,
+    #[arg(long, help = "Anchor inside the document")]
+    anchor: Option<String>,
+    #[arg(long, action = clap::ArgAction::SetTrue, help = "Count toward the required-link limit")]
+    required: bool,
+    #[arg(long, help = "Insert position (default: append)")]
+    position: Option<i64>,
+    #[arg(long, help = "Reason recorded in group history")]
+    reason: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum GroupLinkCommands {
+    #[command(about = "Attach a link card to a group.")]
+    Add {
+        #[arg(help = "Group ID")]
+        group_id: String,
+        #[command(flatten)]
+        flags: GroupLinkAddFlags,
+    },
+    #[command(about = "List a group's link cards.")]
+    Ls {
+        #[arg(help = "Group ID")]
+        group_id: String,
+    },
+    #[command(about = "Remove a link card from a group.")]
+    Rm {
+        #[arg(help = "Group ID")]
+        group_id: String,
+        #[arg(help = "Link ID, e.g. l-1a2b3c4d")]
+        link_id: String,
+        #[arg(long, help = "Reason recorded in group history")]
+        reason: Option<String>,
     },
 }
 
@@ -953,6 +1094,7 @@ fn run_legacy(cli: Cli) {
         | Some(Commands::Depends(_))
         | Some(Commands::History(_))
         | Some(Commands::Lock(_))
+        | Some(Commands::Group(_))
         | Some(Commands::Config)
         | Some(Commands::Migrate(_))
         | Some(Commands::Verify)
@@ -984,6 +1126,27 @@ fn cli_success(json_output: bool, data: serde_json::Value, human: impl AsRef<str
                 "data": data
             })
         );
+    } else {
+        println!("{}", human.as_ref());
+    }
+}
+
+fn cli_success_with_groups(
+    json_output: bool,
+    data: serde_json::Value,
+    groups: Option<serde_json::Value>,
+    human: impl AsRef<str>,
+) {
+    if json_output {
+        let mut envelope = serde_json::json!({
+            "api_version": 1,
+            "ok": true,
+            "data": data
+        });
+        if let Some(groups) = groups {
+            envelope["groups"] = groups;
+        }
+        println!("{}", envelope);
     } else {
         println!("{}", human.as_ref());
     }
@@ -1030,6 +1193,14 @@ fn fail_store(json_output: bool, error: StoreError) -> ! {
         StoreError::InvalidStatusTransition(_) => ("invalid_status_transition", 4, false),
         StoreError::CancelReason(_) => ("cancel_reason_required", 2, false),
         StoreError::DependencyCycle => ("dependency_cycle", 4, false),
+        StoreError::GroupNotFound(_) => ("group_not_found", 3, false),
+        StoreError::GroupMemberNotFound { .. } => ("group_member_not_found", 3, false),
+        StoreError::GroupLinkNotFound { .. } => ("group_link_not_found", 3, false),
+        StoreError::GroupMemberConflict { .. } => ("group_member_conflict", 4, false),
+        StoreError::GroupRequiredLinkLimit => ("group_required_link_limit", 4, false),
+        StoreError::GroupAlreadyExists { .. } => ("group_already_exists", 4, false),
+        StoreError::GroupReasonRequired => ("group_reason_required", 2, false),
+        StoreError::GroupInvalid(_) => ("invalid_request", 2, false),
         StoreError::InvalidConfig(_) => ("config_invalid", 2, false),
         StoreError::ProjectIdMismatch { .. } => ("project_id_mismatch", 2, false),
         StoreError::AlreadyExists(_) => ("invalid_request", 2, false),
@@ -1152,6 +1323,72 @@ fn format_sqlite_list(task: &SqliteTask) -> String {
     )
 }
 
+fn state_word(status: GroupStateStatus) -> &'static str {
+    match status {
+        GroupStateStatus::Empty => "empty",
+        GroupStateStatus::Pending => "pending",
+        GroupStateStatus::InProgress => "in_progress",
+        GroupStateStatus::Partial => "partial",
+        GroupStateStatus::Stalled => "stalled",
+        GroupStateStatus::Done => "done",
+    }
+}
+
+fn format_group_line(group: &Group) -> String {
+    format!(
+        "{}: {} [{}] {}/{} done, {} open",
+        group.id,
+        group.title,
+        state_word(group.state.status),
+        group.state.completed,
+        group.state.total,
+        group.state.open
+    )
+}
+
+fn format_group_show(group: &Group) -> String {
+    let members = if group.members.is_empty() {
+        "none".to_owned()
+    } else {
+        group
+            .members
+            .iter()
+            .map(|member| {
+                format!(
+                    "#{} at {} ({})",
+                    member.task_id, member.position, member.reason
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let links = if group.links.is_empty() {
+        "none".to_owned()
+    } else {
+        group
+            .links
+            .iter()
+            .map(|link| {
+                let required = if link.required { " required" } else { "" };
+                format!("{} {} {}{required}", link.id, link.kind, link.path)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "{}\ngoal: {}\ndone-when: {}\nstate: {} ({}/{} completed, {} open)\nmembers: {}\nlinks: {}",
+        format_group_line(group),
+        group.goal,
+        group.done_when,
+        state_word(group.state.status),
+        group.state.completed,
+        group.state.total,
+        group.state.open,
+        members,
+        links
+    )
+}
+
 fn format_sqlite_see(task: &SqliteTask) -> String {
     let frontmatter = serde_json::json!({
         "added_at": task.created_at,
@@ -1226,6 +1463,7 @@ fn parse_edited_task(source: &str, original: &SqliteTask, json_output: bool) -> 
         labels: parsed.labels,
         commit_refs: parsed.commits,
         dependencies: original.dependencies.clone(),
+        group_id: original.group_id.clone(),
     }
 }
 
@@ -1428,7 +1666,12 @@ fn run_sqlite(cli: Cli) {
                     false,
                 );
             }
-            let mut tasks = if args.archived {
+            let only_archived = args.archived;
+            let filters_applied = args.status.is_some()
+                || !args.labels.is_empty()
+                || args.query.is_some()
+                || only_archived;
+            let mut tasks = if only_archived {
                 context.repository.list_archived()
             } else {
                 context.repository.list()
@@ -1456,6 +1699,15 @@ fn run_sqlite(cli: Cli) {
                         || task.status_id.as_str().to_lowercase().contains(&query)
                 });
             }
+            // Filters select groups (a group appears when at least one of its
+            // members survives the filters); sort, reverse, and limit only
+            // ever touch the task array. Without any filter every group is
+            // reported, including a group that still has no members.
+            let selected_ids: std::collections::HashSet<i64> = if json_output && filters_applied {
+                tasks.iter().map(|task| task.id.get()).collect()
+            } else {
+                std::collections::HashSet::new()
+            };
             tasks.sort_by_key(|task| task.id);
             if !args.reverse {
                 tasks.reverse();
@@ -1464,6 +1716,32 @@ fn run_sqlite(cli: Cli) {
                 tasks.truncate(args.limit as usize);
             }
             let data = serde_json::to_value(&tasks).unwrap();
+            let groups = if !json_output {
+                None
+            } else {
+                let listed = GroupRepository::new(context.store.clone(), context.config.clone())
+                    .unwrap_or_else(|error| fail_store(json_output, error))
+                    .list()
+                    .unwrap_or_else(|error| fail_store(json_output, error));
+                let selected: Vec<Group> = if filters_applied {
+                    listed
+                        .into_iter()
+                        .filter(|group| {
+                            group
+                                .members
+                                .iter()
+                                .any(|member| selected_ids.contains(&member.task_id))
+                        })
+                        .collect()
+                } else {
+                    listed
+                };
+                if selected.is_empty() {
+                    None
+                } else {
+                    Some(serde_json::to_value(&selected).unwrap())
+                }
+            };
             let human = if tasks.is_empty() {
                 "No tasks.".into()
             } else {
@@ -1473,7 +1751,7 @@ fn run_sqlite(cli: Cli) {
                     .collect::<Vec<_>>()
                     .join("\n")
             };
-            cli_success(json_output, data, human);
+            cli_success_with_groups(json_output, data, groups, human);
         }
         Some(Commands::See(args)) => {
             let task_id = parse_cli_task_id(&args.id, json_output);
@@ -1950,6 +2228,236 @@ fn run_sqlite(cli: Cli) {
                 );
             }
         },
+        Some(Commands::Group(args)) => {
+            let groups = GroupRepository::new(context.store.clone(), context.config.clone())
+                .unwrap_or_else(|error| fail_store(json_output, error));
+            match args.command {
+                GroupCommands::Add {
+                    id,
+                    title,
+                    goal,
+                    done_when,
+                } => {
+                    let group = groups
+                        .create(
+                            &GroupInput {
+                                id,
+                                title,
+                                goal,
+                                done_when,
+                            },
+                            &context.actor,
+                        )
+                        .unwrap_or_else(|error| fail_store(json_output, error));
+                    cli_success(
+                        json_output,
+                        serde_json::to_value(&group).unwrap(),
+                        format!("Created group {}.", group.id),
+                    );
+                }
+                GroupCommands::Ls => {
+                    let listed = groups
+                        .list()
+                        .unwrap_or_else(|error| fail_store(json_output, error));
+                    let human = if listed.is_empty() {
+                        "No groups.".to_owned()
+                    } else {
+                        listed
+                            .iter()
+                            .map(format_group_line)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    cli_success(json_output, serde_json::to_value(&listed).unwrap(), human);
+                }
+                GroupCommands::Show { id } => {
+                    let group = groups
+                        .get(&id)
+                        .unwrap_or_else(|error| fail_store(json_output, error));
+                    cli_success(
+                        json_output,
+                        serde_json::to_value(&group).unwrap(),
+                        format_group_show(&group),
+                    );
+                }
+                GroupCommands::Set {
+                    id,
+                    title,
+                    goal,
+                    done_when,
+                    reason,
+                } => {
+                    let group = groups
+                        .update(
+                            &id,
+                            &GroupUpdate {
+                                title,
+                                goal,
+                                done_when,
+                                reason: reason.unwrap_or_default(),
+                            },
+                            &context.actor,
+                        )
+                        .unwrap_or_else(|error| fail_store(json_output, error));
+                    cli_success(
+                        json_output,
+                        serde_json::to_value(&group).unwrap(),
+                        format!("Group {} updated.", group.id),
+                    );
+                }
+                GroupCommands::Member { command } => match command {
+                    GroupMemberCommands::Add {
+                        group_id,
+                        task_id,
+                        position,
+                        reason,
+                    } => {
+                        let task_id = parse_cli_task_id(&task_id, json_output).get();
+                        let (group, no_op) = groups
+                            .member_add(
+                                &group_id,
+                                task_id,
+                                position,
+                                &reason.unwrap_or_default(),
+                                &context.actor,
+                            )
+                            .unwrap_or_else(|error| fail_store(json_output, error));
+                        let human = if no_op {
+                            format!("Task #{task_id} is already in group {group_id}.")
+                        } else {
+                            format!("Task #{task_id} added to group {group_id}.")
+                        };
+                        cli_success(
+                            json_output,
+                            serde_json::json!({
+                                "group": serde_json::to_value(&group).unwrap(),
+                                "no_op": no_op
+                            }),
+                            human,
+                        );
+                    }
+                    GroupMemberCommands::Mv {
+                        group_id,
+                        task_id,
+                        position,
+                        reason,
+                    } => {
+                        let task_id = parse_cli_task_id(&task_id, json_output).get();
+                        let group = groups
+                            .member_move(
+                                &group_id,
+                                task_id,
+                                position,
+                                &reason.unwrap_or_default(),
+                                &context.actor,
+                            )
+                            .unwrap_or_else(|error| fail_store(json_output, error));
+                        cli_success(
+                            json_output,
+                            serde_json::to_value(&group).unwrap(),
+                            format!("Task #{task_id} moved to position {position} in {group_id}."),
+                        );
+                    }
+                    GroupMemberCommands::Rm {
+                        group_id,
+                        task_id,
+                        reason,
+                    } => {
+                        let task_id = parse_cli_task_id(&task_id, json_output).get();
+                        let group = groups
+                            .member_remove(
+                                &group_id,
+                                task_id,
+                                &reason.unwrap_or_default(),
+                                &context.actor,
+                            )
+                            .unwrap_or_else(|error| fail_store(json_output, error));
+                        cli_success(
+                            json_output,
+                            serde_json::to_value(&group).unwrap(),
+                            format!("Task #{task_id} removed from {group_id}."),
+                        );
+                    }
+                },
+                GroupCommands::Link { command } => match command {
+                    GroupLinkCommands::Add { group_id, flags } => {
+                        let GroupLinkAddFlags {
+                            link_id,
+                            kind,
+                            path,
+                            answers,
+                            open_when,
+                            anchor,
+                            required,
+                            position,
+                            reason,
+                        } = flags;
+                        let group = groups
+                            .link_add(
+                                &group_id,
+                                link_id.as_deref(),
+                                &kind,
+                                &path,
+                                anchor.as_deref(),
+                                &answers,
+                                &open_when,
+                                required,
+                                position,
+                                &reason.unwrap_or_default(),
+                                &context.actor,
+                            )
+                            .unwrap_or_else(|error| fail_store(json_output, error));
+                        cli_success(
+                            json_output,
+                            serde_json::to_value(&group).unwrap(),
+                            format!("Link saved in group {group_id}."),
+                        );
+                    }
+                    GroupLinkCommands::Ls { group_id } => {
+                        let group = groups
+                            .get(&group_id)
+                            .unwrap_or_else(|error| fail_store(json_output, error));
+                        let human = if group.links.is_empty() {
+                            "No links.".to_owned()
+                        } else {
+                            group
+                                .links
+                                .iter()
+                                .map(|link| {
+                                    let required = if link.required { " (required)" } else { "" };
+                                    format!("{} {} {}{required}", link.id, link.kind, link.path)
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        };
+                        cli_success(
+                            json_output,
+                            serde_json::to_value(&group.links).unwrap(),
+                            human,
+                        );
+                    }
+                    GroupLinkCommands::Rm {
+                        group_id,
+                        link_id,
+                        reason,
+                    } => {
+                        let group = groups
+                            .link_remove(
+                                &group_id,
+                                &link_id,
+                                &reason.unwrap_or_default(),
+                                &context.actor,
+                            )
+                            .unwrap_or_else(|error| fail_store(json_output, error));
+                        cli_success(
+                            json_output,
+                            serde_json::to_value(&group).unwrap(),
+                            format!("Link {link_id} removed from {group_id}."),
+                        );
+                    }
+                },
+            }
+        }
         Some(Commands::Config) => {
             let text = context.config.to_toml().unwrap_or_else(|error| {
                 cli_failure(json_output, "config_invalid", 2, error.to_string(), false)
@@ -2062,6 +2570,15 @@ fn run() {
     let cli = Cli::from_arg_matches(&build_cli_command().get_matches())
         .expect("clap validates arguments before deserialization");
     let database_exists = std::path::Path::new(".todoing/todoing.db").is_file();
+    if matches!(&cli.command, Some(Commands::Group(_))) && !database_exists {
+        cli_failure(
+            cli.json,
+            "invalid_request",
+            2,
+            "Groups require the SQLite store. Run 'todoing migrate --project-id <id>' first.",
+            false,
+        );
+    }
     let forced_sqlite = matches!(
         &cli.command,
         Some(Commands::Api)
@@ -2114,6 +2631,7 @@ mod sqlite_cli_tests {
             labels: vec!["alpha".into(), "beta".into()],
             commit_refs: vec!["0123456789abcdef0123456789abcdef01234567".into()],
             dependencies: vec![],
+            group_id: None,
         }
     }
 
