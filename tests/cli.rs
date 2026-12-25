@@ -4236,3 +4236,157 @@ fn version_flag_and_json_report_build_commit() {
         ),
     }
 }
+
+fn schema_operation_names() -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/api/v1/request.schema.json");
+    let schema: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    schema["properties"]["operation"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap().to_string())
+        .collect()
+}
+
+fn api_describe_text() -> String {
+    let dir = tempdir().unwrap();
+    let output = run(dir.path(), &["api", "--describe"]);
+    assert!(
+        output.status.success(),
+        "api --describe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn api_describe_lists_every_schema_operation_with_args_and_errors() {
+    let text = api_describe_text();
+    for operation in schema_operation_names() {
+        assert!(
+            text.contains(&operation),
+            "describe output is missing operation {operation}"
+        );
+    }
+    // Drift guard in the other direction: no operation outside the schema enum.
+    let described: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.starts_with(' ') && line.contains('.') && !line.contains(' '))
+        .collect();
+    let names = schema_operation_names();
+    for line in described {
+        assert!(
+            names.iter().any(|name| name == line),
+            "describe output lists {line}, which is not in the schema enum"
+        );
+    }
+}
+
+#[test]
+fn api_describe_covers_representative_operation_args() {
+    let text = api_describe_text();
+    assert!(text.contains("task.create\n  required: title\n"));
+    assert!(text.contains("optional: status_id, body, labels, reason\n"));
+    assert!(text.contains("task.get\n  required: task_id\n"));
+    assert!(text.contains("task.status.set\n  required: task_id, status_id\n"));
+    assert!(text.contains("optional: reason\n"));
+    assert!(text.contains("reason_required"));
+    assert!(text.contains("invalid_status"));
+}
+
+#[test]
+fn api_describe_documents_response_envelope() {
+    let text = api_describe_text();
+    assert!(text.contains("request_id"));
+    assert!(text.contains("api_version"));
+    assert!(text.contains("ok"));
+    assert!(text.contains("data"));
+    assert!(text.contains("error"));
+    assert!(text.contains("retryable"));
+    assert!(text.contains("details"));
+    assert!(text.contains("docs/api/v1/operations.md"));
+}
+
+#[test]
+fn api_describe_json_reports_structured_catalog() {
+    let dir = tempdir().unwrap();
+    let output = run(dir.path(), &["api", "--describe", "--json"]);
+    assert!(
+        output.status.success(),
+        "api --describe --json failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let operations = value["operations"].as_array().unwrap();
+    let names = schema_operation_names();
+    assert_eq!(operations.len(), names.len());
+    for operation in operations {
+        let name = operation["operation"].as_str().unwrap();
+        assert!(names.contains(&name.to_string()), "unknown {name}");
+        assert!(operation["required"].is_array());
+        assert!(operation["optional"].is_array());
+        assert!(operation["errors"].is_array());
+    }
+    let envelope = &value["envelope"];
+    assert_eq!(
+        envelope["request_required"],
+        serde_json::json!(["api_version", "project_id", "actor_id", "operation", "args"])
+    );
+    assert!(
+        envelope["request_optional"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("request_id"))
+    );
+    assert!(
+        envelope["success_fields"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("data"))
+    );
+    assert!(
+        envelope["error_fields"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("error"))
+    );
+}
+
+#[test]
+fn api_unknown_operation_error_lists_known_operations() {
+    let dir = tempdir().unwrap();
+    let request = serde_json::json!({
+        "api_version": 1,
+        "project_id": "discover-project",
+        "actor_id": "agent",
+        "operation": "task.bogus",
+        "args": {}
+    });
+    let output = run_with_input(dir.path(), &["api"], &request.to_string());
+    assert_eq!(output.status.code(), Some(2));
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "invalid_request");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(message.contains("task.bogus"));
+    for operation in ["store.init", "task.create", "group.link.remove"] {
+        assert!(
+            message.contains(operation),
+            "error message is missing known operation {operation}"
+        );
+    }
+    let listed = response["error"]["details"]["operations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(listed.len(), schema_operation_names().len());
+}
+
+#[test]
+fn api_help_mentions_describe_and_operation_contract() {
+    let dir = tempdir().unwrap();
+    let output = run(dir.path(), &["api", "--help"]);
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("--describe"));
+    assert!(text.contains("docs/api/v1/operations.md"));
+}
