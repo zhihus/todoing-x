@@ -15,7 +15,7 @@ use todoing::{
     storage::{
         Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate, HintSurface, LockGrant,
         NewTask, Store as SqliteStore, StoreError, Task as SqliteTask, TaskRepository,
-        owner_id_for_root,
+        owner_id_for_root, task_locked_refusal_hint,
     },
 };
 
@@ -351,6 +351,11 @@ struct HistoryArgs {
 }
 
 #[derive(Args)]
+#[command(
+    after_help = "A refused acquire means the lock is live: acquire never takes one over. \
+                  After the lease plus the recovery grace elapses, run `lock recover <ID>` \
+                  to take it over."
+)]
 struct LockArgs {
     #[command(subcommand)]
     command: LockCommands,
@@ -358,12 +363,10 @@ struct LockArgs {
 
 #[derive(Subcommand)]
 enum LockCommands {
-    Acquire {
-        id: String,
-    },
-    Recover {
-        id: String,
-    },
+    #[command(about = "Acquire an exclusive lock; a live lock is never taken over.")]
+    Acquire { id: String },
+    #[command(about = "Take over a lock whose lease plus recovery grace has expired.")]
+    Recover { id: String },
     Heartbeat {
         id: String,
         owner_id: String,
@@ -1403,6 +1406,34 @@ fn fail_store_with_task(json_output: bool, error: StoreError, task_id: Option<i6
     )
 }
 
+/// A live-lock refusal of `lock acquire` follows D6: it names the only way
+/// out (`lock recover`) and the wait window (lease + recovery grace). Code,
+/// exit code, and retryable flag stay as `fail_store` maps them.
+fn fail_lock_acquire(
+    json_output: bool,
+    error: StoreError,
+    task_id: TaskId,
+    config: &ProjectConfig,
+) -> ! {
+    if matches!(&error, StoreError::TaskLocked) {
+        cli_failure_with_hint(
+            json_output,
+            "task_locked",
+            4,
+            error.to_string(),
+            true,
+            Some(task_locked_refusal_hint(
+                HintSurface::Cli,
+                Some(task_id.get()),
+                config.locking.lease_seconds,
+                config.locking.recovery_grace_seconds,
+            )),
+        )
+    } else {
+        fail_store(json_output, error)
+    }
+}
+
 fn parse_cli_task_id(raw: &str, json_output: bool) -> TaskId {
     let parsed = raw
         .strip_prefix('#')
@@ -2348,7 +2379,9 @@ fn run_sqlite(cli: Cli) {
                 let grant = context
                     .lock_service
                     .acquire(task_id, &owner, &context.actor)
-                    .unwrap_or_else(|error| fail_store(json_output, error));
+                    .unwrap_or_else(|error| {
+                        fail_lock_acquire(json_output, error, task_id, &context.config)
+                    });
                 cli_success(
                     json_output,
                     lock_grant_data(&grant),

@@ -74,6 +74,34 @@ pub enum HintSurface {
     Api,
 }
 
+/// D6 hint for a live-lock `acquire` refusal: names the only way out
+/// (explicit recovery) and the wait window (lease + recovery grace, in
+/// seconds) taken from the effective configuration. Phrased per surface
+/// like every other refusal hint.
+pub fn task_locked_refusal_hint(
+    surface: HintSurface,
+    task_id: Option<i64>,
+    lease_seconds: u64,
+    grace_seconds: u64,
+) -> String {
+    let id = task_id
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "<ID>".to_owned());
+    let wait = lease_seconds + grace_seconds;
+    match surface {
+        HintSurface::Cli => format!(
+            "A live lock is never taken over by acquire. \
+             Wait {wait} s (lease {lease_seconds} s + recovery grace {grace_seconds} s), \
+             then run: todoing lock recover {id}"
+        ),
+        HintSurface::Api => format!(
+            "task.lock.acquire never takes over a live lock. \
+             Wait {wait} s (lease {lease_seconds} s + recovery grace {grace_seconds} s), \
+             then call task.lock.recover with task_id {id}."
+        ),
+    }
+}
+
 impl StoreError {
     /// The D6 refusal hint for status-pipeline errors: names the exact next
     /// command or field. Errors outside the pipeline stay hint-free. The task

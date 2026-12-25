@@ -3,7 +3,7 @@ use crate::{
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId},
     storage::{
         Group, GroupInput, GroupRepository, GroupUpdate, HintSurface, LockGrant, NewTask, Store,
-        StoreError, Task, TaskRepository, owner_id_for_root,
+        StoreError, Task, TaskRepository, owner_id_for_root, task_locked_refusal_hint,
     },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -1753,7 +1753,21 @@ fn execute_with_lock_fallback(
             let owner_id = new_owner_id(root);
             let grant = lock_service
                 .acquire(task_id, &owner_id, &actor)
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    // D6: a live-lock refusal names the recovery operation and the
+                    // wait window (lease + recovery grace) from the config.
+                    let live_lock = matches!(error, StoreError::TaskLocked);
+                    let mut api_error = store_error(error);
+                    if live_lock {
+                        api_error.hint = Some(task_locked_refusal_hint(
+                            HintSurface::Api,
+                            Some(task_id.get()),
+                            config.locking.lease_seconds,
+                            config.locking.recovery_grace_seconds,
+                        ));
+                    }
+                    api_error
+                })?;
             Ok(lock_grant_json(&grant))
         }
         "task.lock.recover" => {
