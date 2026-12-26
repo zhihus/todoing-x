@@ -469,13 +469,14 @@ const OPERATION_DOCS: &[OperationDoc] = &[
     },
     OperationDoc {
         operation: "group.member.move",
-        required: &["group_id", "task_id", "position"],
-        optional: &["reason"],
+        required: &["group_id", "task_id"],
+        optional: &["position", "target_group_id", "reason"],
         errors: &[
             "group_member_not_found",
             "group_not_found",
             "group_reason_required",
             "task_not_found",
+            "task_archived",
         ],
     },
     OperationDoc {
@@ -1382,6 +1383,19 @@ struct GroupMemberArgs {
     group_id: String,
     task_id: i64,
     position: i64,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupMemberMoveArgs {
+    group_id: String,
+    task_id: i64,
+    #[serde(default)]
+    position: Option<i64>,
+    #[serde(default)]
+    target_group_id: Option<String>,
     #[serde(default)]
     reason: String,
 }
@@ -3949,13 +3963,46 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
             Ok(json!({"group": group, "no_op": no_op}))
         }
         "group.member.move" => {
-            let args: GroupMemberArgs = parse_args(request.args).map_err(invalid)?;
+            let args: GroupMemberMoveArgs = parse_args(request.args).map_err(invalid)?;
             let groups = open_group_repository(&store, &config)?;
+            // G, #44: an optional target_group_id transfers the task to another
+            // group in one transaction; without it (or naming the current
+            // group) the operation is the existing position move.
+            let target = args
+                .target_group_id
+                .as_deref()
+                .filter(|target| *target != args.group_id);
+            if let Some(target) = target {
+                let (group, source) = groups
+                    .member_transfer(
+                        &args.group_id,
+                        args.task_id,
+                        args.position,
+                        target,
+                        &args.reason,
+                        &actor,
+                    )
+                    .map_err(|error| {
+                        group_store_error(error, |error| match error {
+                            StoreError::GroupReasonRequired => Some(
+                                "Pass a non-empty \"reason\" field with the group.member.move request."
+                                    .to_owned(),
+                            ),
+                            _ => None,
+                        })
+                    })?;
+                return Ok(json!({"group": group, "source_group": source}));
+            }
+            let Some(position) = args.position else {
+                return Err(invalid(
+                    "Invalid operation arguments: missing field `position`".to_string(),
+                ));
+            };
             let group = groups
                 .member_move(
                     &args.group_id,
                     args.task_id,
-                    args.position,
+                    position,
                     &args.reason,
                     &actor,
                 )

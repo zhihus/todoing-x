@@ -683,6 +683,135 @@ impl GroupRepository {
         self.get(&group_id)
     }
 
+    /// Move a member task from `group_id` to `target_group_id` in one
+    /// transaction (G, #44): the source membership row is deleted, the task
+    /// is inserted into the target at `position` (default: the last
+    /// position), both groups stay dense, task rows, versions, and locks are
+    /// untouched, and one history row names both groups. Returns the target
+    /// group and the source group.
+    pub fn member_transfer(
+        &self,
+        group_id: &str,
+        task_id: i64,
+        position: Option<i64>,
+        target_group_id: &str,
+        reason: &str,
+        actor: &ActorContext,
+    ) -> Result<(Group, Group), StoreError> {
+        let requested = json!({"group_id": group_id, "task_id": task_id, "position": position,
+                               "target_group_id": target_group_id});
+        match self.member_transfer_inner(
+            group_id,
+            task_id,
+            position,
+            target_group_id,
+            reason,
+            actor,
+        ) {
+            Ok(groups) => Ok(groups),
+            Err(error) => {
+                self.record_group_rejection(actor, "group.member.move", &requested, &error)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn member_transfer_inner(
+        &self,
+        group_id: &str,
+        task_id: i64,
+        position: Option<i64>,
+        target_group_id: &str,
+        reason: &str,
+        actor: &ActorContext,
+    ) -> Result<(Group, Group), StoreError> {
+        let reason = reason_text(reason)?;
+        let group_id = bounded(group_id, 128, "group_id")?;
+        let target_group_id = bounded(target_group_id, 128, "target_group_id")?;
+        let mut connection = self.store.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_group(&transaction, &group_id)?;
+        let previous: Option<(i64,)> = transaction
+            .query_row(
+                "SELECT position FROM task_group_members WHERE group_id = ?1 AND task_id = ?2",
+                params![group_id, task_id],
+                |row| row.get(0).map(|value| (value,)),
+            )
+            .optional()?;
+        let Some((previous_position,)) = previous else {
+            return Err(StoreError::GroupMemberNotFound {
+                group_id: group_id.clone(),
+                task_id,
+            });
+        };
+        // The target follows the `member add` rules: it must exist and the
+        // task must not be archived.
+        require_group(&transaction, &target_group_id)?;
+        let archived: Option<Option<String>> = transaction
+            .query_row(
+                "SELECT archived_at FROM tasks WHERE task_id = ?1",
+                params![task_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        let Some(archived) = archived else {
+            return Err(StoreError::TaskNotFound(task_id));
+        };
+        if archived.is_some() {
+            return Err(StoreError::TaskArchived);
+        }
+        transaction.execute(
+            "DELETE FROM task_group_members WHERE group_id = ?1 AND task_id = ?2",
+            params![group_id, task_id],
+        )?;
+        let source_order = member_order(&transaction, &group_id)?;
+        renumber_members(&transaction, &group_id, &source_order)?;
+        self.touch(&transaction, &group_id)?;
+        let count: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM task_group_members WHERE group_id = ?1",
+            params![target_group_id],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let position = position.unwrap_or(count);
+        if position < 0 || position > count {
+            return Err(StoreError::GroupInvalid(format!(
+                "position must be between 0 and {count} for this group"
+            )));
+        }
+        transaction.execute(
+            "UPDATE task_group_members SET position = position + 1
+             WHERE group_id = ?1 AND position >= ?2",
+            params![target_group_id, position],
+        )?;
+        let now = now_string();
+        transaction.execute(
+            "INSERT INTO task_group_members(group_id, task_id, position, reason, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![target_group_id, task_id, position, reason, &now, &now],
+        )?;
+        self.touch(&transaction, &target_group_id)?;
+        insert_history(
+            &transaction,
+            None,
+            actor.actor_id().as_str(),
+            &now,
+            "group.member.move",
+            None,
+            None,
+            HistoryOutcome::Succeeded,
+            None,
+            Some(
+                &json!({"group_id": group_id, "target_group_id": target_group_id,
+                       "task_id": task_id, "position": position,
+                       "previous_position": previous_position, "reason": reason})
+                .to_string(),
+            ),
+            None,
+        )?;
+        transaction.commit()?;
+        Ok((self.get(&target_group_id)?, self.get(&group_id)?))
+    }
+
     pub fn member_remove(
         &self,
         group_id: &str,

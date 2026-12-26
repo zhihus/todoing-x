@@ -465,6 +465,15 @@ Data: `{"group": ...}`; `group.member.add` adds `no_op` (true when the task is a
 a no-op writes no history). A task already in another group fails with `group_member_conflict`
 (exit 4); an archived task is refused with `task_archived` while a terminal task is accepted.
 
+`group.member.move` also accepts an optional `target_group_id`: the task transfers to that group
+in one transaction — removed from the source, inserted into the target at `position` (default:
+the last position), both groups stay dense, and one history row names both groups. The target
+follows the `group.member.add` rules: an unknown group fails with `group_not_found`, an archived
+task with `task_archived`, and a task that is not a member of `group_id` fails with
+`group_member_not_found`; a rejection changes nothing. Naming the current group (or omitting
+`target_group_id`) performs the ordinary position move. Transfer data is the target group object
+plus a sibling `source_group`: `{"group": ..., "source_group": ...}`.
+
 ### group.link.add / group.link.remove
 
 `group.link.add` args: `group_id`, `kind` (`document` | `specification` | `url`), `path`,

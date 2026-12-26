@@ -504,17 +504,26 @@ enum GroupMemberCommands {
         reason: Option<String>,
     },
     #[command(
-        about = "Move a member to a new position.",
+        about = "Move a member to a new position or to another group.",
         visible_alias = "move",
-        after_help = "Examples:\n  todoing group member mv g-mvp 3 --position 1 --reason \"Runs after task 2\""
+        after_help = "Examples:\n  todoing group member mv g-mvp 3 --position 1 --reason \"Runs after task 2\"\n  todoing group member mv g-mvp 3 --to-group g-next --reason \"Next goal needs it\""
     )]
     Mv {
         #[arg(help = "Group ID")]
         group_id: String,
         #[arg(help = "Task ID, e.g. #1 or 1")]
         task_id: String,
-        #[arg(long, help = "Target position (0-based)")]
-        position: i64,
+        #[arg(
+            long,
+            help = "Target position (0-based; default: last with --to-group)",
+            required_unless_present = "to_group"
+        )]
+        position: Option<i64>,
+        #[arg(
+            long,
+            help = "Move the task to this group in one step instead of reordering in place"
+        )]
+        to_group: Option<String>,
         #[arg(long, help = "Reason recorded in group history (required)")]
         reason: Option<String>,
     },
@@ -2941,30 +2950,75 @@ fn run_sqlite(cli: Cli) {
                         group_id,
                         task_id,
                         position,
+                        to_group,
                         reason,
                     } => {
                         let task_id = parse_cli_task_id(&task_id, json_output).get();
-                        let group = groups
-                            .member_move(
-                                &group_id,
-                                task_id,
-                                position,
-                                &reason.unwrap_or_default(),
-                                &context.actor,
-                            )
-                            .unwrap_or_else(|error| {
-                                fail_group(json_output, error, |error| match error {
-                                    StoreError::GroupReasonRequired => Some(format!(
-                                        "Retry with: todoing group member mv {group_id} {task_id} --position {position} --reason \"<why>\""
-                                    )),
-                                    _ => None,
-                                })
-                            });
-                        cli_success(
-                            json_output,
-                            serde_json::to_value(&group).unwrap(),
-                            format!("Task #{task_id} moved to position {position} in {group_id}."),
-                        );
+                        // A transfer to another group is one transaction (G, #44);
+                        // naming the current group is an ordinary position move.
+                        match to_group.as_deref() {
+                            Some(target) if target != group_id => {
+                                let (group, source) = groups
+                                    .member_transfer(
+                                        &group_id,
+                                        task_id,
+                                        position,
+                                        target,
+                                        &reason.unwrap_or_default(),
+                                        &context.actor,
+                                    )
+                                    .unwrap_or_else(|error| {
+                                        fail_group(json_output, error, |error| match error {
+                                            StoreError::GroupReasonRequired => Some(format!(
+                                                "Retry with: todoing group member mv {group_id} {task_id} --to-group {target} --reason \"<why>\""
+                                            )),
+                                            _ => None,
+                                        })
+                                    });
+                                let mut data = serde_json::to_value(&group).unwrap();
+                                data["source_group"] = serde_json::to_value(&source).unwrap();
+                                cli_success(
+                                    json_output,
+                                    data,
+                                    format!("Task #{task_id} moved from {group_id} to {target}."),
+                                );
+                            }
+                            _ => {
+                                let Some(position) = position else {
+                                    fail_group(
+                                        json_output,
+                                        StoreError::GroupInvalid(
+                                            "position is required when --to-group names the current group"
+                                                .into(),
+                                        ),
+                                        |_| None,
+                                    );
+                                };
+                                let group = groups
+                                    .member_move(
+                                        &group_id,
+                                        task_id,
+                                        position,
+                                        &reason.unwrap_or_default(),
+                                        &context.actor,
+                                    )
+                                    .unwrap_or_else(|error| {
+                                        fail_group(json_output, error, |error| match error {
+                                            StoreError::GroupReasonRequired => Some(format!(
+                                                "Retry with: todoing group member mv {group_id} {task_id} --position {position} --reason \"<why>\""
+                                            )),
+                                            _ => None,
+                                        })
+                                    });
+                                cli_success(
+                                    json_output,
+                                    serde_json::to_value(&group).unwrap(),
+                                    format!(
+                                        "Task #{task_id} moved to position {position} in {group_id}."
+                                    ),
+                                );
+                            }
+                        }
                     }
                     GroupMemberCommands::Rm {
                         group_id,

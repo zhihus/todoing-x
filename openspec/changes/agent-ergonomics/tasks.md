@@ -53,12 +53,12 @@ the execution record of that task.
 
 ## G — #44 Move a task between groups in one command
 
-- [ ] G.1 Test first: `group member mv <from> <task> --to-group <to> --reason "..."` removes the
+- [x] G.1 Test first: `group member mv <from> <task> --to-group <to> --reason "..."` removes the
       task from the source, inserts it into the target (at `--position`, else at the end), compacts
       both groups, and appends one history row; `--to-group` equal to the current group is a plain
       move; unknown target → `group_not_found`; archived task → `task_archived`; the API
       `group.member.move` with `target_group_id` behaves the same.
-- [ ] G.2 Implement; update SKILL.md and `docs/api/v1/operations.md`.
+- [x] G.2 Implement; update SKILL.md and `docs/api/v1/operations.md`.
 
 ## H — #45 Group help states that no lock is needed
 
@@ -354,3 +354,51 @@ Gates: `cargo fmt --check` exit 0; `cargo clippy --all-targets -- -D warnings` e
 `openspec validate agent-ergonomics --strict` valid. SKILL.md unchanged (its lock section already
 states the token goes via TODOING_LOCK_TOKEN and that heartbeat/release need owner id and fencing
 generation). Full `cargo test` is left to the main agent.
+
+### G — #44 (2026-12-26, one subagent session)
+
+Formats introduced: `group member mv` gains `--to-group <GROUP_ID>` (`--position` stays required
+unless `--to-group` is present; with `--to-group` it defaults to the last position); a transfer
+prints `Task #<id> moved from <from> to <to>.` and its `--json` `data` is the target group object
+plus a new `source_group` object (no existing key removed); the API `group.member.move` accepts an
+optional `target_group_id` and its transfer data is `{"group": <target>, "source_group": <source>}`;
+one history row `group.member.move` per transfer with details
+`{"group_id", "target_group_id", "task_id", "position", "previous_position", "reason"}`. Rejections
+reuse the existing codes and exit codes (`group_not_found` 3, `task_archived` 4,
+`group_reason_required` 2, `group_member_not_found` 3) and change nothing. commit: added by the
+main agent
+
+Red, before implementation (`cargo test --test cli -- group_member_transfer group_member_mv_help
+group_member_mv_still group_api_member_move_target`); the five CLI transfer tests failed because
+clap rejected the unknown `--to-group` (`expected JSON from todoing [...]: EOF while parsing a
+value at line 1 column 0`), the help test found no `--to-group`, and the API test failed with exit
+2 and the serde message "Invalid operation arguments: unknown field `target_group_id`, expected
+one of `group_id`, `task_id`, `position`, `reason`"; `group_member_mv_still_requires_position_without_to_group` is a
+backward-compat guard and passed before implementation, as expected for a guard:
+
+```
+test result: FAILED. 1 passed; 7 failed; 0 ignored; 0 measured; 116 filtered out; finished in 24.59s
+error: test failed, to rerun pass `--test cli`
+```
+
+Green after implementation (same command):
+
+```
+test group_member_mv_help_describes_to_group_transfer ... ok
+test group_member_mv_still_requires_position_without_to_group ... ok
+test group_member_transfer_with_position_inserts_at_position ... ok
+test group_member_transfer_to_current_group_is_a_plain_move ... ok
+test group_member_transfer_moves_a_locked_task ... ok
+test group_member_transfer_moves_task_between_groups ... ok
+test group_api_member_move_target_group_id_transfers ... ok
+test group_member_transfer_rejections_leave_both_groups_unchanged ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 116 filtered out; finished in 30.33s
+```
+
+Existing tests: `cargo test --test cli group_` 30 passed, 0 failed; `cargo test --test cli api_`
+18 passed, 0 failed; `cargo test --lib group_tests` 28 passed, 0 failed. No existing assertion
+edited. Gates: `cargo fmt --check` exit 0 (after `cargo fmt` rewrapped two new spots in `src/main.rs`
+and `tests/cli.rs`); `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate
+agent-ergonomics --strict` valid. `docs/api/v1/request.schema.json` needs no change (it enumerates
+operation names only, and no operation was added). Full `cargo test` is left to the main agent.

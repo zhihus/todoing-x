@@ -4145,6 +4145,479 @@ fn group_member_move_alias_moves_like_mv() {
     );
 }
 
+// Item G of agent-ergonomics: `group member mv --to-group` moves a task from
+// one group to another in one transaction. Fixture: g-a holds tasks 1..3 at
+// positions 0..2, g-b holds tasks 4 and 5 at positions 0..1.
+fn transfer_fixture(root: &Path) {
+    for title in ["alpha", "beta", "gamma", "delta", "epsilon"] {
+        assert!(run(root, &["add", title, "--json"]).status.success());
+    }
+    for (id, title) in [("g-a", "Crew"), ("g-b", "Focus")] {
+        assert!(
+            run(
+                root,
+                &[
+                    "group",
+                    "add",
+                    "--id",
+                    id,
+                    title,
+                    "--goal",
+                    "g",
+                    "--done-when",
+                    "d",
+                    "--json"
+                ]
+            )
+            .status
+            .success()
+        );
+    }
+    add_member(root, "g-a", "1", "0");
+    add_member(root, "g-a", "2", "1");
+    add_member(root, "g-a", "3", "2");
+    add_member(root, "g-b", "4", "0");
+    add_member(root, "g-b", "5", "1");
+}
+
+fn member_ids(group: &Value) -> Vec<i64> {
+    group["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| member["task_id"].as_i64().unwrap())
+        .collect()
+}
+
+fn assert_dense_positions(group: &Value) {
+    for (index, member) in group["members"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(
+            member["position"], index as i64,
+            "positions must stay dense"
+        );
+    }
+}
+
+// Group operations are recorded in operation_history with task_id NULL; the
+// same direct store read the group unit tests use.
+fn group_history_rows(root: &Path) -> Vec<(String, String, Option<String>, Option<String>)> {
+    let connection = rusqlite::Connection::open(root.join(".todoing").join("todoing.db")).unwrap();
+    let mut statement = connection
+        .prepare(
+            "SELECT operation, outcome, error_code, details_json FROM operation_history
+             WHERE task_id IS NULL ORDER BY event_id",
+        )
+        .unwrap();
+    statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+}
+
+#[test]
+fn group_member_transfer_moves_task_between_groups() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    transfer_fixture(root);
+    let history_before = group_history_rows(root).len();
+
+    let moved = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "2",
+            "--to-group",
+            "g-b",
+            "--reason",
+            "focus",
+            "--json",
+        ],
+    );
+    assert_eq!(moved.0, 0, "{}", moved.2);
+    // data stays one group object — the target — plus the source_group sibling.
+    assert_eq!(moved.1["data"]["id"], "g-b");
+    assert_eq!(member_ids(&moved.1["data"]), vec![4, 5, 2]);
+    assert_eq!(moved.1["data"]["source_group"]["id"], "g-a");
+    assert_eq!(member_ids(&moved.1["data"]["source_group"]), vec![1, 3]);
+    assert_dense_positions(&moved.1["data"]);
+    assert_dense_positions(&moved.1["data"]["source_group"]);
+
+    let shown_a = run_json(root, &["group", "show", "g-a", "--json"]);
+    assert_eq!(shown_a.0, 0, "{}", shown_a.2);
+    assert_eq!(member_ids(&shown_a.1["data"]), vec![1, 3]);
+    assert_dense_positions(&shown_a.1["data"]);
+    let shown_b = run_json(root, &["group", "show", "g-b", "--json"]);
+    assert_eq!(member_ids(&shown_b.1["data"]), vec![4, 5, 2]);
+    assert_dense_positions(&shown_b.1["data"]);
+
+    // The task reads as a member of its new group only.
+    let listed = run_json(root, &["ls", "--json"]);
+    let task = listed.1["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"] == 2)
+        .expect("task 2 in ls --json");
+    assert_eq!(task["group_id"], "g-b");
+
+    // Exactly one new history row naming both groups.
+    let rows = group_history_rows(root);
+    assert_eq!(rows.len(), history_before + 1);
+    let (operation, outcome, error_code, details) = rows.last().unwrap();
+    assert_eq!(operation, "group.member.move");
+    assert_eq!(outcome, "succeeded");
+    assert_eq!(*error_code, None);
+    let details: Value = serde_json::from_str(details.as_deref().unwrap()).unwrap();
+    assert_eq!(details["group_id"], "g-a");
+    assert_eq!(details["target_group_id"], "g-b");
+    assert_eq!(details["task_id"], 2);
+    assert_eq!(details["previous_position"], 1);
+    assert_eq!(details["position"], 2);
+    assert_eq!(details["reason"], "focus");
+}
+
+#[test]
+fn group_member_transfer_with_position_inserts_at_position() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    transfer_fixture(root);
+
+    let moved = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "2",
+            "--to-group",
+            "g-b",
+            "--position",
+            "0",
+            "--reason",
+            "first",
+            "--json",
+        ],
+    );
+    assert_eq!(moved.0, 0, "{}", moved.2);
+    assert_eq!(member_ids(&moved.1["data"]), vec![2, 4, 5]);
+    assert_dense_positions(&moved.1["data"]);
+    let shown_a = run_json(root, &["group", "show", "g-a", "--json"]);
+    assert_eq!(member_ids(&shown_a.1["data"]), vec![1, 3]);
+    assert_dense_positions(&shown_a.1["data"]);
+}
+
+#[test]
+fn group_member_transfer_to_current_group_is_a_plain_move() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    transfer_fixture(root);
+
+    let moved = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "1",
+            "--to-group",
+            "g-a",
+            "--position",
+            "2",
+            "--reason",
+            "to the end",
+            "--json",
+        ],
+    );
+    assert_eq!(moved.0, 0, "{}", moved.2);
+    assert_eq!(moved.1["data"]["id"], "g-a");
+    assert_eq!(member_ids(&moved.1["data"]), vec![2, 3, 1]);
+    assert!(
+        moved.1["data"].get("source_group").is_none(),
+        "a plain move keeps the existing output shape: {}",
+        moved.1
+    );
+    let shown_b = run_json(root, &["group", "show", "g-b", "--json"]);
+    assert_eq!(member_ids(&shown_b.1["data"]), vec![4, 5]);
+}
+
+#[test]
+fn group_member_transfer_rejections_leave_both_groups_unchanged() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    transfer_fixture(root);
+
+    let unknown = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "2",
+            "--to-group",
+            "g-z",
+            "--reason",
+            "r",
+            "--json",
+        ],
+    );
+    assert_eq!(unknown.0, 3);
+    assert_eq!(unknown.1["error"]["code"], "group_not_found");
+    let hint = unknown.1["error"]["hint"].as_str().expect("error.hint");
+    assert!(hint.contains("todoing group ls"), "hint: {hint}");
+
+    assert!(run(root, &["archive", "3", "--json"]).status.success());
+    let archived = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "3",
+            "--to-group",
+            "g-b",
+            "--reason",
+            "r",
+            "--json",
+        ],
+    );
+    assert_eq!(archived.0, 4);
+    assert_eq!(archived.1["error"]["code"], "task_archived");
+
+    let no_reason = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "2",
+            "--to-group",
+            "g-b",
+            "--json",
+        ],
+    );
+    assert_eq!(no_reason.0, 2);
+    assert_eq!(no_reason.1["error"]["code"], "group_reason_required");
+
+    let stranger = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "4",
+            "--to-group",
+            "g-b",
+            "--reason",
+            "r",
+            "--json",
+        ],
+    );
+    assert_eq!(stranger.0, 3);
+    assert_eq!(stranger.1["error"]["code"], "group_member_not_found");
+
+    let far = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "2",
+            "--to-group",
+            "g-b",
+            "--position",
+            "9",
+            "--reason",
+            "r",
+            "--json",
+        ],
+    );
+    assert_eq!(far.0, 2);
+    assert_eq!(far.1["error"]["code"], "invalid_request");
+
+    // Every rejection above left both groups exactly as the fixture had them
+    // (task 3 is archived but still a member of g-a).
+    let shown_a = run_json(root, &["group", "show", "g-a", "--json"]);
+    assert_eq!(member_ids(&shown_a.1["data"]), vec![1, 2, 3]);
+    assert_dense_positions(&shown_a.1["data"]);
+    let shown_b = run_json(root, &["group", "show", "g-b", "--json"]);
+    assert_eq!(member_ids(&shown_b.1["data"]), vec![4, 5]);
+    assert_dense_positions(&shown_b.1["data"]);
+}
+
+#[test]
+fn group_member_transfer_moves_a_locked_task() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    transfer_fixture(root);
+
+    let acquired = run_json(root, &["lock", "acquire", "2", "--json"]);
+    assert_eq!(acquired.0, 0, "{}", acquired.2);
+    assert!(acquired.1["data"]["lock_token"].as_str().is_some());
+
+    let moved = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-a",
+            "2",
+            "--to-group",
+            "g-b",
+            "--reason",
+            "focus",
+            "--json",
+        ],
+    );
+    assert_eq!(moved.0, 0, "{}", moved.2);
+    assert_eq!(member_ids(&moved.1["data"]), vec![4, 5, 2]);
+
+    // The lock is untouched: a second acquire without the owner credential
+    // is still refused with task_locked.
+    let again = run_without_lock_token(root, &["lock", "acquire", "2", "--json"]);
+    let response: Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "task_locked");
+}
+
+#[test]
+fn group_member_mv_help_describes_to_group_transfer() {
+    let dir = tempdir().unwrap();
+    let output = run(dir.path(), &["group", "member", "mv", "--help"]);
+    assert!(output.status.success());
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(help.contains("--to-group"), "{help}");
+    assert!(
+        help.lines().any(|line| {
+            line.trim_start().starts_with("todoing group") && line.contains("--to-group")
+        }),
+        "missing a transfer example in the help: {help}"
+    );
+}
+
+#[test]
+fn group_member_mv_still_requires_position_without_to_group() {
+    let dir = sqlite_project_dir();
+    transfer_fixture(dir.path());
+    let output = run(
+        dir.path(),
+        &["group", "member", "mv", "g-a", "2", "--reason", "r"],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--position"), "{stderr}");
+}
+
+#[test]
+fn group_api_member_move_target_group_id_transfers() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let initialized = run(root, &["init", "--json"]);
+    assert!(initialized.status.success());
+    let project_id = {
+        let response: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+        response["data"]["project_id"].as_str().unwrap().to_string()
+    };
+    for title in ["alpha", "beta", "gamma"] {
+        assert!(run(root, &["add", title, "--json"]).status.success());
+    }
+    let call = |operation: &str, args: Value| {
+        run_with_input_and_env(
+            root,
+            &["--json", "api"],
+            &api_request(&project_id, operation, args).to_string(),
+            &[],
+        )
+    };
+    for group in ["g-a", "g-b"] {
+        assert!(
+            call(
+                "group.create",
+                serde_json::json!({"group_id": group, "title": group, "goal": "g", "done_when": "d"})
+            )
+            .status
+            .success()
+        );
+    }
+    assert!(
+        call(
+            "group.member.add",
+            serde_json::json!({"group_id": "g-a", "task_id": 1, "position": 0, "reason": "join"})
+        )
+        .status
+        .success()
+    );
+    assert!(
+        call(
+            "group.member.add",
+            serde_json::json!({"group_id": "g-a", "task_id": 2, "position": 1, "reason": "join"})
+        )
+        .status
+        .success()
+    );
+    assert!(
+        call(
+            "group.member.add",
+            serde_json::json!({"group_id": "g-b", "task_id": 3, "position": 0, "reason": "join"})
+        )
+        .status
+        .success()
+    );
+
+    // A transfer without --position lands the task at the last position.
+    let transferred = call(
+        "group.member.move",
+        serde_json::json!({"group_id": "g-a", "task_id": 2, "target_group_id": "g-b", "reason": "focus"}),
+    );
+    let response = assert_api_ok(&transferred, "group.member.move with target_group_id");
+    assert_eq!(response["data"]["group"]["id"], "g-b");
+    assert_eq!(member_ids(&response["data"]["group"]), vec![3, 2]);
+    assert_dense_positions(&response["data"]["group"]);
+    assert_eq!(response["data"]["source_group"]["id"], "g-a");
+    assert_eq!(member_ids(&response["data"]["source_group"]), vec![1]);
+    assert_dense_positions(&response["data"]["source_group"]);
+
+    // Without target_group_id the operation is unchanged: plain position move.
+    let plain = call(
+        "group.member.move",
+        serde_json::json!({"group_id": "g-b", "task_id": 2, "position": 0, "reason": "front"}),
+    );
+    let response = assert_api_ok(&plain, "group.member.move without target_group_id");
+    assert_eq!(response["data"]["group"]["id"], "g-b");
+    assert_eq!(member_ids(&response["data"]["group"]), vec![2, 3]);
+    assert!(response["data"].get("source_group").is_none());
+
+    // A target equal to the current group is a plain move as well.
+    let same = call(
+        "group.member.move",
+        serde_json::json!({"group_id": "g-b", "task_id": 2, "position": 1, "target_group_id": "g-b", "reason": "back"}),
+    );
+    let response = assert_api_ok(&same, "group.member.move to the current group");
+    assert_eq!(member_ids(&response["data"]["group"]), vec![3, 2]);
+    assert!(response["data"].get("source_group").is_none());
+
+    // Position stays required for a plain move.
+    let missing = call(
+        "group.member.move",
+        serde_json::json!({"group_id": "g-b", "task_id": 2, "reason": "r"}),
+    );
+    let response: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "invalid_request");
+}
+
 #[test]
 fn group_update_alias_updates_like_set() {
     let dir = sqlite_project_dir();
