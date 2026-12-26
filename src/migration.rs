@@ -39,11 +39,6 @@ pub fn migrate(
     dry_run: bool,
 ) -> Result<MigrationReport, StoreError> {
     crate::git_safety::protect_private_project_data(root)?;
-    crate::security::prepare_project_store(root).map_err(StoreError::InvalidConfig)?;
-    if let Err(message) = crate::security::authorize_operation(root, "store.migrate") {
-        crate::security::record_denial(root, "cli", "store.migrate", &message);
-        return Err(StoreError::InvalidConfig(message));
-    }
     let todoing_dir = root.join(TODOING_DIR);
     let database_path = todoing_dir.join("todoing.db");
     if database_path.exists() {

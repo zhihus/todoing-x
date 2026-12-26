@@ -1,6 +1,6 @@
 # Architecture: Time, Events, Recurrence and Reminders
 
-**Status:** Product and architecture decisions are approved. Implemented baseline: task/event temporal fields, timezone/DST, recurrence and series editing, agenda/busy queries, local holiday cache, schema v11 and verified pre-upgrade backup gate. Alarm delivery, scheduler/tick, sink adapters, trusted authorization/ACL and their verification remain unimplemented; see the OpenSpec task checklist.  
+**Status:** Product and architecture decisions are approved. Implemented baseline: task/event temporal fields, timezone/DST, recurrence and series editing, agenda/busy queries, local holiday cache, alarm delivery, scheduler/tick, sink adapters and schema migrations. Scheduler ticks now expand active recurrence segments through a rolling one-year window before planning alarm deliveries; missing holiday coverage remains fail-closed. See the OpenSpec task checklist for remaining verification and work.  
 **Date:** 2026-11-29  
 **Scope:** Extension of Todoing Core (Rust, SQLite, CLI and JSON API).  
 **Related documents:** `target-architecture.md`, `implementation-contract.md`, `decisions.md`.  
@@ -418,10 +418,10 @@ The product-boundary approval and behavioral decisions are complete. The followi
 6. Sink contract: payload schema/versioning, executable and URL allowlists, SSRF defenses and secret injection.
 7. Legacy import: exact `reminders.txt` grammar and deterministic deduplication key.
 8. Storage/API: inspect actual migration head; finalize DDL, indexes, schemas and stable error codes.
-9. Machine identity/security: local authentication, trusted actor identity, project-scoped permission matrix and audit contract.
+9. Machine identity: OS-derived local actor identity for audit and request idempotency.
 10. Platform acceptance: Windows/Linux matrix and migration rollback/recovery behavior.
 
-The product decisions are closed. Implementation is partial: recurrence, calendar and query capabilities are implemented; alarm/delivery/tick, sink security, trusted actor authorization/ACL and their tests remain open. The authoritative implementation checklist is `openspec/changes/add-time-events-recurrence-reminders/tasks.md`.
+The product decisions are closed. Implementation is partial: recurrence, calendar and query capabilities are implemented; alarm/delivery/tick and sink integration tests remain open. Application-managed actor authorization and filesystem ACL checks are out of scope. The authoritative implementation checklist is `openspec/changes/add-time-events-recurrence-reminders/tasks.md`.
 
 
 ## 12. Уточнения, согласованные владельцем продукта (2026-11-29)
@@ -453,7 +453,7 @@ The product decisions are closed. Implementation is partial: recurrence, calenda
 
 The product decisions recorded in `docs/architecture/time-events-decisions.md` supersede conflicting provisional text in earlier sections of this document. In particular, they define project timezone stability, DST gap/overlap resolution, monthly missing-date prompts, annual leap-day handling, series edit scopes, pause/resume/finish, allow-and-warn conflicts, recovery-summary boundaries, recipient snapshots, retry limits, alarm triggers, busy defaults, import, history retention and sink security.
 
-The current change does not implement full agent orchestration. It provides task/schedule data and machine operations to agent clients. Agent registration, dispatch, selection, permission enforcement, approvals, independent review, handoff and agent-run scheduling remain outside Todoing. Tasks are archived rather than physically deleted. Agents apply a domain rule without confirmation only when it determines one unambiguous result; otherwise they return `needs_input` and make no mutation. Authentication and the permission matrix remain technical contracts. See `docs/architecture/agent-autonomy-gap-analysis.md`.
+The current change does not implement full agent orchestration. It provides task/schedule data and machine operations to agent clients. Agent registration, dispatch, selection, permission enforcement, approvals, independent review, handoff and agent-run scheduling remain outside Todoing. Tasks are archived rather than physically deleted. Agents apply a domain rule without confirmation only when it determines one unambiguous result; otherwise they return `needs_input` and make no mutation. OS-derived local actor identity remains the audit/idempotency contract; application-managed authorization is out of scope. See `docs/architecture/agent-autonomy-gap-analysis.md`.
 
 
 ## Final technical contracts (2026-11-29)
@@ -468,7 +468,7 @@ Holiday data source: use Nager.Date Community API v4 as an explicit data-update 
 
 ## Source audit (2026-11-29)
 
-Current SQLite schema head is version 11 (migrations 0001–0011). Numbered upgrades are checksum-verified and protected by a verified SQLite Online Backup gate. The project includes timezone, region, calendar, recurrence, occurrence, holiday-cache and series-segment storage. The alarm/delivery/recovery/scheduler schema and runtime are not implemented. Migration crash/restart and checksum-mismatch recovery tests remain open. The JSON API accepts caller-supplied `actor_id` as audit attribution, not authentication. It is a local CLI/stdin interface, not a network service; explicit owner-only filesystem permissions and role authorization remain unimplemented and unverified.
+Current SQLite schema head is version 11 (migrations 0001–0011). Numbered upgrades are checksum-verified and protected by a verified SQLite Online Backup gate. The project includes timezone, region, calendar, recurrence, occurrence, holiday-cache and series-segment storage. The alarm/delivery/recovery/scheduler schema and runtime are not implemented. Migration crash/restart and checksum-mismatch recovery tests remain open. The JSON API accepts caller-supplied `actor_id` as audit attribution, not authentication. It is a local CLI/stdin interface, not a network service; application-managed filesystem permission checks and role authorization are explicitly out of scope.
 
 
 ## Implementation status reconciliation — 2026-11-30
@@ -478,6 +478,6 @@ The calendar/time/repetition baseline, holiday cache and one-shot delivery tick 
 - Public-holiday-aware `WEEKDAYS` is connected to recurrence create, expand and series-edit preview. Local cache coverage is mandatory and fail-closed; refresh is explicit and offline during expansion.
 - Alarm busy policies are evaluated during planning: skip is persisted; defer moves to the end of the continuously merged busy interval and is re-evaluated by later ticks.
 - Command and webhook adapters share strict `todoing.sink.v1` response validation. HTTP 2xx/empty stdout is not an implicit success.
-- API/CLI audit identity comes from the current OS UID/SID, not the caller-supplied API `actor_id`. Local roles and private-store ACL checks are enforced at initialization/open/migration and entry points.
+- API/CLI audit identity comes from the current OS UID/SID, not the caller-supplied API `actor_id`. No application-managed roles or private-store ACL checks are performed; host OS and execution environment manage access.
 
-These corrections do **not** close the remaining product work: automatic recurrence materialization in tick, explicit fallback outbox completion, recipient acknowledgement/completion/snooze/skip actions, complete API transaction/schema contract, migration recovery tests, and official subdivision/holiday coverage verification. See [time-events-technical-contracts.md](time-events-technical-contracts.md) and the OpenSpec checklist for the authoritative boundary.
+These corrections do **not** close the remaining product work: automatic recurrence materialization in tick, explicit fallback outbox completion, recipient acknowledgement/completion/snooze/skip actions, migration recovery guidance, and official subdivision/holiday coverage verification. API idempotency rollback behavior is verified on Linux and Windows by CI Run #1792. See [time-events-technical-contracts.md](time-events-technical-contracts.md) and the OpenSpec checklist for the authoritative boundary.

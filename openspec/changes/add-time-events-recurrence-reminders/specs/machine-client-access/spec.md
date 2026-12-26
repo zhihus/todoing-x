@@ -89,7 +89,7 @@ Task deletion MUST NOT be exposed as a physical-delete operation. Agents MUST us
 
 ### Requirement: Enforce project scope and operation permissions
 
-Machine clients MUST be restricted to the active project and the configured permissions of their authenticated actor. Ordinary task or schedule operations MUST NOT expose sink secrets or implicitly authorize external command execution, sink reconfiguration or other privileged settings changes. The actor permission matrix MUST be explicit and testable. Confirmation is not a blanket prerequisite: apply approved domain rules automatically when unambiguous; request user input only when the rules leave a material choice unresolved.
+Machine clients MUST be restricted to the active project. Ordinary task or schedule operations MUST NOT expose sink secrets or implicitly invoke external command execution. Application-managed actor roles and permission matrices are out of scope. Confirmation is not a blanket prerequisite: apply approved domain rules automatically when unambiguous; request user input only when the rules leave a material choice unresolved.
 
 #### Scenario: Agent attempts cross-project access
 
@@ -124,50 +124,15 @@ Todoing MUST NOT register, dispatch, supervise or schedule agent processes as pa
 - **AND** does not launch or select an agent
 
 
-### Requirement: Use the local operating system as the initial trust boundary
+### Requirement: Use local OS identity for audit and idempotency
 
-The supplied actor_id MUST be treated as attribution, not proof of identity. Access to the project store and Todoing process MUST be restricted by operating-system account permissions; the private store and credentials MUST use owner-only ACL/permissions. The API MUST NOT be exposed as a network service in this change. Ordinary task/schedule operations MUST be separated from privileged sink/security configuration operations. All mutations MUST retain actor, client, request identity and structured change details. Any future credential-based multi-client trust model requires a separate explicit design.
-
-#### Scenario: Reject access from an unauthorized OS account
-
-- **WHEN** a process running under an OS account without access attempts to open the project store
-- **THEN** access is denied by the operating-system trust boundary
-- **AND** no project data is read or changed
-
-
-### Requirement: Authenticate local actor context and enforce operation roles
-
-The initial trust boundary MUST be the operating-system identity of the process that launches the local CLI/API. Linux UID or Windows SID MUST be derived by the execution boundary; a request-supplied actor_id MUST be treated only as an audit label and MUST NOT authenticate or authorize. The API MUST remain local/non-networked in this change. Same-OS-user process isolation is explicitly out of scope.
-
-The default for unknown clients/roles MUST be deny. The permission matrix is:
-- Reader: read project tasks, events, schedules, history and delivery status.
-- Agent: Reader permissions plus task/event/series/alarm CRUD, archive/restore, tick, delivery history and manual retry, within the active project only.
-- Operator: Agent permissions plus holiday dataset refresh.
-- Owner: all operations, including sink/fallback/secret-reference configuration, executable/host allowlists, role and ACL management.
-
-Ordinary CRUD MUST NOT expose secrets or authorize sink execution/configuration. Secret values MUST never be returned by ordinary API responses.
+The supplied actor_id MUST be treated as an untrusted client label, not proof of identity. The local execution boundary MUST derive the audit/idempotency actor from the current OS UID (Unix) or SID (Windows), namespaced by CLI/API client type. Todoing MUST NOT implement project role assignment, an authorization matrix, filesystem ACL validation or permission-tightening checks in this change. Access to the local process and project files is managed by the host operating system and the user's execution environment. The API MUST NOT be exposed as a network service in this change. All mutations MUST retain actor, client, request identity and structured change details. Any future application-managed authorization model requires a separate explicit design.
 
 #### Scenario: Client spoofs actor_id
 
 - **WHEN** a request supplies an actor_id different from the OS process identity
-- **THEN** authorization uses the OS-derived identity
-- **AND** the supplied value is retained only as untrusted audit metadata or rejected
-
-#### Scenario: Unknown client attempts a mutation
-
-- **WHEN** a client has no configured role
-- **THEN** the operation is denied
-- **AND** no domain mutation occurs
-
-### Requirement: Protect local project files with owner-only permissions
-
-On Linux, the private store directory and subdirectories MUST use mode 0700 and database, WAL/SHM, lock, backup, manifest and secret files MUST use 0600 with umask 077. On Windows, DACL MUST grant access only to the current user SID and SYSTEM, without broad Users, Authenticated Users or Everyone grants. The process MUST verify ownership/ACL and reject symlink or reparse-point traversal before opening the store. If required permissions cannot be established or verified, store access MUST fail closed.
-
-#### Scenario: Fail closed when permissions are too broad
-
-- **WHEN** the store directory or a protected file grants access to an unauthorized account
-- **THEN** Todoing refuses to open the store
-- **AND** reports a safe permission error without exposing protected contents
+- **THEN** audit and idempotency use the OS-derived identity
+- **AND** the supplied value cannot alter the identity scope
 
 ### Requirement: Make API request retries idempotent
 
@@ -262,11 +227,3 @@ The API request's `actor_id` field MUST remain accepted for v1 wire compatibilit
 - **WHEN** two requests use the same request ID and payload but different caller-supplied actor_id labels under the same local OS principal
 - **THEN** the second request replays the original response
 - **AND** the operation history and idempotency ledger retain the OS-derived principal
-
-### Requirement: Enforce local project roles and fail closed
-
-The local project policy MUST assign Reader, Agent, Operator or Owner to an OS principal. Reader is read-only. Agent can perform ordinary task, calendar, recurrence and reminder operations. Operator additionally manages confirmed project region and holiday datasets. Owner manages store bootstrap/migration/snapshots and privileged sink/security/ACL policy. Unknown or unregistered operations MUST be denied; there MUST NOT be a default role grant for an unknown operation. Authorization denials MUST be appended to the private security audit with OS principal, client type, operation and timestamp.
-
-### Requirement: Protect local project storage with OS permissions
-
-The `.todoing` directory and all descendants MUST be protected from other local OS principals. Unix directories MUST use owner-only mode 0700 and regular files owner-only mode 0600 (owner-only executable hooks may use 0700). Windows MUST use a protected DACL granting Full Control only to the current OS SID and SYSTEM, with no inherited or additional principal ACEs. Symlinks and Windows reparse points MUST be rejected. Failure to establish or verify the security boundary MUST fail closed before opening the database or processing an API/CLI request.

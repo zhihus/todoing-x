@@ -10,6 +10,8 @@ pub enum StoreError {
         version_no: i64,
     },
     InvalidTask(String),
+    ApiIdempotencyReplay,
+    ApiIdempotencyKeyReused,
     HistoryRecordFailed(String),
     InvalidConfig(String),
     InvalidStatus(String),
@@ -160,6 +162,12 @@ impl fmt::Display for StoreError {
                 "Version {version_no} for task #{task_id} was not found"
             ),
             Self::InvalidTask(message) => write!(formatter, "Invalid task: {message}"),
+            Self::ApiIdempotencyReplay => {
+                formatter.write_str("API idempotency response already committed")
+            }
+            Self::ApiIdempotencyKeyReused => {
+                formatter.write_str("API request ID was reused with a different payload")
+            }
             Self::HistoryRecordFailed(message) => {
                 write!(formatter, "Could not record rejected operation: {message}")
             }

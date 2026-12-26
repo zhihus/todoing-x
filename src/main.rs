@@ -39,7 +39,7 @@ struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Actor identity recorded in task history (or TODOING_ACTOR_ID)"
+        help = "Legacy actor label accepted for compatibility; audit identity is derived from the OS account"
     )]
     actor: Option<String>,
     #[command(subcommand)]
@@ -1476,6 +1476,8 @@ fn fail_store_with_task(json_output: bool, error: StoreError, task_id: Option<i6
         StoreError::AlreadyExists(_) => ("invalid_request", 2, false),
         StoreError::NotInitialized => ("migration_conflict", 6, false),
         StoreError::InvalidTask(_) => ("invalid_request", 2, false),
+        StoreError::ApiIdempotencyReplay => ("idempotency_replay", 5, true),
+        StoreError::ApiIdempotencyKeyReused => ("idempotency_key_reused", 2, false),
         StoreError::HistoryRecordFailed(_) => ("history_record_failed", 5, false),
         StoreError::IntegrityCheckFailed(_)
         | StoreError::ForeignKeyViolations(_)
@@ -1551,19 +1553,9 @@ fn open_sqlite_context(
     root: &std::path::Path,
     _actor_raw: &str,
     json_output: bool,
-    required_operation: &str,
 ) -> SqliteContext {
     let store =
         SqliteStore::open(root, None).unwrap_or_else(|error| fail_store(json_output, error));
-    if let Err(message) = todoing::security::authorize_operation(root, required_operation) {
-        todoing::security::record_denial(root, "cli", required_operation, &message);
-        let code = if message.starts_with("auth.permission_denied") {
-            "auth.permission_denied"
-        } else {
-            "auth.store_acl_invalid"
-        };
-        cli_failure(json_output, code, 4, message, false);
-    }
     let config_path = root.join(".todoing").join("config.toml");
     let config_text = fs::read_to_string(&config_path).unwrap_or_else(|error| {
         cli_failure(
@@ -1578,14 +1570,14 @@ fn open_sqlite_context(
         cli_failure(json_output, "config_invalid", 2, error.to_string(), false)
     });
     let actor_id = ActorId::new(
-        todoing::security::actor_key("cli").unwrap_or_else(|message| {
-            cli_failure(json_output, "auth.store_acl_invalid", 2, message, false)
+        todoing::identity::actor_key("cli").unwrap_or_else(|message| {
+            cli_failure(json_output, "actor_identity_unavailable", 2, message, false)
         }),
     )
     .unwrap_or_else(|error| {
         cli_failure(
             json_output,
-            "auth.store_acl_invalid",
+            "actor_identity_unavailable",
             2,
             error.to_string(),
             false,
@@ -1966,13 +1958,13 @@ fn run_sqlite(cli: Cli) {
         let project_id = ProjectId::new(args.project_id.clone()).unwrap_or_else(|error| {
             cli_failure(json_output, "invalid_request", 2, error.to_string(), false)
         });
-        let actor_id = ActorId::new(todoing::security::actor_key("cli").unwrap_or_else(
-            |message| cli_failure(json_output, "auth.store_acl_invalid", 2, message, false),
+        let actor_id = ActorId::new(todoing::identity::actor_key("cli").unwrap_or_else(
+            |message| cli_failure(json_output, "actor_identity_unavailable", 2, message, false),
         ))
         .unwrap_or_else(|error| {
             cli_failure(
                 json_output,
-                "auth.store_acl_invalid",
+                "actor_identity_unavailable",
                 2,
                 error.to_string(),
                 false,
@@ -2004,30 +1996,7 @@ fn run_sqlite(cli: Cli) {
         return;
     }
 
-    let required_operation = match cli.command.as_ref() {
-        Some(Commands::Ls(_))
-        | Some(Commands::See(_))
-        | Some(Commands::History(_))
-        | Some(Commands::Version(_))
-        | Some(Commands::Config)
-        | Some(Commands::Verify) => "task.list",
-        Some(Commands::Holidays(args))
-            if matches!(&args.command, HolidayCommands::Refresh { .. }) =>
-        {
-            "holidays.refresh"
-        }
-        Some(Commands::Holidays(_)) => "holidays.status",
-        Some(Commands::Region(args)) if matches!(&args.command, RegionCommands::Set { .. }) => {
-            "region.set"
-        }
-        Some(Commands::Region(_)) => "region.status",
-        Some(Commands::SnapshotRestore(_)) => "store.snapshot.restore",
-        Some(Commands::Snapshot(_)) => "store.snapshot",
-        Some(Commands::SnapshotVerify(_)) => "store.snapshot.verify",
-        Some(Commands::Hooks(_)) => "security.role.set",
-        _ => "task.create",
-    };
-    let context = open_sqlite_context(&root, &actor_raw, json_output, required_operation);
+    let context = open_sqlite_context(&root, &actor_raw, json_output);
     match cli.command {
         Some(Commands::Add(args)) => {
             let status_input = match args.status {

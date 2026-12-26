@@ -26,7 +26,8 @@
           "anyOf": [
             { "type": "object" },
             { "type": "array" }
-          ]
+          ],
+          "description": "The response data member. Select its operation-specific schema from docs/api/v1/operation-responses.schema.json using the operation from the corresponding request."
         },
         "groups": {
           "type": "array",
@@ -201,7 +202,9 @@
                 "group_member_not_found",
                 "group_link_not_found",
                 "group_member_conflict",
-                "group_required_link_limit"
+                "group_required_link_limit",
+                "actor_identity_unavailable",
+                "idempotency_key_legacy_scope"
               ]
             },
             "message": {
@@ -221,6 +224,72 @@
         }
       },
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "api_version",
+        "request_id",
+        "status",
+        "code",
+        "message",
+        "context",
+        "options",
+        "mutation_applied"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "status": {
+          "const": "needs_input"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "type": "object"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "mutation_applied": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
     }
-  ]
+  ],
+  "description": "Validates the operation-neutral v1 transport envelope. For a successful response, validate data against the operation-specific schema selected from the property with the same operation name in operation-responses.schema.json."
 }
