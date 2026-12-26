@@ -74,10 +74,12 @@ pub fn prepare_project_store(root: &Path) -> Result<(), String> {
     reject_link_if_present(&directory)?;
     fs::create_dir_all(&directory)
         .map_err(|error| format!("cannot create private Todoing directory: {error}"))?;
-    secure_tree(&directory)?;
-    ensure_access_file(&directory)?;
-    secure_tree(&directory)?;
-    Ok(())
+    with_security_lock(&directory, || {
+        secure_tree(&directory)?;
+        ensure_access_file(&directory)?;
+        secure_tree(&directory)?;
+        Ok(())
+    })
 }
 
 /// Verify and tighten permissions before opening SQLite. A missing directory is
@@ -90,10 +92,12 @@ pub fn secure_project_store(root: &Path) -> Result<(), String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("cannot inspect private Todoing directory: {error}")),
     }
-    secure_tree(&directory)?;
-    ensure_access_file(&directory)?;
-    secure_tree(&directory)?;
-    Ok(())
+    with_security_lock(&directory, || {
+        secure_tree(&directory)?;
+        ensure_access_file(&directory)?;
+        secure_tree(&directory)?;
+        Ok(())
+    })
 }
 
 pub fn authorize_operation(root: &Path, operation: &str) -> Result<LocalRole, String> {
@@ -348,9 +352,51 @@ fn current_windows_sid() -> Result<String, String> {
 /// Serializes the multi-step Windows ACL rewrite inside this process. Two
 /// threads opening the store concurrently would otherwise interleave their
 /// icacls passes, and the verification pass would read a half-rewritten DACL
-/// and reject a perfectly fine store with `auth.store_acl_invalid`.
+/// and reject a perfectly fine store with `auth.store_acl_invalid`. The
+/// in-process mutex is complemented by a cross-process file lock (see
+/// `with_security_lock`): `todoing` runs as separate processes (CLI, UI
+/// server, agents), and a mutex cannot serialize across process boundaries.
 #[cfg(windows)]
 static SECURE_TREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs `f` while holding an exclusive cross-process lock over the private
+/// store directory. The whole protect-then-verify sequence (including
+/// `ensure_access_file`, which can create files inside the tree) must be one
+/// atomic section: a file created between two locked icacls passes would be
+/// seen by another process's verification pass with a half-rewritten DACL.
+/// Same mechanism as `migration.lock` in the storage layer: the OS releases
+/// the lock automatically if the process exits unexpectedly, so a crashed
+/// holder can never wedge the store. No timeout: a waiting process simply
+/// waits.
+fn with_security_lock(
+    directory: &Path,
+    f: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(directory.join("security.lock"))
+            .map_err(|error| format!("cannot open private-store security lock: {error}"))?;
+        lock_file
+            .lock()
+            .map_err(|error| format!("cannot lock private-store security lock: {error}"))?;
+        // The in-process mutex is kept as well: it serializes threads of one
+        // process without touching the filesystem. Lock order is always
+        // file lock -> mutex, so the two layers cannot deadlock.
+        let result = f();
+        drop(lock_file);
+        result
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = directory;
+        f()
+    }
+}
 
 #[cfg(windows)]
 fn secure_tree(directory: &Path) -> Result<(), String> {

@@ -6814,3 +6814,79 @@ fn history_text_prints_one_line_per_event() {
         }
     }
 }
+
+/// Regression test for the cross-process ACL race: `todoing` runs as separate
+/// processes (CLI, UI server, agents). When several processes open the same
+/// store at once, their icacls passes interleave and the verification pass
+/// reads a half-rewritten DACL, rejecting a perfectly fine store with
+/// `auth.store_acl_invalid`; the in-process mutex cannot serialize across
+/// process boundaries. The `.todoing/security.lock` file lock must serialize
+/// the whole rewrite+verification section, so all twelve concurrent opens
+/// succeed.
+#[cfg(windows)]
+#[test]
+fn concurrent_processes_securing_one_store_never_report_a_half_rewritten_acl() {
+    use std::process::Stdio;
+
+    let dir = tempdir().unwrap();
+    let project_id = "process-acl-test";
+    let initialize = serde_json::json!({
+        "api_version": 1,
+        "request_id": "bootstrap-process-acl",
+        "project_id": project_id,
+        "actor_id": "integration-test",
+        "operation": "store.init",
+        "args": {}
+    });
+    let initialized = run_with_input(dir.path(), &["api"], &initialize.to_string());
+    assert!(
+        initialized.status.success(),
+        "store.init failed: {}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+
+    // Spawn every process before waiting for any one of them. Each request
+    // carries a unique id so no response is replayed; every API operation
+    // secures the store before dispatch.
+    let binary = env!("CARGO_BIN_EXE_todoing");
+    let mut children = Vec::new();
+    for index in 0..12u32 {
+        let request = serde_json::json!({
+            "api_version": 1,
+            "request_id": format!("00000000-0000-4000-8000-{index:012}"),
+            "project_id": project_id,
+            "actor_id": "integration-test",
+            "operation": "task.list",
+            "args": {}
+        });
+        let mut child = Command::new(binary)
+            .current_dir(dir.path())
+            .args(["api"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        children.push(child);
+    }
+    for child in children {
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            output.status.success(),
+            "concurrent API request failed: {stdout} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let response: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            response["ok"], true,
+            "concurrent API request rejected: {stdout}"
+        );
+    }
+}
