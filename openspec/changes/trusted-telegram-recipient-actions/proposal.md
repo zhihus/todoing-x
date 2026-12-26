@@ -1,5 +1,7 @@
 # Trusted Telegram recipient actions
 
+Status: parked (2026-12-26) — not scheduled, not implemented; kept active so that archiving does not sync unimplemented requirements into main specs
+
 ## Why
 
 Reminder delivery supports opaque recipients, but there is no safe way to bind a Telegram account to a Todoing recipient or accept authenticated user actions. A caller-supplied Telegram ID is not proof of identity.
