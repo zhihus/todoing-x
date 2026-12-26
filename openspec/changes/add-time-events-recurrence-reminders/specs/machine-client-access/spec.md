@@ -29,6 +29,14 @@ The JSON API MUST expose every operation required to create, inspect, update and
 - **AND** retry reuses the same logical delivery identity and outbound idempotency key
 - **AND** records a new retry attempt without duplicating successful recipient deliveries
 
+#### Scenario: Agent records user delivery actions
+
+- **WHEN** an authorized agent acknowledges, completes, snoozes or skips a delivery through the API
+- **THEN** each operation is an idempotent write keyed by `request_id`
+- **AND** every effective action appends exactly one immutable audit row
+- **AND** repeating an effective action returns the unchanged state with `changed: false`
+- **AND** an action impossible in the current delivery state returns `delivery_not_actionable`
+
 ### Requirement: Return structured input requirements
 
 Machine interfaces MUST NOT wait for interactive input. If an operation requires a decision that has no approved default, the API MUST return a structured needs_input response containing a stable code, explanation, available options and relevant context. The unresolved mutation MUST NOT be applied.

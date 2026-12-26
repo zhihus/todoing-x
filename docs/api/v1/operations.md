@@ -414,6 +414,15 @@ Optional filters:
 
 With no filters, returns all alarms ordered by creation time and ID. Recipient snapshots are returned as opaque JSON values.
 
+### delivery.acknowledge / delivery.complete / delivery.snooze / delivery.skip
+
+User lifecycle operations on a single delivery. All require `delivery_id`, are idempotent writes (a UUID `request_id` is required), and append one immutable audit row per effective action. Repeating an already effective action returns `changed: false` without a second audit row. Unknown deliveries return `delivery_not_found`; actions impossible in the current delivery state return `delivery_not_actionable`.
+
+- `delivery.acknowledge` marks a `pending`, `sending` or `delivered` reminder as seen by the recipient (`acknowledged_at`). It never completes a task or event.
+- `delivery.complete` marks a `delivered` reminder as completed (`completed_at`). It changes the delivery record only and never infers completion of an underlying task.
+- `delivery.snooze` requires a future RFC3339 `snooze_until` and an optional `reason`. It creates a one-off child delivery (`delivery_kind: snooze`) linked to the source delivery and scheduled at the requested time; the recurrence rule, the original alarm trigger and the occurrence set stay unchanged. A second snooze while the child is pending returns `delivery_not_actionable`.
+- `delivery.skip` marks a `pending` or `sending` reminder as `skipped` (`skipped_at`). The optional `reason` defaults to `user_skip`, distinct from the busy-policy reason.
+
 ## 10. Schedule queries
 
 ### schedule.agenda / schedule.busy

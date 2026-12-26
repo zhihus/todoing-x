@@ -2856,6 +2856,130 @@
       ],
       "additionalProperties": false
     },
+    "DeliveryActionResult": {
+      "type": "object",
+      "properties": {
+        "delivery_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "acknowledged_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completed_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skipped_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "delivery_id",
+        "status",
+        "changed"
+      ],
+      "additionalProperties": false
+    },
+    "DeliverySnoozeResult": {
+      "type": "object",
+      "properties": {
+        "delivery_id": {
+          "type": "string"
+        },
+        "snooze_delivery_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "scheduled_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "delivery_id",
+        "snooze_delivery_id",
+        "status",
+        "scheduled_at"
+      ],
+      "additionalProperties": false
+    },
+    "DeliveryActionResult": {
+      "type": "object",
+      "properties": {
+        "delivery_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "acknowledged_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completed_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skipped_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "delivery_id",
+        "status",
+        "changed"
+      ],
+      "additionalProperties": false
+    },
+    "DeliverySnoozeResult": {
+      "type": "object",
+      "properties": {
+        "delivery_id": {
+          "type": "string"
+        },
+        "snooze_delivery_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "scheduled_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "delivery_id",
+        "snooze_delivery_id",
+        "status",
+        "scheduled_at"
+      ],
+      "additionalProperties": false
+    },
     "SnapshotResult": {
       "type": "object",
       "properties": {
@@ -2993,6 +3117,30 @@
     },
     "delivery_retry": {
       "$ref": "#/$defs/DeliveryRetryResult"
+    },
+    "delivery_acknowledge": {
+      "$ref": "#/$defs/DeliveryActionResult"
+    },
+    "delivery_complete": {
+      "$ref": "#/$defs/DeliveryActionResult"
+    },
+    "delivery_snooze": {
+      "$ref": "#/$defs/DeliverySnoozeResult"
+    },
+    "delivery_skip": {
+      "$ref": "#/$defs/DeliveryActionResult"
+    },
+    "delivery_acknowledge": {
+      "$ref": "#/$defs/DeliveryActionResult"
+    },
+    "delivery_complete": {
+      "$ref": "#/$defs/DeliveryActionResult"
+    },
+    "delivery_snooze": {
+      "$ref": "#/$defs/DeliverySnoozeResult"
+    },
+    "delivery_skip": {
+      "$ref": "#/$defs/DeliveryActionResult"
     },
     "calendar_event_create": {
       "$ref": "#/$defs/EventWriteResult"
@@ -3486,6 +3634,30 @@
     },
     "delivery.retry": {
       "$ref": "#/$defs/delivery_retry"
+    },
+    "delivery.acknowledge": {
+      "$ref": "#/$defs/delivery_acknowledge"
+    },
+    "delivery.complete": {
+      "$ref": "#/$defs/delivery_complete"
+    },
+    "delivery.snooze": {
+      "$ref": "#/$defs/delivery_snooze"
+    },
+    "delivery.skip": {
+      "$ref": "#/$defs/delivery_skip"
+    },
+    "delivery.acknowledge": {
+      "$ref": "#/$defs/delivery_acknowledge"
+    },
+    "delivery.complete": {
+      "$ref": "#/$defs/delivery_complete"
+    },
+    "delivery.snooze": {
+      "$ref": "#/$defs/delivery_snooze"
+    },
+    "delivery.skip": {
+      "$ref": "#/$defs/delivery_skip"
     },
     "calendar.event.create": {
       "$ref": "#/$defs/calendar_event_create"

@@ -161,6 +161,24 @@ The system MUST distinguish delivery, acknowledgement, completion, snooze and sk
 - **THEN** the delivery is marked acknowledged
 - **AND** the underlying task/action remains incomplete
 
+#### Scenario: Complete without inferring task state
+
+- **WHEN** a recipient completes a delivered reminder
+- **THEN** only the delivery record is marked completed
+- **AND** no task or event state changes are inferred
+
+#### Scenario: Repeat a user action
+
+- **WHEN** a user action is repeated for a delivery already in that state
+- **THEN** the response reports the unchanged state with `changed: false`
+- **AND** no additional audit row is appended
+
+#### Scenario: User skip is distinct from busy policy
+
+- **WHEN** a user skips a pending reminder
+- **THEN** the delivery becomes `skipped` with the user reason, defaulting to `user_skip`
+- **AND** historical busy-policy rows keep their stored `cancelled` value while history projects `skipped`
+
 
 ### Requirement: Classify sink failures and retain dead-letter records
 
