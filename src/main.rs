@@ -666,6 +666,15 @@ struct EditableFrontmatter {
     #[serde(default)]
     #[allow(dead_code)]
     returns: u64,
+    // Same pattern again: `group` and `depends` are derived at read time and
+    // printed on the see card, so the edit frontmatter may carry them. The
+    // edited task keeps the original values, which are never read back.
+    #[serde(default)]
+    #[allow(dead_code)]
+    group: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    depends: Vec<i64>,
 }
 
 #[derive(Args)]
@@ -1644,13 +1653,19 @@ fn format_sqlite_list(task: &SqliteTask) -> String {
     } else {
         ""
     };
+    let group = task
+        .group_id
+        .as_deref()
+        .map(|group_id| format!(" [group:{group_id}]"))
+        .unwrap_or_default();
     format!(
-        "{}(#{}) [{}] {{{}}} {}",
+        "{}(#{}) [{}] {{{}}} {}{}",
         archived,
         task.id,
         task.labels.join(","),
         status_icon(task),
-        task.title
+        task.title,
+        group
     )
 }
 
@@ -1736,6 +1751,28 @@ fn format_sqlite_see(task: &SqliteTask, returns: u64) -> String {
             .as_object_mut()
             .expect("frontmatter object")
             .insert("returns".to_owned(), serde_json::json!(returns));
+    }
+    // Group and dependencies are derived at read time; like `returns` they
+    // print only when there is a value.
+    if let Some(group_id) = task.group_id.as_deref() {
+        frontmatter
+            .as_object_mut()
+            .expect("frontmatter object")
+            .insert("group".to_owned(), serde_json::json!(group_id));
+    }
+    if !task.dependencies.is_empty() {
+        frontmatter
+            .as_object_mut()
+            .expect("frontmatter object")
+            .insert(
+                "depends".to_owned(),
+                serde_json::json!(
+                    task.dependencies
+                        .iter()
+                        .map(|id| id.get())
+                        .collect::<Vec<_>>()
+                ),
+            );
     }
     let yaml = serde_yaml::to_string(&frontmatter)
         .unwrap_or_else(|error| format!("title: {:?}\n", error.to_string()));

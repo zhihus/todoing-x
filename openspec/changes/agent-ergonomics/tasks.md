@@ -8,11 +8,11 @@ the execution record of that task.
 
 ## A — #38 Show the group and dependencies on the task
 
-- [ ] A.1 Test first: `see` text card of a grouped task with dependencies shows `group:` and
+- [x] A.1 Test first: `see` text card of a grouped task with dependencies shows `group:` and
       `depends:`; an ungrouped task without dependencies shows neither line; `ls` text shows the
       group id of grouped tasks and nothing extra for ungrouped ones; `see --json` and `ls --json`
       keys are unchanged.
-- [ ] A.2 Implement; update SKILL.md where `see` and `ls` are described.
+- [x] A.2 Implement; update SKILL.md where `see` and `ls` are described.
 
 ## B — #39 `next_task_id` prefers `in_progress`
 
@@ -89,3 +89,28 @@ the execution record of that task.
 
 Filled in by the implementer: per task the verbatim red run, the verbatim green run, the commit
 SHA, and any existing test assertion edited because its text changed.
+
+### A — #38 (2026-12-26, one subagent session; accepted by the main agent)
+
+Formats: `see` card gains `group: <id>` and a block-style `depends:` list; `ls` appends
+`[group:<id>]` after the title of a grouped task.
+
+Red, before implementation (`cargo test --test cli see_and_ls_text_show_group_and_dependencies`):
+
+```
+thread 'see_and_ls_text_show_group_and_dependencies' panicked at tests\cli.rs:4289:5:
+group line missing: --- ... title: alpha ---
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 10.17s
+```
+
+Green after implementation (same command, run by the main agent):
+
+```
+test see_and_ls_text_show_group_and_dependencies ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 91 filtered out; finished in 14.76s
+```
+
+Gates run by the main agent: `cargo fmt --check` exit 0; `cargo clippy --all-targets -- -D warnings`
+exit 0; `openspec validate agent-ergonomics --strict` valid. `cargo test` reported by the
+implementer: 419 + 17 + 92 passed, 0 failed; the main agent's own full run is deferred to the end
+of the change. No existing assertion edited.

@@ -36,6 +36,7 @@ Migration preserves legacy source files and imports task IDs, content, statuses/
 - Physical task deletion is not supported. Use cancel for a terminal outcome or archive to hide a task from the active list. Archive and completion are separate concepts. Cancellation requires a non-empty `--reason` while `[policy] require_cancel_reason` in `.todoing/config.toml` is enabled (the default); with the policy disabled, cancellation succeeds without a reason.
 - `todoing config --json` carries `status_hint` in `data`: the declared statuses in board order (id, label, outcome, enabled — disabled included), the synonym resolutions (`complete`, `cancel`, `reopen` each mapped to a status id or `null`), and a `next` line naming the exact commands that close, cancel, and return a task. Plain `todoing config` prints the same information as lines after the TOML. `store.info` reports the identical `status_hint` in its config.
 - Every task object in `todoing see --json` (and API `task.get`/`task.list`) carries `returns`: how many times the task moved backward, 0 included. Plain `todoing see` prints a `returns: N` line only when N is positive.
+- The text `todoing see` card also carries `group: <id>` and a `depends:` list of task ids, each printed only when the task has a group or dependencies. `todoing ls` appends a `[group:<id>]` marker to the line of every grouped task; ungrouped tasks print as before.
 - Archived tasks retain history and relationships and can be restored.
 
 ## Common commands

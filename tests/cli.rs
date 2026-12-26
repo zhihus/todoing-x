@@ -4231,6 +4231,118 @@ fn ls_json_reports_groups_beside_data_and_filters_select_them() {
     assert_eq!(lines.len(), 2, "human ls stays task-only: {}", lines.len());
 }
 
+// Item A of agent-ergonomics: the text see card shows group and dependencies,
+// ls marks grouped tasks, and the --json keys stay as they are.
+#[test]
+fn see_and_ls_text_show_group_and_dependencies() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    assert!(run(root, &["add", "beta", "--json"]).status.success());
+    assert!(
+        run(root, &["depends", "add", "1", "2", "--json"])
+            .status
+            .success(),
+        "depends add failed"
+    );
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Crew",
+                "--goal",
+                "ship",
+                "--done-when",
+                "done",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "member",
+                "add",
+                "g-1",
+                "1",
+                "--position",
+                "0",
+                "--reason",
+                "first",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+
+    // Grouped task with a dependency: the card carries both lines.
+    let shown = run(root, &["see", "1"]);
+    assert!(shown.status.success());
+    let card = String::from_utf8_lossy(&shown.stdout);
+    assert!(card.contains("group: g-1"), "group line missing: {card}");
+    assert!(
+        card.contains("depends:\n- 2"),
+        "depends line missing: {card}"
+    );
+
+    // Ungrouped task without dependencies: neither line is printed.
+    let plain = run(root, &["see", "2"]);
+    assert!(plain.status.success());
+    let plain_card = String::from_utf8_lossy(&plain.stdout);
+    assert!(
+        !plain_card.contains("group:"),
+        "unexpected group: {plain_card}"
+    );
+    assert!(
+        !plain_card.contains("depends:"),
+        "unexpected depends: {plain_card}"
+    );
+
+    // ls text: grouped task shows its group id, ungrouped task stays as before.
+    let listed = run(root, &["ls"]);
+    assert!(listed.status.success());
+    let listing = String::from_utf8_lossy(&listed.stdout);
+    let alpha = listing
+        .lines()
+        .find(|line| line.contains("(#1)"))
+        .expect("alpha listed");
+    let beta = listing
+        .lines()
+        .find(|line| line.contains("(#2)"))
+        .expect("beta listed");
+    assert!(alpha.contains("[group:g-1]"), "alpha line: {alpha}");
+    assert!(!beta.contains("group"), "beta line: {beta}");
+    assert!(!beta.contains("[group"), "beta line: {beta}");
+
+    // --json keeps its keys: group_id on tasks, dependencies on see.
+    let shown_json = run_json(root, &["see", "1", "--json"]);
+    assert_eq!(shown_json.1["data"]["group_id"], "g-1");
+    assert_eq!(
+        shown_json.1["data"]["dependencies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let listed_json = run_json(root, &["ls", "--json"]);
+    let data = listed_json.1["data"].as_array().unwrap().clone();
+    let alpha_json = data
+        .iter()
+        .find(|task| task["id"] == 1)
+        .expect("alpha in ls --json");
+    assert_eq!(alpha_json["group_id"], "g-1");
+    assert_eq!(listed_json.1["groups"].as_array().unwrap().len(), 1);
+}
+
 const WAVE2_CONFIG: &str = r#"format_version = 1
 
 [[statuses]]
