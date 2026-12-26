@@ -1555,6 +1555,18 @@ fn store_error_with_task(error: StoreError, task_id: Option<i64>) -> ApiError {
     api_error
 }
 
+/// Group refusals (D, #41) carry a hint built from the arguments of the
+/// failed call; `hint` wins over the generic per-error hint.
+fn group_store_error(
+    error: StoreError,
+    hint: impl FnOnce(&StoreError) -> Option<String>,
+) -> ApiError {
+    let hint = hint(&error).or_else(|| error.refusal_hint(HintSurface::Api, None));
+    let mut api_error = store_error(error);
+    api_error.hint = hint;
+    api_error
+}
+
 const API_OPERATIONS: &[&str] = &[
     "api.capabilities",
     "store.init",
@@ -3884,7 +3896,15 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
                     },
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.update request."
+                                .to_owned(),
+                        ),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         "group.list" => {
@@ -3910,7 +3930,22 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
                     &args.reason,
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.member.add request."
+                                .to_owned(),
+                        ),
+                        StoreError::GroupMemberConflict {
+                            task_id,
+                            group_id: current,
+                        } => Some(format!(
+                            "Call group.member.remove with group_id '{current}' and task_id {task_id} to remove the task from its current group, or move it to group '{}' with group.member.move.",
+                            args.group_id
+                        )),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group, "no_op": no_op}))
         }
         "group.member.move" => {
@@ -3924,7 +3959,15 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
                     &args.reason,
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.member.move request."
+                                .to_owned(),
+                        ),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         "group.member.remove" => {
@@ -3932,7 +3975,15 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
             let groups = open_group_repository(&store, &config)?;
             let group = groups
                 .member_remove(&args.group_id, args.task_id, &args.reason, &actor)
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.member.remove request."
+                                .to_owned(),
+                        ),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         "group.link.add" => {
@@ -3952,7 +4003,19 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
                     &args.reason,
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.link.add request."
+                                .to_owned(),
+                        ),
+                        StoreError::GroupRequiredLinkLimit => Some(format!(
+                            "A group carries at most two required links. Call group.get with group_id '{}' to see its links.",
+                            args.group_id
+                        )),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         "group.link.remove" => {
@@ -3960,7 +4023,15 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
             let groups = open_group_repository(&store, &config)?;
             let group = groups
                 .link_remove(&args.group_id, &args.link_id, &args.reason, &actor)
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.link.remove request."
+                                .to_owned(),
+                        ),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         other => Err(invalid(format!(

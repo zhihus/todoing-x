@@ -433,9 +433,12 @@ Requires either `start_at`/`end_at` or `start_date`/`end_date`, plus `timezone_i
 
 Groups bundle tasks under one goal with an ordered membership and link cards to supporting
 artifacts. Group operations need the SQLite store, never take a task lock, and record their
-reason in group history (group.create is exempt). Group state words describe membership, not
-success: `empty` = no members, `partial` = closed with a cancelled member, `stalled` = all
-remaining work archived, `done` = every member completed.
+reason in group history (group.create is exempt). Every group refusal carries an optional
+`error.hint` naming the next call: a repeat of the failed request with `reason`, the
+`group.member.remove`/`group.member.move` pair for a membership conflict, or the read
+operation (`group.list`, `group.get`) that shows the ids to use. Group state words describe
+membership, not success: `empty` = no members, `partial` = closed with a cancelled member,
+`stalled` = all remaining work archived, `done` = every member completed.
 
 ### group.create
 

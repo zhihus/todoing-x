@@ -111,7 +111,10 @@ impl StoreError {
     /// The D6 refusal hint for status-pipeline errors: names the exact next
     /// command or field. Errors outside the pipeline stay hint-free. The task
     /// id is used when the caller has one, so the command in the hint can be
-    /// pasted as-is; without it the hint keeps an `<ID>` placeholder.
+    /// pasted as-is; without it the hint keeps an `<ID>` placeholder. Group
+    /// errors (D, #41) carry the same kind of hint: the generic arm names the
+    /// read operation, the call site refines it with the failed call's
+    /// arguments.
     pub fn refusal_hint(&self, surface: HintSurface, task_id: Option<i64>) -> Option<String> {
         let id = task_id
             .map(|value| value.to_string())
@@ -137,6 +140,26 @@ impl StoreError {
             Self::InvalidStatus(_) => {
                 Some("Run: todoing config to see the configured status ids.".to_owned())
             }
+            Self::GroupNotFound(_) | Self::GroupAlreadyExists { .. } => Some(match surface {
+                HintSurface::Cli => "Run: todoing group ls to see the existing groups.".to_owned(),
+                HintSurface::Api => "Call group.list to see the existing groups.".to_owned(),
+            }),
+            Self::GroupMemberNotFound { group_id, .. } => Some(match surface {
+                HintSurface::Cli => {
+                    format!("Run: todoing group show {group_id} to see its members.")
+                }
+                HintSurface::Api => {
+                    format!("Call group.get with group_id '{group_id}' to see its members.")
+                }
+            }),
+            Self::GroupLinkNotFound { group_id, .. } => Some(match surface {
+                HintSurface::Cli => {
+                    format!("Run: todoing group link ls {group_id} to see its links.")
+                }
+                HintSurface::Api => {
+                    format!("Call group.get with group_id '{group_id}' to see its links.")
+                }
+            }),
             _ => None,
         }
     }

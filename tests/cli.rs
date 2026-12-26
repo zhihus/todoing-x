@@ -4193,6 +4193,513 @@ fn group_link_cli_promotes_an_existing_link_by_id() {
     assert_eq!(links[0]["required"], true);
 }
 
+// D (#41): every group error carries a usable hint; the reason-taking help
+// marks --reason required and shows an example.
+
+fn group_hint_project() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = sqlite_project_dir();
+    let root = dir.path().to_path_buf();
+    assert!(run(&root, &["add", "alpha", "--json"]).status.success());
+    assert!(
+        run(
+            &root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Launch",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+    (dir, root)
+}
+
+fn assert_stderr_hint_after_error(output: &std::process::Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let error_at = stderr.find("Error:").expect("Error line on stderr");
+    let hint_at = stderr.find("Hint:").expect("Hint line on stderr");
+    assert!(hint_at > error_at, "Hint follows Error: {stderr}");
+}
+
+#[test]
+fn group_reason_required_hint_repeats_the_command_with_reason() {
+    let (_dir, root) = group_hint_project();
+    add_member(&root, "g-1", "1", "0");
+
+    let no_reason = run_json(
+        &root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-1",
+            "1",
+            "--position",
+            "0",
+            "--json",
+        ],
+    );
+    assert_eq!(no_reason.0, 2);
+    assert_eq!(no_reason.1["error"]["code"], "group_reason_required");
+    let hint = no_reason.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "Retry with: todoing group member add g-1 1 --position 0 --reason \"<why>\""
+    );
+
+    let plain = run(
+        &root,
+        &["group", "member", "add", "g-1", "1", "--position", "0"],
+    );
+    assert_eq!(plain.status.code(), Some(2));
+    assert_stderr_hint_after_error(&plain);
+
+    let mv = run_json(
+        &root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-1",
+            "1",
+            "--position",
+            "0",
+            "--json",
+        ],
+    );
+    assert_eq!(mv.0, 2);
+    let hint = mv.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "Retry with: todoing group member mv g-1 1 --position 0 --reason \"<why>\""
+    );
+
+    let rm = run_json(&root, &["group", "member", "rm", "g-1", "1", "--json"]);
+    assert_eq!(rm.0, 2);
+    let hint = rm.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "Retry with: todoing group member rm g-1 1 --reason \"<why>\""
+    );
+
+    let link = run_json(
+        &root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--kind",
+            "document",
+            "--path",
+            "docs/a.md",
+            "--answers",
+            "approved",
+            "--open-when",
+            "ready",
+            "--json",
+        ],
+    );
+    assert_eq!(link.0, 2);
+    let hint = link.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "Retry with: todoing group link add g-1 --kind \"document\" --path \"docs/a.md\" \
+         --answers \"approved\" --open-when \"ready\" --reason \"<why>\""
+    );
+
+    let added = run_json(
+        &root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--kind",
+            "document",
+            "--path",
+            "docs/a.md",
+            "--answers",
+            "approved",
+            "--open-when",
+            "ready",
+            "--reason",
+            "attach",
+            "--json",
+        ],
+    );
+    assert_eq!(added.0, 0, "{}", added.2);
+    let link_id = added.1["data"]["links"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let link_rm = run_json(&root, &["group", "link", "rm", "g-1", &link_id, "--json"]);
+    assert_eq!(link_rm.0, 2);
+    let hint = link_rm.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        format!("Retry with: todoing group link rm g-1 {link_id} --reason \"<why>\"")
+    );
+
+    let set = run_json(
+        &root,
+        &["group", "set", "g-1", "--title", "Renamed", "--json"],
+    );
+    assert_eq!(set.0, 2);
+    let hint = set.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "Retry with: todoing group set g-1 --title \"Renamed\" --reason \"<why>\""
+    );
+}
+
+#[test]
+fn group_member_conflict_hint_names_move_and_remove() {
+    let (_dir, root) = group_hint_project();
+    add_member(&root, "g-1", "1", "0");
+    assert!(
+        run(
+            &root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-2",
+                "Other",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+
+    let conflict = run_json(
+        &root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-2",
+            "1",
+            "--position",
+            "0",
+            "--reason",
+            "steal",
+            "--json",
+        ],
+    );
+    assert_eq!(conflict.0, 4, "the exit code stays 4 in this task");
+    assert_eq!(conflict.1["error"]["code"], "group_member_conflict");
+    let hint = conflict.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "Move it with: todoing group member mv g-1 1 --to-group g-2 --reason \"<why>\", \
+         or remove it first with: todoing group member rm g-1 1 --reason \"<why>\"."
+    );
+
+    let plain = run(
+        &root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-2",
+            "1",
+            "--position",
+            "0",
+            "--reason",
+            "steal",
+        ],
+    );
+    assert_eq!(plain.status.code(), Some(4));
+    assert_stderr_hint_after_error(&plain);
+}
+
+#[test]
+fn group_not_found_hint_names_group_ls() {
+    let (_dir, root) = group_hint_project();
+    let missing = run_json(&root, &["group", "show", "g-none", "--json"]);
+    assert_eq!(missing.0, 3);
+    assert_eq!(missing.1["error"]["code"], "group_not_found");
+    let hint = missing.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(hint, "Run: todoing group ls to see the existing groups.");
+    let plain = run(&root, &["group", "show", "g-none"]);
+    assert_stderr_hint_after_error(&plain);
+}
+
+#[test]
+fn group_member_not_found_hint_names_group_show() {
+    let (_dir, root) = group_hint_project();
+    let missing = run_json(
+        &root,
+        &[
+            "group", "member", "rm", "g-1", "9", "--reason", "r", "--json",
+        ],
+    );
+    assert_eq!(missing.0, 3);
+    assert_eq!(missing.1["error"]["code"], "group_member_not_found");
+    let hint = missing.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(hint, "Run: todoing group show g-1 to see its members.");
+    let plain = run(
+        &root,
+        &["group", "member", "rm", "g-1", "9", "--reason", "r"],
+    );
+    assert_stderr_hint_after_error(&plain);
+}
+
+#[test]
+fn group_link_not_found_hint_names_link_ls() {
+    let (_dir, root) = group_hint_project();
+    let missing = run_json(
+        &root,
+        &[
+            "group", "link", "rm", "g-1", "l-none", "--reason", "r", "--json",
+        ],
+    );
+    assert_eq!(missing.0, 3);
+    assert_eq!(missing.1["error"]["code"], "group_link_not_found");
+    let hint = missing.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(hint, "Run: todoing group link ls g-1 to see its links.");
+    let plain = run(
+        &root,
+        &["group", "link", "rm", "g-1", "l-none", "--reason", "r"],
+    );
+    assert_stderr_hint_after_error(&plain);
+}
+
+#[test]
+fn group_already_exists_hint_names_group_ls() {
+    let (_dir, root) = group_hint_project();
+    let duplicate = run_json(
+        &root,
+        &[
+            "group",
+            "add",
+            "--id",
+            "g-1",
+            "Again",
+            "--goal",
+            "g",
+            "--done-when",
+            "d",
+            "--json",
+        ],
+    );
+    assert_eq!(duplicate.0, 4);
+    assert_eq!(duplicate.1["error"]["code"], "group_already_exists");
+    let hint = duplicate.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(hint, "Run: todoing group ls to see the existing groups.");
+    let plain = run(
+        &root,
+        &[
+            "group",
+            "add",
+            "--id",
+            "g-1",
+            "Again",
+            "--goal",
+            "g",
+            "--done-when",
+            "d",
+        ],
+    );
+    assert_stderr_hint_after_error(&plain);
+}
+
+#[test]
+fn group_required_link_limit_hint_names_link_ls() {
+    let (_dir, root) = group_hint_project();
+    for index in 0..2 {
+        let required = run_json(
+            &root,
+            &[
+                "group",
+                "link",
+                "add",
+                "g-1",
+                "--kind",
+                "specification",
+                "--path",
+                &format!("docs/spec{index}.md"),
+                "--answers",
+                "open",
+                "--open-when",
+                "ready",
+                "--required",
+                "--reason",
+                "required",
+                "--json",
+            ],
+        );
+        assert_eq!(required.0, 0, "{}", required.2);
+    }
+    let overflow = run_json(
+        &root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--kind",
+            "url",
+            "--path",
+            "https://example.invalid",
+            "--answers",
+            "open",
+            "--open-when",
+            "ready",
+            "--required",
+            "--reason",
+            "required",
+            "--json",
+        ],
+    );
+    assert_eq!(overflow.0, 4);
+    assert_eq!(overflow.1["error"]["code"], "group_required_link_limit");
+    let hint = overflow.1["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "A group carries at most two --required links. \
+         Run: todoing group link ls g-1 to see its required links."
+    );
+    let plain = run(
+        &root,
+        &[
+            "group",
+            "link",
+            "add",
+            "g-1",
+            "--kind",
+            "url",
+            "--path",
+            "https://example.invalid",
+            "--answers",
+            "open",
+            "--open-when",
+            "ready",
+            "--required",
+            "--reason",
+            "required",
+        ],
+    );
+    assert_stderr_hint_after_error(&plain);
+}
+
+#[test]
+fn group_api_errors_carry_hint() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let initialized = run(root, &["init", "--json"]);
+    assert!(initialized.status.success());
+    let project_id = {
+        let response: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+        response["data"]["project_id"].as_str().unwrap().to_string()
+    };
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    assert!(run(root, &["add", "beta", "--json"]).status.success());
+
+    let call = |operation: &str, args: Value| {
+        run_with_input_and_env(
+            root,
+            &["--json", "api"],
+            &api_request(&project_id, operation, args).to_string(),
+            &[],
+        )
+    };
+    for group in ["g-1", "g-2"] {
+        assert!(
+            call(
+                "group.create",
+                serde_json::json!({"group_id": group, "title": group, "goal": "g", "done_when": "d"})
+            )
+            .status
+            .success()
+        );
+    }
+
+    let no_reason = call(
+        "group.member.add",
+        serde_json::json!({"group_id": "g-1", "task_id": 1, "position": 0}),
+    );
+    let response: Value = serde_json::from_slice(&no_reason.stdout).unwrap();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "group_reason_required");
+    let hint = response["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "Pass a non-empty \"reason\" field with the group.member.add request."
+    );
+
+    assert!(
+        call(
+            "group.member.add",
+            serde_json::json!({"group_id": "g-1", "task_id": 1, "position": 0, "reason": "join"})
+        )
+        .status
+        .success()
+    );
+    let conflict = call(
+        "group.member.add",
+        serde_json::json!({"group_id": "g-2", "task_id": 1, "position": 0, "reason": "steal"}),
+    );
+    let response: Value = serde_json::from_slice(&conflict.stdout).unwrap();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "group_member_conflict");
+    let hint = response["error"]["hint"].as_str().expect("error.hint");
+    assert_eq!(
+        hint,
+        "Call group.member.remove with group_id 'g-1' and task_id 1 to remove the task \
+         from its current group, or move it to group 'g-2' with group.member.move."
+    );
+}
+
+#[test]
+fn group_reason_help_marks_required_and_shows_example() {
+    let dir = tempdir().unwrap();
+    let cases: [&[&str]; 6] = [
+        &["group", "member", "add"],
+        &["group", "member", "mv"],
+        &["group", "member", "rm"],
+        &["group", "link", "add"],
+        &["group", "link", "rm"],
+        &["group", "set"],
+    ];
+    for args in cases {
+        let mut help_args = args.to_vec();
+        help_args.push("--help");
+        let output = run(dir.path(), &help_args);
+        assert!(output.status.success(), "{args:?} --help failed");
+        let help = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            help.contains("(required"),
+            "--reason must be marked required in {args:?} help: {help}"
+        );
+        assert!(
+            help.contains("Examples:"),
+            "missing Examples section in {args:?} help: {help}"
+        );
+        assert!(
+            help.lines().any(|line| {
+                line.trim_start().starts_with("todoing group") && line.contains("--reason")
+            }),
+            "missing example with --reason in {args:?} help: {help}"
+        );
+    }
+}
+
 #[test]
 fn group_commands_refuse_legacy_backend_without_creating_files() {
     let dir = tempdir().unwrap();

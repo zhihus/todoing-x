@@ -31,12 +31,12 @@ the execution record of that task.
 
 ## D — #41 Group errors carry a hint; `--reason` is documented as required
 
-- [ ] D.1 Test first: `group member add|mv|rm`, `link add|rm`, and `group set` without `--reason`
+- [x] D.1 Test first: `group member add|mv|rm`, `link add|rm`, and `group set` without `--reason`
       print `Hint:` with the ready-to-run command; `group_not_found`, `group_member_not_found`,
       `group_link_not_found`, `group_already_exists`, and `group_required_link_limit` carry a hint
       on CLI and API; help of every reason-taking command marks `--reason` required and has an
       example.
-- [ ] D.2 Implement; update SKILL.md.
+- [x] D.2 Implement; update SKILL.md.
 
 ## E — #42 Aliases and the `method` hint
 
@@ -215,3 +215,35 @@ api_archive_restore_and_archive` 2 passed. No existing assertion edited. Gates: 
 exit 0 (after `cargo fmt` rewrapped two new-test spots and one handler expression); `cargo clippy
 --all-targets -- -D warnings` exit 0; `openspec validate agent-ergonomics --strict` valid. Full
 `cargo test` is left to the main agent.
+
+### D — #41 (2026-12-26, one subagent session)
+
+Formats introduced (CLI stderr prints `Error:` then `Hint:`; `--json` and the JSON API add
+`error.hint`): reason refusals repeat the failed call with `--reason "<why>"` and the real
+arguments; `group_member_conflict` names `todoing group member mv <current> <task> --to-group
+<target> --reason "..."` or `todoing group member rm <current> <task> --reason "..."`;
+`group_not_found`/`group_already_exists` name `todoing group ls` / `group.list`;
+`group_member_not_found` names `todoing group show <group>` / `group.get`;
+`group_link_not_found` and `group_required_link_limit` name `todoing group link ls <group>` /
+`group.get` (no `group.link.list` operation exists). Help of `group set`, `member add|mv|rm`, and
+`link add|rm` marks `--reason` required and gains an `Examples:` section. Exit codes unchanged
+(2/3/4). commit: added by the main agent
+
+Red, before implementation (`cargo test --test cli group_`; the 9 new hint/help tests failed on
+the missing `error.hint` / missing `(required` + `Examples:` in help):
+
+```
+test result: FAILED. 10 passed; 9 failed; 0 ignored; 0 measured; 89 filtered out; finished in 40.41s
+```
+
+Green after implementation (same command):
+
+```
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 89 filtered out; finished in 39.04s
+```
+
+Existing tests: `cargo test --test cli lock_` 13 passed, 0 failed; `cargo test --test cli hint`
+13 passed, 0 failed. No existing assertion edited. Gates: `cargo fmt --check` exit 0 (after
+`cargo fmt`); `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate
+agent-ergonomics --strict` valid. Docs: SKILL.md groups paragraph and operations.md §11 intro
+gained one hint sentence each. Full `cargo test` is left to the main agent.
