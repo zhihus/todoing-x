@@ -14,8 +14,9 @@ use todoing::{
     migration,
     storage::{
         DependencyState, Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate,
-        HintSurface, LockGrant, NewTask, Store as SqliteStore, StoreError, Task as SqliteTask,
-        TaskRepository, owner_id_for_root, task_locked_refusal_hint,
+        HintSurface, HistoryEntry, HistoryOutcome, LockGrant, NewTask, Store as SqliteStore,
+        StoreError, Task as SqliteTask, TaskRepository, owner_id_for_root,
+        task_locked_refusal_hint,
     },
 };
 
@@ -1742,6 +1743,32 @@ fn format_dependency_line(state: &DependencyState) -> String {
     )
 }
 
+/// One text line per history event: time, actor, operation, the same outcome
+/// mark `ls` prints, and the recorded reason when the event carries one.
+fn format_history_line(event: &HistoryEntry) -> String {
+    let mark = match event.outcome {
+        HistoryOutcome::Succeeded => "✓",
+        HistoryOutcome::Rejected => "×",
+    };
+    let parsed_details = event
+        .details_json
+        .as_deref()
+        .and_then(|details| serde_json::from_str::<serde_json::Value>(details).ok());
+    let reason = parsed_details
+        .as_ref()
+        .and_then(|details| details.get("reason").and_then(serde_json::Value::as_str));
+    match reason {
+        Some(reason) => format!(
+            "{} {} {} {} reason: {reason}",
+            event.occurred_at, event.actor_id, event.operation, mark
+        ),
+        None => format!(
+            "{} {} {} {}",
+            event.occurred_at, event.actor_id, event.operation, mark
+        ),
+    }
+}
+
 fn format_sqlite_list(task: &SqliteTask) -> String {
     let archived = if task.archived_at.is_some() {
         "[archived] "
@@ -2693,6 +2720,11 @@ fn run_sqlite(cli: Cli) {
                 .unwrap_or_else(|error| fail_store(json_output, error));
             events.reverse();
             events.truncate(args.limit);
+            if !json_output {
+                for event in &events {
+                    println!("{}", format_history_line(event));
+                }
+            }
             cli_success(
                 json_output,
                 serde_json::to_value(&events).unwrap(),

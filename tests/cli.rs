@@ -6571,3 +6571,97 @@ fn api_help_mentions_describe_and_operation_contract() {
     assert!(text.contains("--describe"));
     assert!(text.contains("docs/api/v1/operations.md"));
 }
+
+#[test]
+fn history_text_prints_one_line_per_event() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+
+    let added = run(root, &["add", "text history", "--json"]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let done = run(root, &["status", "1", "done", "--json"]);
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    let labeled = run(root, &["label", "1", "+smoke", "--json"]);
+    assert!(
+        labeled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&labeled.stderr)
+    );
+    let reopened = run(
+        root,
+        &["reopen", "1", "--reason", "rework needed", "--json"],
+    );
+    assert!(
+        reopened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reopened.stderr)
+    );
+
+    let listed = run(root, &["history", "1", "--json"]);
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let events = listed["data"].as_array().unwrap();
+    assert!(events.len() >= 4);
+
+    let text = run(root, &["history", "1"]);
+    assert!(
+        text.status.success(),
+        "{}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    // One line per JSON event, in the same order, plus the summary line.
+    assert_eq!(lines.len(), events.len() + 1);
+    assert_eq!(
+        lines[lines.len() - 1],
+        format!("Task #1: {} history events", events.len())
+    );
+    for (line, event) in lines.iter().zip(events.iter()) {
+        assert!(
+            line.contains(event["occurred_at"].as_str().unwrap()),
+            "time missing: {line}"
+        );
+        assert!(
+            line.contains(event["actor_id"].as_str().unwrap()),
+            "actor missing: {line}"
+        );
+        assert!(
+            line.contains(event["operation"].as_str().unwrap()),
+            "operation missing: {line}"
+        );
+        let mark = if event["outcome"] == "succeeded" {
+            "✓"
+        } else {
+            "×"
+        };
+        assert!(line.contains(mark), "outcome mark missing: {line}");
+    }
+    // The reopen event carries its reason; other events do not invent one.
+    let reopen_lines: Vec<&&str> = lines
+        .iter()
+        .filter(|line| line.contains("rework needed"))
+        .collect();
+    assert_eq!(reopen_lines.len(), 1);
+    assert!(reopen_lines[0].contains("task.status.set"));
+    for line in lines.iter().take(events.len()) {
+        if !line.contains("rework needed") {
+            assert!(
+                !line.contains("reason"),
+                "unexpected reason on a line without one: {line}"
+            );
+        }
+    }
+}

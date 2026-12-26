@@ -74,9 +74,9 @@ the execution record of that task.
 
 ## J — #47 `history` prints events without `--json`
 
-- [ ] J.1 Test first: `todoing history <id>` prints one line per event with operation, actor, and
+- [x] J.1 Test first: `todoing history <id>` prints one line per event with operation, actor, and
       time; `--json` is unchanged.
-- [ ] J.2 Implement.
+- [x] J.2 Implement.
 
 ## Gates
 
@@ -491,3 +491,42 @@ agent-ergonomics --strict` valid. Docs: `docs/api/v1/operations.md` now says exi
 `group_member_conflict` (and notes the HTTP server still reports 409); no other document stated
 exit 4 for this code (`api --describe` lists error codes only, never exit codes). Full
 `cargo test` is left to the main agent.
+
+### J — #47 (2026-12-26, one subagent session; commit: added by the main agent)
+
+Text form of `todoing history <id>` now prints one line per event — `occurred_at`, `actor_id`,
+`operation`, the `✓`/`×` outcome mark (succeeded/rejected), and `reason: <text>` when the event's
+`details_json` carries a reason — in the same order as the JSON list, keeping the existing
+`Task #<id>: N history events` summary line. `--json` is untouched.
+
+Red, before implementation (`cargo test --test cli history_text_prints_one_line_per_event`):
+
+```
+thread 'history_text_prints_one_line_per_event' (14944) panicked at tests\cli.rs:6624:5:
+assertion `left == right` failed
+  left: 1
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+failures:
+    history_text_prints_one_line_per_event
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 8.47s
+```
+
+Green after implementation (same command):
+
+```
+test history_text_prints_one_line_per_event ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 126 filtered out; finished in 7.39s
+```
+
+Existing tests: `cargo test --test cli history` 1 passed (the new test); `cargo test --test cli
+version` 5 passed; `cargo test --test cli -- cancellation_reason_is_enforced_in_sqlite_mode
+explicit_migration_switches_human_cli_to_sqlite_lifecycle
+add_default_status_and_cancelled_create_follow_project_config` 3 passed — all assert on
+`history --json` and were not edited. No existing test assertion was changed. Gates: `cargo fmt
+--check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate
+agent-ergonomics --strict` valid. Docs: `.agents/skills/todoing/SKILL.md` now states that the text
+form lists the events. Full `cargo test` is left to the main agent.
