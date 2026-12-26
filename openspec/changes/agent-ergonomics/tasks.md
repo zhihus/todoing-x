@@ -62,9 +62,9 @@ the execution record of that task.
 
 ## H — #45 Group help states that no lock is needed
 
-- [ ] H.1 Test first: `todoing group --help` states that changing order and membership does not
+- [x] H.1 Test first: `todoing group --help` states that changing order and membership does not
       require a task lock.
-- [ ] H.2 Implement.
+- [x] H.2 Implement.
 
 ## I — #46 `group_member_conflict` exits with code 2
 
@@ -402,3 +402,35 @@ edited. Gates: `cargo fmt --check` exit 0 (after `cargo fmt` rewrapped two new s
 and `tests/cli.rs`); `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate
 agent-ergonomics --strict` valid. `docs/api/v1/request.schema.json` needs no change (it enumerates
 operation names only, and no operation was added). Full `cargo test` is left to the main agent.
+
+### H — #45 (2026-12-26, one subagent session)
+
+Format introduced: `group --help` gains one after-help line after the command list: `Changing the
+order or the membership of a group does not require a task lock. Membership and link changes are
+not gated by locks; they only need --reason.` No behaviour change; the subcommand helps (`member
+add|mv|rm`, `link add|rm`) were left unchanged — the optional mention did not fit naturally next to
+their examples. commit: added by the main agent
+
+Red, before implementation (`cargo test --test cli group_help_states_order_and_membership_changes_need_no_lock`;
+the panic message carries the full help output, elided here):
+
+```
+thread 'group_help_states_order_and_membership_changes_need_no_lock' (7480) panicked at tests\cli.rs:4726:5:
+group help does not say order/membership changes need no lock: Manage task groups.
+...
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.96s
+```
+
+Green after implementation (same command):
+
+```
+test group_help_states_order_and_membership_changes_need_no_lock ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.95s
+```
+
+Existing tests: `cargo test --test cli group_` 31 passed, 0 failed. No existing assertion edited.
+Gates: `cargo fmt --check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `openspec
+validate agent-ergonomics --strict` valid. Docs: the SKILL.md groups paragraph gained one sentence
+("None of them is gated by a task lock: reordering, membership, and link changes succeed while a
+member task is locked."). Full `cargo test` is left to the main agent.

@@ -4711,6 +4711,24 @@ fn group_help_lists_long_aliases_next_to_short_names() {
     assert!(mv_line.contains("move"), "missing move alias in: {mv_line}");
 }
 
+// H. `todoing group --help` states that changing order and membership needs no task lock.
+#[test]
+fn group_help_states_order_and_membership_changes_need_no_lock() {
+    let dir = tempdir().unwrap();
+    let output = run(dir.path(), &["group", "--help"]);
+    assert!(output.status.success());
+    let help = String::from_utf8_lossy(&output.stdout).into_owned();
+    let normalized = help
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    assert!(
+        normalized.contains("does not require a task lock"),
+        "group help does not say order/membership changes need no lock: {help}"
+    );
+}
+
 #[test]
 fn group_link_cli_enforces_reason_and_required_limit() {
     let dir = sqlite_project_dir();

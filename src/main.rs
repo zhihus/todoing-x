@@ -110,7 +110,10 @@ enum Commands {
     History(HistoryArgs),
     #[command(about = "Manage exclusive task locks.")]
     Lock(LockArgs),
-    #[command(about = "Manage task groups.")]
+    #[command(
+        about = "Manage task groups.",
+        after_help = "Changing the order or the membership of a group does not require a task lock. Membership and link changes are not gated by locks; they only need --reason."
+    )]
     Group(GroupArgs),
     #[command(about = "Show project configuration.")]
     Config,
