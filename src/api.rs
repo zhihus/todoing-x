@@ -9684,7 +9684,7 @@ mod tests {
         let restore_request_id = "00000000-0000-4000-8000-000000000845";
         restore_request.request_id = Some(restore_request_id.into());
         let restore_response = execute(restore_request.clone(), root.path()).unwrap();
-        assert_eq!(restore_response["restored"]["schema_version"], 18);
+        assert_eq!(restore_response["restored"]["schema_version"], 19);
         assert_eq!(
             execute(restore_request, root.path()).unwrap(),
             restore_response

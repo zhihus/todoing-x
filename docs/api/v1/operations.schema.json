@@ -186,6 +186,33 @@
       "$ref": "#/$defs/task_review_list"
     },
     {
+      "$ref": "#/$defs/group_create"
+    },
+    {
+      "$ref": "#/$defs/group_update"
+    },
+    {
+      "$ref": "#/$defs/group_list"
+    },
+    {
+      "$ref": "#/$defs/group_get"
+    },
+    {
+      "$ref": "#/$defs/group_member_add"
+    },
+    {
+      "$ref": "#/$defs/group_member_move"
+    },
+    {
+      "$ref": "#/$defs/group_member_remove"
+    },
+    {
+      "$ref": "#/$defs/group_link_add"
+    },
+    {
+      "$ref": "#/$defs/group_link_remove"
+    },
+    {
       "$ref": "#/$defs/task_commit_finalize"
     }
   ],
@@ -4506,6 +4533,668 @@
           },
           "required": [
             "task_id"
+          ],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_create": {
+      "title": "Todoing API v1 request: group.create",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.create"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "goal": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "done_when": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "group_id",
+            "title",
+            "goal",
+            "done_when"
+          ],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_update": {
+      "title": "Todoing API v1 request: group.update",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.update"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "goal": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "done_when": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "group_id"
+          ],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_list": {
+      "title": "Todoing API v1 request: group.list",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.list"
+        },
+        "args": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_get": {
+      "title": "Todoing API v1 request: group.get",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.get"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "group_id"
+          ],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_member_add": {
+      "title": "Todoing API v1 request: group.member.add",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.member.add"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "task_id": {
+              "type": "integer"
+            },
+            "position": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "group_id",
+            "task_id",
+            "position"
+          ],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_member_move": {
+      "title": "Todoing API v1 request: group.member.move",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.member.move"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "task_id": {
+              "type": "integer"
+            },
+            "position": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "target_group_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "group_id",
+            "task_id"
+          ],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_member_remove": {
+      "title": "Todoing API v1 request: group.member.remove",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.member.remove"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "task_id": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "group_id",
+            "task_id"
+          ],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_link_add": {
+      "title": "Todoing API v1 request: group.link.add",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.link.add"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "link_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "document",
+                "specification",
+                "url"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "answers": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "open_when": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "anchor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "position": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "group_id",
+            "kind",
+            "path",
+            "answers",
+            "open_when"
+          ],
+          "additionalProperties": false
+        },
+        "lock_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "group_link_remove": {
+      "title": "Todoing API v1 request: group.link.remove",
+      "type": "object",
+      "required": [
+        "api_version",
+        "project_id",
+        "actor_id",
+        "operation",
+        "args"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Untrusted audit label; idempotency actor identity is derived from the OS process identity."
+        },
+        "operation": {
+          "const": "group.link.remove"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "link_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "group_id",
+            "link_id"
           ],
           "additionalProperties": false
         },

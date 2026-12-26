@@ -3169,6 +3169,273 @@
     "task_review_list": {
       "$ref": "#/$defs/ReviewListResult"
     },
+    "group_create": {
+      "$ref": "#/$defs/GroupWriteResult"
+    },
+    "group_update": {
+      "$ref": "#/$defs/GroupWriteResult"
+    },
+    "group_list": {
+      "$ref": "#/$defs/GroupListResult"
+    },
+    "group_get": {
+      "$ref": "#/$defs/GroupWriteResult"
+    },
+    "group_member_add": {
+      "$ref": "#/$defs/GroupMemberAddResult"
+    },
+    "group_member_move": {
+      "$ref": "#/$defs/GroupMemberMoveResult"
+    },
+    "group_member_remove": {
+      "$ref": "#/$defs/GroupWriteResult"
+    },
+    "group_link_add": {
+      "$ref": "#/$defs/GroupWriteResult"
+    },
+    "group_link_remove": {
+      "$ref": "#/$defs/GroupWriteResult"
+    },
+    "Group": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "goal",
+        "done_when",
+        "state",
+        "members",
+        "links",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "done_when": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "status",
+            "total",
+            "completed",
+            "cancelled",
+            "archived",
+            "open",
+            "next_task_id"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "empty",
+                "pending",
+                "in_progress",
+                "partial",
+                "stalled",
+                "done"
+              ]
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cancelled": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "archived": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "open": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "next_task_id": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "task_id",
+              "position",
+              "reason",
+              "status_id",
+              "outcome",
+              "archived"
+            ],
+            "properties": {
+              "task_id": {
+                "type": "integer"
+              },
+              "position": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reason": {
+                "type": "string"
+              },
+              "status_id": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "archived": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "path",
+              "anchor",
+              "answers",
+              "open_when",
+              "required"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "kind": {
+                "enum": [
+                  "document",
+                  "specification",
+                  "url"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "anchor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "answers": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "open_when": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "required": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      }
+    },
+    "GroupWriteResult": {
+      "type": "object",
+      "required": [
+        "group"
+      ],
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/Group"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GroupMemberAddResult": {
+      "type": "object",
+      "required": [
+        "group",
+        "no_op"
+      ],
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/Group"
+        },
+        "no_op": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GroupMemberMoveResult": {
+      "type": "object",
+      "required": [
+        "group",
+        "source_group"
+      ],
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/Group"
+        },
+        "source_group": {
+          "$ref": "#/$defs/Group"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GroupListResult": {
+      "type": "object",
+      "required": [
+        "groups"
+      ],
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Group"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "task_commit_finalize": {
       "$ref": "#/$defs/TaskCommitFinalizeResult"
     }
@@ -3357,6 +3624,33 @@
     },
     "task.review.list": {
       "$ref": "#/$defs/task_review_list"
+    },
+    "group.create": {
+      "$ref": "#/$defs/group_create"
+    },
+    "group.update": {
+      "$ref": "#/$defs/group_update"
+    },
+    "group.list": {
+      "$ref": "#/$defs/group_list"
+    },
+    "group.get": {
+      "$ref": "#/$defs/group_get"
+    },
+    "group.member.add": {
+      "$ref": "#/$defs/group_member_add"
+    },
+    "group.member.move": {
+      "$ref": "#/$defs/group_member_move"
+    },
+    "group.member.remove": {
+      "$ref": "#/$defs/group_member_remove"
+    },
+    "group.link.add": {
+      "$ref": "#/$defs/group_link_add"
+    },
+    "group.link.remove": {
+      "$ref": "#/$defs/group_link_remove"
     },
     "task.commit.finalize": {
       "$ref": "#/$defs/task_commit_finalize"

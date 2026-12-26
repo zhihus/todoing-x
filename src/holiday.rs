@@ -856,7 +856,7 @@ fn validate_legacy_russian_dataset(dataset: &HolidayDataset) -> Result<String, H
                         && provenance.subdivision_code.is_none()
                 }
             };
-            if !matches!(provenance.format_version, 1 | 2 | 3 | 4)
+            if !matches!(provenance.format_version, 1..=4)
                 || provenance.national_source != SOURCE_ID
                 || !regional_metadata_matches
                 || serde_json::from_str::<Vec<ApiHoliday>>(&provenance.national_payload_json)

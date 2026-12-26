@@ -2268,7 +2268,8 @@ fn opening_a_v16_store_applies_the_groups_migration_normally() {
             "DROP TABLE task_group_members;
              DROP TABLE task_group_links;
              DROP TABLE task_groups;
-             DELETE FROM schema_migrations WHERE version = 17;
+             DROP TABLE api_requests_legacy_v16;
+             DELETE FROM schema_migrations WHERE version IN (17,18,19);
              UPDATE store_metadata SET value = '16' WHERE key = 'schema_version';",
         )
         .unwrap();
