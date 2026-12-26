@@ -280,7 +280,7 @@ Result: updated task and new version when an edge is removed. Removing a missing
 Required:
 - task_id.
 
-Not gated by locks: the requested task is readable regardless of its lock state. Returns dependency IDs and a parallel `states` array in which each dependency reports its real status, outcome, and archive state plus `locked: true` when an active lock row exists for it, regardless of the caller's credential or lease expiry.
+Not gated by locks: the requested task is readable regardless of its lock state. Returns dependency IDs and a parallel `states` array in which each dependency reports its real status, outcome, and archive state plus `locked: true` when an active lock row exists for it, regardless of the caller's credential or lease expiry. Each state also reports `satisfied: true` only when the dependency's outcome is `completed`; a cancelled dependency is terminal but never satisfied.
 
 ## 7. History and versions
 
@@ -438,9 +438,12 @@ Requires either `start_at`/`end_at` or `start_date`/`end_date`, plus `timezone_i
 
 Groups bundle tasks under one goal with an ordered membership and link cards to supporting
 artifacts. Group operations need the SQLite store, never take a task lock, and record their
-reason in group history (group.create is exempt). Group state words describe membership, not
-success: `empty` = no members, `partial` = closed with a cancelled member, `stalled` = all
-remaining work archived, `done` = every member completed.
+reason in group history (group.create is exempt). Every group refusal carries an optional
+`error.hint` naming the next call: a repeat of the failed request with `reason`, the
+`group.member.remove`/`group.member.move` pair for a membership conflict, or the read
+operation (`group.list`, `group.get`) that shows the ids to use. Group state words describe
+membership, not success: `empty` = no members, `partial` = closed with a cancelled member,
+`stalled` = all remaining work archived, `done` = every member completed.
 
 ### group.create
 
@@ -465,7 +468,17 @@ Args: `group_id`, `task_id`, `reason` (non-empty, else `group_reason_required`),
 add/move `position` (0-based; add shifts later members right, move reorders and renumbers).
 Data: `{"group": ...}`; `group.member.add` adds `no_op` (true when the task is already a member;
 a no-op writes no history). A task already in another group fails with `group_member_conflict`
-(exit 4); an archived task is refused with `task_archived` while a terminal task is accepted.
+(exit 2; the embedded HTTP server still reports 409); an archived task is refused with
+`task_archived` while a terminal task is accepted.
+
+`group.member.move` also accepts an optional `target_group_id`: the task transfers to that group
+in one transaction — removed from the source, inserted into the target at `position` (default:
+the last position), both groups stay dense, and one history row names both groups. The target
+follows the `group.member.add` rules: an unknown group fails with `group_not_found`, an archived
+task with `task_archived`, and a task that is not a member of `group_id` fails with
+`group_member_not_found`; a rejection changes nothing. Naming the current group (or omitting
+`target_group_id`) performs the ordinary position move. Transfer data is the target group object
+plus a sibling `source_group`: `{"group": ..., "source_group": ...}`.
 
 ### group.link.add / group.link.remove
 

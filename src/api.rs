@@ -470,13 +470,14 @@ const OPERATION_DOCS: &[OperationDoc] = &[
     },
     OperationDoc {
         operation: "group.member.move",
-        required: &["group_id", "task_id", "position"],
-        optional: &["reason"],
+        required: &["group_id", "task_id"],
+        optional: &["position", "target_group_id", "reason"],
         errors: &[
             "group_member_not_found",
             "group_not_found",
             "group_reason_required",
             "task_not_found",
+            "task_archived",
         ],
     },
     OperationDoc {
@@ -1389,6 +1390,19 @@ struct GroupMemberArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct GroupMemberMoveArgs {
+    group_id: String,
+    task_id: i64,
+    #[serde(default)]
+    position: Option<i64>,
+    #[serde(default)]
+    target_group_id: Option<String>,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GroupMemberRemoveArgs {
     group_id: String,
     task_id: i64,
@@ -1555,6 +1569,18 @@ fn store_error_with_task(error: StoreError, task_id: Option<i64>) -> ApiError {
     }
     // D6: status-pipeline refusals name the exact next command or field.
     api_error.hint = error.refusal_hint(HintSurface::Api, task_id);
+    api_error
+}
+
+/// Group refusals (D, #41) carry a hint built from the arguments of the
+/// failed call; `hint` wins over the generic per-error hint.
+fn group_store_error(
+    error: StoreError,
+    hint: impl FnOnce(&StoreError) -> Option<String>,
+) -> ApiError {
+    let hint = hint(&error).or_else(|| error.refusal_hint(HintSurface::Api, None));
+    let mut api_error = store_error(error);
+    api_error.hint = hint;
     api_error
 }
 
@@ -4260,7 +4286,15 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
                     },
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.update request."
+                                .to_owned(),
+                        ),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         "group.list" => {
@@ -4286,21 +4320,77 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
                     &args.reason,
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.member.add request."
+                                .to_owned(),
+                        ),
+                        StoreError::GroupMemberConflict {
+                            task_id,
+                            group_id: current,
+                        } => Some(format!(
+                            "Call group.member.remove with group_id '{current}' and task_id {task_id} to remove the task from its current group, or move it to group '{}' with group.member.move.",
+                            args.group_id
+                        )),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group, "no_op": no_op}))
         }
         "group.member.move" => {
-            let args: GroupMemberArgs = parse_args(request.args).map_err(invalid)?;
+            let args: GroupMemberMoveArgs = parse_args(request.args).map_err(invalid)?;
             let groups = open_group_repository(&store, &config)?;
+            // G, #44: an optional target_group_id transfers the task to another
+            // group in one transaction; without it (or naming the current
+            // group) the operation is the existing position move.
+            let target = args
+                .target_group_id
+                .as_deref()
+                .filter(|target| *target != args.group_id);
+            if let Some(target) = target {
+                let (group, source) = groups
+                    .member_transfer(
+                        &args.group_id,
+                        args.task_id,
+                        args.position,
+                        target,
+                        &args.reason,
+                        &actor,
+                    )
+                    .map_err(|error| {
+                        group_store_error(error, |error| match error {
+                            StoreError::GroupReasonRequired => Some(
+                                "Pass a non-empty \"reason\" field with the group.member.move request."
+                                    .to_owned(),
+                            ),
+                            _ => None,
+                        })
+                    })?;
+                return Ok(json!({"group": group, "source_group": source}));
+            }
+            let Some(position) = args.position else {
+                return Err(invalid(
+                    "Invalid operation arguments: missing field `position`".to_string(),
+                ));
+            };
             let group = groups
                 .member_move(
                     &args.group_id,
                     args.task_id,
-                    args.position,
+                    position,
                     &args.reason,
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.member.move request."
+                                .to_owned(),
+                        ),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         "group.member.remove" => {
@@ -4308,7 +4398,15 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
             let groups = open_group_repository(&store, &config)?;
             let group = groups
                 .member_remove(&args.group_id, args.task_id, &args.reason, &actor)
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.member.remove request."
+                                .to_owned(),
+                        ),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         "group.link.add" => {
@@ -4328,7 +4426,19 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
                     &args.reason,
                     &actor,
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.link.add request."
+                                .to_owned(),
+                        ),
+                        StoreError::GroupRequiredLinkLimit => Some(format!(
+                            "A group carries at most two required links. Call group.get with group_id '{}' to see its links.",
+                            args.group_id
+                        )),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         "group.link.remove" => {
@@ -4336,7 +4446,15 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
             let groups = open_group_repository(&store, &config)?;
             let group = groups
                 .link_remove(&args.group_id, &args.link_id, &args.reason, &actor)
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    group_store_error(error, |error| match error {
+                        StoreError::GroupReasonRequired => Some(
+                            "Pass a non-empty \"reason\" field with the group.link.remove request."
+                                .to_owned(),
+                        ),
+                        _ => None,
+                    })
+                })?;
             Ok(json!({"group": group}))
         }
         other => Err(invalid(format!(
@@ -5370,6 +5488,19 @@ fn invalid(message: String) -> ApiError {
     }
 }
 
+/// A top-level `method` in place of `operation` is a JSON-RPC habit: the
+/// request stays rejected, but the error gains a hint naming the envelope
+/// field. Only fires when `operation` is absent; with both fields the plain
+/// unknown-field error stands.
+fn says_method_instead_of_operation(input: &str) -> bool {
+    match serde_json::from_str::<Value>(input) {
+        Ok(Value::Object(object)) => {
+            object.contains_key("method") && !object.contains_key("operation")
+        }
+        _ => false,
+    }
+}
+
 fn api_exit_code(code: &str) -> i32 {
     match code {
         "invalid_request"
@@ -5380,7 +5511,8 @@ fn api_exit_code(code: &str) -> i32 {
         | "migration_required"
         | "reason_required"
         | "target_status_unavailable"
-        | "group_reason_required" => 2,
+        | "group_reason_required"
+        | "group_member_conflict" => 2,
         "task_not_found"
         | "version_not_found"
         | "dependency_not_found"
@@ -5400,7 +5532,6 @@ fn api_exit_code(code: &str) -> i32 {
         | "external_ref_conflict"
         | "review_id_conflict"
         | "group_already_exists"
-        | "group_member_conflict"
         | "group_required_link_limit"
         | "delivery_not_retryable"
         | "idempotency_key_reused"
@@ -5423,8 +5554,13 @@ pub fn run() {
         .read_to_string(&mut input)
         .map_err(|error| invalid(format!("Cannot read request: {error}")))
         .and_then(|_| {
-            serde_json::from_str::<Request>(&input)
-                .map_err(|error| invalid(format!("Invalid JSON request: {error}")))
+            serde_json::from_str::<Request>(&input).map_err(|error| {
+                let mut error = invalid(format!("Invalid JSON request: {error}"));
+                if says_method_instead_of_operation(&input) {
+                    error.hint = Some("Use 'operation' instead of 'method'.".to_string());
+                }
+                error
+            })
         });
     let (request_id, response) = match result {
         Ok(request) => {
@@ -7590,7 +7726,7 @@ mod contract_tests {
         )
         .unwrap_err();
         assert_eq!(conflict.code, "group_member_conflict");
-        assert_eq!(api_exit_code("group_member_conflict"), 4);
+        assert_eq!(api_exit_code("group_member_conflict"), 2);
 
         let blank = call(
             "group.member.add",
@@ -7777,6 +7913,32 @@ mod contract_tests {
         );
         assert_eq!(status, 400);
         assert_eq!(body["code"], "group_reason_required");
+        // A member conflict stays a 409 on the HTTP transport even though the
+        // CLI and `todoing api` exit with code 2.
+        let created = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title": "Grouped"}),
+            ),
+            root.path(),
+        )
+        .expect("create task");
+        let task_id = created["task"]["id"].as_i64().expect("task id");
+        send(
+            "group.member.add",
+            json!({"group_id": "g-1", "task_id": task_id, "position": 0, "reason": "join"}),
+        );
+        send(
+            "group.create",
+            json!({"group_id": "g-2", "title": "T", "goal": "G", "done_when": "D"}),
+        );
+        let (status, body) = send(
+            "group.member.add",
+            json!({"group_id": "g-2", "task_id": task_id, "position": 0, "reason": "steal"}),
+        );
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], "group_member_conflict");
     }
 
     #[test]

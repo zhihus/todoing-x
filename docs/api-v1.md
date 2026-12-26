@@ -8,6 +8,7 @@ The JSON API accepts one request object per invocation.
 - `project_id`, `actor_id`, `operation`, `args`: required.
 - `request_id`: required for every mutating operation except `store.init` and `store.migrate`; MUST be UUIDv4 or UUIDv7. Optional for read-only operations.
 - `lock_token`: optional; required for owner-scoped task writes when a lock is held.
+- `method`: not part of the envelope; a request carrying `method` instead of `operation` is rejected as `invalid_request` (exit 2) with a hint naming `operation`.
 
 The complete operation registry and envelope constraints are defined in [api-v1.schema.json](../schemas/api-v1.schema.json). Response envelopes are defined in [api-v1-response.schema.json](../schemas/api-v1-response.schema.json). Operation-specific argument objects are strict: unknown properties are rejected by the Rust request types.
 

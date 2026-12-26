@@ -13,9 +13,10 @@ use todoing::{
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId, TaskOutcome},
     migration,
     storage::{
-        Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate, HintSurface, LockGrant,
-        NewTask, Store as SqliteStore, StoreError, Task as SqliteTask, TaskRepository,
-        owner_id_for_root, task_locked_refusal_hint,
+        DependencyState, Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate,
+        HintSurface, HistoryEntry, HistoryOutcome, LockGrant, NewTask, Store as SqliteStore,
+        StoreError, Task as SqliteTask, TaskRepository, owner_id_for_root,
+        task_locked_refusal_hint,
     },
 };
 
@@ -110,7 +111,10 @@ enum Commands {
     History(HistoryArgs),
     #[command(about = "Manage exclusive task locks.")]
     Lock(LockArgs),
-    #[command(about = "Manage task groups.")]
+    #[command(
+        about = "Manage task groups.",
+        after_help = "Changing the order or the membership of a group does not require a task lock. Membership and link changes are not gated by locks; they only need --reason."
+    )]
     Group(GroupArgs),
     #[command(about = "Show project configuration.")]
     Config,
@@ -397,17 +401,34 @@ struct LockArgs {
 #[derive(Subcommand)]
 enum LockCommands {
     #[command(about = "Acquire an exclusive lock; a live lock is never taken over.")]
-    Acquire { id: String },
-    #[command(about = "Take over a lock whose lease plus recovery grace has expired.")]
-    Recover { id: String },
-    Heartbeat {
+    Acquire {
+        #[arg(help = "Task ID, e.g. #1 or 1")]
         id: String,
+    },
+    #[command(about = "Take over a lock whose lease plus recovery grace has expired.")]
+    Recover {
+        #[arg(help = "Task ID, e.g. #1 or 1")]
+        id: String,
+    },
+    #[command(about = "Renew the lease of a lock you hold.")]
+    Heartbeat {
+        #[arg(help = "Task ID, e.g. #1 or 1")]
+        id: String,
+        #[arg(help = "Owner ID returned by acquire")]
         owner_id: String,
+        #[arg(help = "Fencing generation returned by acquire")]
         fencing_generation: i64,
     },
+    #[command(
+        about = "Release a lock you hold.",
+        after_help = "Examples:\n  TODOING_LOCK_TOKEN=<token> todoing lock release <ID> <OWNER_ID> <FENCING_GENERATION>\nThe lock token is read from TODOING_LOCK_TOKEN and is never passed as an argument."
+    )]
     Release {
+        #[arg(help = "Task ID, e.g. #1 or 1")]
         id: String,
+        #[arg(help = "Owner ID returned by acquire")]
         owner_id: String,
+        #[arg(help = "Fencing generation returned by acquire")]
         fencing_generation: i64,
     },
 }
@@ -438,7 +459,11 @@ enum GroupCommands {
         #[arg(help = "Group ID")]
         id: String,
     },
-    #[command(about = "Update a group's title, goal, or done-when.")]
+    #[command(
+        about = "Update a group's title, goal, or done-when.",
+        visible_alias = "update",
+        after_help = "Examples:\n  todoing group set g-mvp --goal \"Core flow works end to end\" --reason \"Narrowed the scope\""
+    )]
     Set {
         #[arg(help = "Group ID")]
         id: String,
@@ -468,7 +493,10 @@ enum GroupCommands {
 
 #[derive(Subcommand)]
 enum GroupMemberCommands {
-    #[command(about = "Add a task to a group.")]
+    #[command(
+        about = "Add a task to a group.",
+        after_help = "Examples:\n  todoing group member add g-mvp 3 --position 0 --reason \"Implements the core flow\""
+    )]
     Add {
         #[arg(help = "Group ID")]
         group_id: String,
@@ -476,27 +504,43 @@ enum GroupMemberCommands {
         task_id: String,
         #[arg(long, help = "Insert position (0-based, shifts later members)")]
         position: i64,
-        #[arg(long, help = "Reason recorded in group history")]
+        #[arg(long, help = "Reason recorded in group history (required)")]
         reason: Option<String>,
     },
-    #[command(about = "Move a member to a new position.")]
+    #[command(
+        about = "Move a member to a new position or to another group.",
+        visible_alias = "move",
+        after_help = "Examples:\n  todoing group member mv g-mvp 3 --position 1 --reason \"Runs after task 2\"\n  todoing group member mv g-mvp 3 --to-group g-next --reason \"Next goal needs it\""
+    )]
     Mv {
         #[arg(help = "Group ID")]
         group_id: String,
         #[arg(help = "Task ID, e.g. #1 or 1")]
         task_id: String,
-        #[arg(long, help = "Target position (0-based)")]
-        position: i64,
-        #[arg(long, help = "Reason recorded in group history")]
+        #[arg(
+            long,
+            help = "Target position (0-based; default: last with --to-group)",
+            required_unless_present = "to_group"
+        )]
+        position: Option<i64>,
+        #[arg(
+            long,
+            help = "Move the task to this group in one step instead of reordering in place"
+        )]
+        to_group: Option<String>,
+        #[arg(long, help = "Reason recorded in group history (required)")]
         reason: Option<String>,
     },
-    #[command(about = "Remove a member from a group.")]
+    #[command(
+        about = "Remove a member from a group.",
+        after_help = "Examples:\n  todoing group member rm g-mvp 3 --reason \"Moved to its own group\""
+    )]
     Rm {
         #[arg(help = "Group ID")]
         group_id: String,
         #[arg(help = "Task ID, e.g. #1 or 1")]
         task_id: String,
-        #[arg(long, help = "Reason recorded in group history")]
+        #[arg(long, help = "Reason recorded in group history (required)")]
         reason: Option<String>,
     },
 }
@@ -522,13 +566,16 @@ struct GroupLinkAddFlags {
     required: bool,
     #[arg(long, help = "Insert position (default: append)")]
     position: Option<i64>,
-    #[arg(long, help = "Reason recorded in group history")]
+    #[arg(long, help = "Reason recorded in group history (required)")]
     reason: Option<String>,
 }
 
 #[derive(Subcommand)]
 enum GroupLinkCommands {
-    #[command(about = "Attach a link card to a group.")]
+    #[command(
+        about = "Attach a link card to a group.",
+        after_help = "Examples:\n  todoing group link add g-mvp --kind specification --path docs/core-flow.md --answers \"What counts as the core flow\" --open-when \"Design changes\" --reason \"Reference spec\""
+    )]
     Add {
         #[arg(help = "Group ID")]
         group_id: String,
@@ -540,13 +587,16 @@ enum GroupLinkCommands {
         #[arg(help = "Group ID")]
         group_id: String,
     },
-    #[command(about = "Remove a link card from a group.")]
+    #[command(
+        about = "Remove a link card from a group.",
+        after_help = "Examples:\n  todoing group link rm g-mvp l-0a1b2c3d4e5f6071 --reason \"Superseded\""
+    )]
     Rm {
         #[arg(help = "Group ID")]
         group_id: String,
         #[arg(help = "Link ID, e.g. l-1a2b3c4d")]
         link_id: String,
-        #[arg(long, help = "Reason recorded in group history")]
+        #[arg(long, help = "Reason recorded in group history (required)")]
         reason: Option<String>,
     },
 }
@@ -666,6 +716,15 @@ struct EditableFrontmatter {
     #[serde(default)]
     #[allow(dead_code)]
     returns: u64,
+    // Same pattern again: `group` and `depends` are derived at read time and
+    // printed on the see card, so the edit frontmatter may carry them. The
+    // edited task keeps the original values, which are never read back.
+    #[serde(default)]
+    #[allow(dead_code)]
+    group: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    depends: Vec<i64>,
 }
 
 #[derive(Args)]
@@ -1448,7 +1507,19 @@ fn fail_store_for_task(json_output: bool, task_id: TaskId, error: StoreError) ->
 }
 
 fn fail_store_with_task(json_output: bool, error: StoreError, task_id: Option<i64>) -> ! {
-    let (code, exit_code, retryable) = match &error {
+    let (code, exit_code, retryable) = store_failure(&error);
+    cli_failure_with_hint(
+        json_output,
+        code,
+        exit_code,
+        error.to_string(),
+        retryable,
+        error.refusal_hint(HintSurface::Cli, task_id),
+    )
+}
+
+fn store_failure(error: &StoreError) -> (&'static str, i32, bool) {
+    match error {
         StoreError::TaskNotFound(_) => ("task_not_found", 3, false),
         StoreError::VersionNotFound { .. } => ("version_not_found", 3, false),
         StoreError::DependencyNotFound(_) => ("dependency_not_found", 3, false),
@@ -1466,7 +1537,7 @@ fn fail_store_with_task(json_output: bool, error: StoreError, task_id: Option<i6
         StoreError::GroupNotFound(_) => ("group_not_found", 3, false),
         StoreError::GroupMemberNotFound { .. } => ("group_member_not_found", 3, false),
         StoreError::GroupLinkNotFound { .. } => ("group_link_not_found", 3, false),
-        StoreError::GroupMemberConflict { .. } => ("group_member_conflict", 4, false),
+        StoreError::GroupMemberConflict { .. } => ("group_member_conflict", 2, false),
         StoreError::GroupRequiredLinkLimit => ("group_required_link_limit", 4, false),
         StoreError::GroupAlreadyExists { .. } => ("group_already_exists", 4, false),
         StoreError::GroupReasonRequired => ("group_reason_required", 2, false),
@@ -1492,14 +1563,25 @@ fn fail_store_with_task(json_output: bool, error: StoreError, task_id: Option<i6
             ("store_busy", 5, true)
         }
         StoreError::Sqlite(_) | StoreError::Io(_) => ("io_error", 5, false),
-    };
+    }
+}
+
+/// Group refusals (D, #41) carry a hint built from the arguments of the
+/// failed call; `hint` wins over the generic per-error hint.
+fn fail_group(
+    json_output: bool,
+    error: StoreError,
+    hint: impl FnOnce(&StoreError) -> Option<String>,
+) -> ! {
+    let (code, exit_code, retryable) = store_failure(&error);
+    let hint = hint(&error).or_else(|| error.refusal_hint(HintSurface::Cli, None));
     cli_failure_with_hint(
         json_output,
         code,
         exit_code,
         error.to_string(),
         retryable,
-        error.refusal_hint(HintSurface::Cli, task_id),
+        hint,
     )
 }
 
@@ -1621,12 +1703,61 @@ fn repository_for_task(
 }
 
 fn status_icon(task: &SqliteTask) -> &'static str {
-    match task.outcome {
+    outcome_status_icon(task.outcome, task.status_id.as_str())
+}
+
+/// The same marks `ls` prints, derived from a dependency's outcome and
+/// status so `depends list` does not need the full task loaded.
+fn outcome_status_icon(outcome: Option<TaskOutcome>, status_id: &str) -> &'static str {
+    match outcome {
         Some(TaskOutcome::Completed) => "✓",
         Some(TaskOutcome::Cancelled) => "×",
-        None if task.status_id.as_str() == "in_progress" => "▶",
-        None if task.status_id.as_str() == "todo" => "·",
+        None if status_id == "in_progress" => "▶",
+        None if status_id == "todo" => "·",
         None => "•",
+    }
+}
+
+fn format_dependency_line(state: &DependencyState) -> String {
+    let status = state
+        .status_id
+        .as_ref()
+        .map(StatusId::as_str)
+        .unwrap_or("unknown");
+    let outcome = state
+        .outcome
+        .map(|outcome| outcome.to_string())
+        .unwrap_or_else(|| "none".to_owned());
+    format!(
+        "{} (#{}) status:{status} outcome:{outcome}",
+        outcome_status_icon(state.outcome, status),
+        state.task_id.get()
+    )
+}
+
+/// One text line per history event: time, actor, operation, the same outcome
+/// mark `ls` prints, and the recorded reason when the event carries one.
+fn format_history_line(event: &HistoryEntry) -> String {
+    let mark = match event.outcome {
+        HistoryOutcome::Succeeded => "✓",
+        HistoryOutcome::Rejected => "×",
+    };
+    let parsed_details = event
+        .details_json
+        .as_deref()
+        .and_then(|details| serde_json::from_str::<serde_json::Value>(details).ok());
+    let reason = parsed_details
+        .as_ref()
+        .and_then(|details| details.get("reason").and_then(serde_json::Value::as_str));
+    match reason {
+        Some(reason) => format!(
+            "{} {} {} {} reason: {reason}",
+            event.occurred_at, event.actor_id, event.operation, mark
+        ),
+        None => format!(
+            "{} {} {} {}",
+            event.occurred_at, event.actor_id, event.operation, mark
+        ),
     }
 }
 
@@ -1636,13 +1767,19 @@ fn format_sqlite_list(task: &SqliteTask) -> String {
     } else {
         ""
     };
+    let group = task
+        .group_id
+        .as_deref()
+        .map(|group_id| format!(" [group:{group_id}]"))
+        .unwrap_or_default();
     format!(
-        "{}(#{}) [{}] {{{}}} {}",
+        "{}(#{}) [{}] {{{}}} {}{}",
         archived,
         task.id,
         task.labels.join(","),
         status_icon(task),
-        task.title
+        task.title,
+        group
     )
 }
 
@@ -1728,6 +1865,28 @@ fn format_sqlite_see(task: &SqliteTask, returns: u64) -> String {
             .as_object_mut()
             .expect("frontmatter object")
             .insert("returns".to_owned(), serde_json::json!(returns));
+    }
+    // Group and dependencies are derived at read time; like `returns` they
+    // print only when there is a value.
+    if let Some(group_id) = task.group_id.as_deref() {
+        frontmatter
+            .as_object_mut()
+            .expect("frontmatter object")
+            .insert("group".to_owned(), serde_json::json!(group_id));
+    }
+    if !task.dependencies.is_empty() {
+        frontmatter
+            .as_object_mut()
+            .expect("frontmatter object")
+            .insert(
+                "depends".to_owned(),
+                serde_json::json!(
+                    task.dependencies
+                        .iter()
+                        .map(|id| id.get())
+                        .collect::<Vec<_>>()
+                ),
+            );
     }
     let yaml = serde_yaml::to_string(&frontmatter)
         .unwrap_or_else(|error| format!("title: {:?}\n", error.to_string()));
@@ -2484,10 +2643,29 @@ fn run_sqlite(cli: Cli) {
                 let dependencies = repository
                     .list_dependencies(task_id)
                     .unwrap_or_else(|error| fail_store(json_output, error));
-                cli_success(
-                    json_output,
-                    serde_json::to_value(&dependencies).unwrap(),
-                    format!(
+                // `data` keeps the bare dependency ids; `details` carries one
+                // state object per dependency, in the order of `data`.
+                let states = repository
+                    .list_dependency_states(task_id)
+                    .unwrap_or_else(|error| fail_store(json_output, error));
+                let details: Vec<&DependencyState> = dependencies
+                    .iter()
+                    .filter_map(|dependency| {
+                        states.iter().find(|state| state.task_id == *dependency)
+                    })
+                    .collect();
+                if json_output {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "api_version": 1,
+                            "ok": true,
+                            "data": serde_json::to_value(&dependencies).unwrap(),
+                            "details": serde_json::to_value(&details).unwrap()
+                        })
+                    );
+                } else if details.is_empty() {
+                    println!(
                         "Task #{} dependencies: {}",
                         task_id,
                         dependencies
@@ -2495,8 +2673,12 @@ fn run_sqlite(cli: Cli) {
                             .map(ToString::to_string)
                             .collect::<Vec<_>>()
                             .join(", ")
-                    ),
-                );
+                    );
+                } else {
+                    for detail in &details {
+                        println!("{}", format_dependency_line(detail));
+                    }
+                }
             }
         },
         Some(Commands::History(args)) => {
@@ -2507,6 +2689,11 @@ fn run_sqlite(cli: Cli) {
                 .unwrap_or_else(|error| fail_store(json_output, error));
             events.reverse();
             events.truncate(args.limit);
+            if !json_output {
+                for event in &events {
+                    println!("{}", format_history_line(event));
+                }
+            }
             cli_success(
                 json_output,
                 serde_json::to_value(&events).unwrap(),
@@ -2684,6 +2871,17 @@ fn run_sqlite(cli: Cli) {
                     done_when,
                     reason,
                 } => {
+                    // The retry command repeats the flags the user passed (D, #41).
+                    let mut retry = format!("todoing group set {id}");
+                    if let Some(title) = &title {
+                        retry.push_str(&format!(" --title \"{title}\""));
+                    }
+                    if let Some(goal) = &goal {
+                        retry.push_str(&format!(" --goal \"{goal}\""));
+                    }
+                    if let Some(done_when) = &done_when {
+                        retry.push_str(&format!(" --done-when \"{done_when}\""));
+                    }
                     let group = groups
                         .update(
                             &id,
@@ -2695,7 +2893,14 @@ fn run_sqlite(cli: Cli) {
                             },
                             &context.actor,
                         )
-                        .unwrap_or_else(|error| fail_store(json_output, error));
+                        .unwrap_or_else(|error| {
+                            fail_group(json_output, error, |error| match error {
+                                StoreError::GroupReasonRequired => {
+                                    Some(format!("Retry with: {retry} --reason \"<why>\""))
+                                }
+                                _ => None,
+                            })
+                        });
                     cli_success(
                         json_output,
                         serde_json::to_value(&group).unwrap(),
@@ -2718,7 +2923,19 @@ fn run_sqlite(cli: Cli) {
                                 &reason.unwrap_or_default(),
                                 &context.actor,
                             )
-                            .unwrap_or_else(|error| fail_store(json_output, error));
+                            .unwrap_or_else(|error| {
+                                fail_group(json_output, error, |error| match error {
+                                    StoreError::GroupReasonRequired => Some(format!(
+                                        "Retry with: todoing group member add {group_id} {task_id} --position {position} --reason \"<why>\""
+                                    )),
+                                    StoreError::GroupMemberConflict {
+                                        group_id: current, ..
+                                    } => Some(format!(
+                                        "Move it with: todoing group member mv {current} {task_id} --to-group {group_id} --reason \"<why>\", or remove it first with: todoing group member rm {current} {task_id} --reason \"<why>\"."
+                                    )),
+                                    _ => None,
+                                })
+                            });
                         let human = if no_op {
                             format!("Task #{task_id} is already in group {group_id}.")
                         } else {
@@ -2737,23 +2954,75 @@ fn run_sqlite(cli: Cli) {
                         group_id,
                         task_id,
                         position,
+                        to_group,
                         reason,
                     } => {
                         let task_id = parse_cli_task_id(&task_id, json_output).get();
-                        let group = groups
-                            .member_move(
-                                &group_id,
-                                task_id,
-                                position,
-                                &reason.unwrap_or_default(),
-                                &context.actor,
-                            )
-                            .unwrap_or_else(|error| fail_store(json_output, error));
-                        cli_success(
-                            json_output,
-                            serde_json::to_value(&group).unwrap(),
-                            format!("Task #{task_id} moved to position {position} in {group_id}."),
-                        );
+                        // A transfer to another group is one transaction (G, #44);
+                        // naming the current group is an ordinary position move.
+                        match to_group.as_deref() {
+                            Some(target) if target != group_id => {
+                                let (group, source) = groups
+                                    .member_transfer(
+                                        &group_id,
+                                        task_id,
+                                        position,
+                                        target,
+                                        &reason.unwrap_or_default(),
+                                        &context.actor,
+                                    )
+                                    .unwrap_or_else(|error| {
+                                        fail_group(json_output, error, |error| match error {
+                                            StoreError::GroupReasonRequired => Some(format!(
+                                                "Retry with: todoing group member mv {group_id} {task_id} --to-group {target} --reason \"<why>\""
+                                            )),
+                                            _ => None,
+                                        })
+                                    });
+                                let mut data = serde_json::to_value(&group).unwrap();
+                                data["source_group"] = serde_json::to_value(&source).unwrap();
+                                cli_success(
+                                    json_output,
+                                    data,
+                                    format!("Task #{task_id} moved from {group_id} to {target}."),
+                                );
+                            }
+                            _ => {
+                                let Some(position) = position else {
+                                    fail_group(
+                                        json_output,
+                                        StoreError::GroupInvalid(
+                                            "position is required when --to-group names the current group"
+                                                .into(),
+                                        ),
+                                        |_| None,
+                                    );
+                                };
+                                let group = groups
+                                    .member_move(
+                                        &group_id,
+                                        task_id,
+                                        position,
+                                        &reason.unwrap_or_default(),
+                                        &context.actor,
+                                    )
+                                    .unwrap_or_else(|error| {
+                                        fail_group(json_output, error, |error| match error {
+                                            StoreError::GroupReasonRequired => Some(format!(
+                                                "Retry with: todoing group member mv {group_id} {task_id} --position {position} --reason \"<why>\""
+                                            )),
+                                            _ => None,
+                                        })
+                                    });
+                                cli_success(
+                                    json_output,
+                                    serde_json::to_value(&group).unwrap(),
+                                    format!(
+                                        "Task #{task_id} moved to position {position} in {group_id}."
+                                    ),
+                                );
+                            }
+                        }
                     }
                     GroupMemberCommands::Rm {
                         group_id,
@@ -2768,7 +3037,14 @@ fn run_sqlite(cli: Cli) {
                                 &reason.unwrap_or_default(),
                                 &context.actor,
                             )
-                            .unwrap_or_else(|error| fail_store(json_output, error));
+                            .unwrap_or_else(|error| {
+                                fail_group(json_output, error, |error| match error {
+                                    StoreError::GroupReasonRequired => Some(format!(
+                                        "Retry with: todoing group member rm {group_id} {task_id} --reason \"<why>\""
+                                    )),
+                                    _ => None,
+                                })
+                            });
                         cli_success(
                             json_output,
                             serde_json::to_value(&group).unwrap(),
@@ -2789,6 +3065,23 @@ fn run_sqlite(cli: Cli) {
                             position,
                             reason,
                         } = flags;
+                        // The retry command repeats the flags the user passed (D, #41).
+                        let mut retry = format!("todoing group link add {group_id}");
+                        if let Some(ref link_id) = link_id {
+                            retry.push_str(&format!(" --link-id \"{link_id}\""));
+                        }
+                        retry.push_str(&format!(
+                            " --kind \"{kind}\" --path \"{path}\" --answers \"{answers}\" --open-when \"{open_when}\""
+                        ));
+                        if let Some(ref anchor) = anchor {
+                            retry.push_str(&format!(" --anchor \"{anchor}\""));
+                        }
+                        if required {
+                            retry.push_str(" --required");
+                        }
+                        if let Some(position) = position {
+                            retry.push_str(&format!(" --position {position}"));
+                        }
                         let group = groups
                             .link_add(
                                 &group_id,
@@ -2803,7 +3096,17 @@ fn run_sqlite(cli: Cli) {
                                 &reason.unwrap_or_default(),
                                 &context.actor,
                             )
-                            .unwrap_or_else(|error| fail_store(json_output, error));
+                            .unwrap_or_else(|error| {
+                                fail_group(json_output, error, |error| match error {
+                                    StoreError::GroupReasonRequired => Some(format!(
+                                        "Retry with: {retry} --reason \"<why>\""
+                                    )),
+                                    StoreError::GroupRequiredLinkLimit => Some(format!(
+                                        "A group carries at most two --required links. Run: todoing group link ls {group_id} to see its required links."
+                                    )),
+                                    _ => None,
+                                })
+                            });
                         cli_success(
                             json_output,
                             serde_json::to_value(&group).unwrap(),
@@ -2845,7 +3148,14 @@ fn run_sqlite(cli: Cli) {
                                 &reason.unwrap_or_default(),
                                 &context.actor,
                             )
-                            .unwrap_or_else(|error| fail_store(json_output, error));
+                            .unwrap_or_else(|error| {
+                                fail_group(json_output, error, |error| match error {
+                                    StoreError::GroupReasonRequired => Some(format!(
+                                        "Retry with: todoing group link rm {group_id} {link_id} --reason \"<why>\""
+                                    )),
+                                    _ => None,
+                                })
+                            });
                         cli_success(
                             json_output,
                             serde_json::to_value(&group).unwrap(),
