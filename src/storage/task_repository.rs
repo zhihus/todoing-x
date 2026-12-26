@@ -118,6 +118,9 @@ pub struct DependencyState {
     pub outcome: Option<TaskOutcome>,
     pub archived: Option<bool>,
     pub locked: bool,
+    /// True only when the dependency's outcome is `completed`; a cancelled
+    /// dependency is terminal but never satisfied.
+    pub satisfied: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1481,6 +1484,7 @@ impl TaskRepository {
                 outcome: task.outcome,
                 archived: Some(task.archived_at.is_some()),
                 locked: is_task_locked(&transaction, dependency_id)?,
+                satisfied: matches!(task.outcome, Some(TaskOutcome::Completed)),
             });
         }
         transaction.commit()?;

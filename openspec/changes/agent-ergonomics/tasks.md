@@ -24,10 +24,10 @@ the execution record of that task.
 
 ## C — #40 `depends list` reports status, outcome, and done-ness
 
-- [ ] C.1 Test first: `depends list --json` keeps `data` as task numbers and adds the detailed
+- [x] C.1 Test first: `depends list --json` keeps `data` as task numbers and adds the detailed
       objects (`task_id`, `status_id`, `outcome`, `satisfied`); `satisfied` is true for `completed`
       and false for open and `cancelled`; text output shows the same data and a done mark.
-- [ ] C.2 Implement; update SKILL.md.
+- [x] C.2 Implement; update SKILL.md.
 
 ## D — #41 Group errors carry a hint; `--reason` is documented as required
 
@@ -159,3 +159,59 @@ exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate a
 --strict` valid. `done`/`stalled`/`empty` null `next_task_id` reuses the existing unit tests
 (`done_requires_every_member_completed`, `archiving_the_last_open_member_yields_stalled_not_done`,
 `group_without_members_is_empty_with_no_next_task`), all passing unchanged.
+
+### C — #40 (2026-12-26, one subagent session)
+
+`depends list --json` keeps `data` as the dependency id array and adds an envelope key `details`
+beside `data` (same pattern as `groups` in `ls --json`): one object per dependency in the order of
+`data`, carrying the repository's `DependencyState` shape plus the new `satisfied` field (true only
+for outcome `completed`). Text output prints one line per dependency: `✓ (#2) status:done
+outcome:completed`; without dependencies the old line is kept verbatim. `task.dependency.list`
+reports `satisfied` in each `states` object; no key renamed. commit: added by the main agent
+
+Red, before implementation (`cargo test --test cli depends_list_`):
+
+```
+thread 'depends_list_json_keeps_data_and_adds_satisfied_details' panicked at tests\cli.rs:4520:5:
+details key missing: {"api_version":1,"data":[2,3,4],"ok":true}
+thread 'depends_list_text_shows_status_outcome_and_done_mark' panicked at tests\cli.rs:4555:5:
+one line per dependency: Task #1 dependencies: 2, 3
+  left: 1
+ right: 3
+thread 'depends_list_without_dependencies_keeps_current_output' panicked at tests\cli.rs:4581:5:
+  left: Null
+ right: Array []
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 96 filtered out; finished in 13.94s
+```
+
+(`cargo test --test cli api_task_dependency_list_reports_satisfied`):
+
+```
+thread 'api_task_dependency_list_reports_satisfied_per_state' (14316) panicked at tests\cli.rs:4611:51:
+called `Option::unwrap()` on a `None` value
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 98 filtered out; finished in 14.58s
+```
+
+Green after implementation (same commands):
+
+```
+test depends_list_json_keeps_data_and_adds_satisfied_details ... ok
+test depends_list_text_shows_status_outcome_and_done_mark ... ok
+test depends_list_without_dependencies_keeps_current_output ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 96 filtered out; finished in 14.29s
+```
+
+```
+test api_task_dependency_list_reports_satisfied_per_state ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 98 filtered out; finished in 12.83s
+```
+
+Existing tests after implementation: `cargo test --test cli depend` 5 passed, 0 failed (includes
+`see_and_ls_text_show_group_and_dependencies`); `cargo test --lib depend` 11 passed, 0 failed
+(includes `dependency_state_reports_archived_and_locked_references_with_real_fields`);
+`cargo test --lib locked_task_read_operations` 1 passed; `cargo test --lib
+api_archive_restore_and_archive` 2 passed. No existing assertion edited. Gates: `cargo fmt --check`
+exit 0 (after `cargo fmt` rewrapped two new-test spots and one handler expression); `cargo clippy
+--all-targets -- -D warnings` exit 0; `openspec validate agent-ergonomics --strict` valid. Full
+`cargo test` is left to the main agent.

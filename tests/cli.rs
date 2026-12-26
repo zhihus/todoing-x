@@ -4481,6 +4481,149 @@ fn see_and_ls_text_show_group_and_dependencies() {
     assert_eq!(listed_json.1["groups"].as_array().unwrap().len(), 1);
 }
 
+// Item C of agent-ergonomics: `depends list` reports the state of every
+// dependency. Fixture: #1 depends on #2 (completed), #3 (open), and #4
+// (cancelled); the repository lists dependencies in ascending id order.
+fn depends_state_fixture(root: &Path) {
+    for title in [
+        "dependent",
+        "finished prerequisite",
+        "open prerequisite",
+        "dropped prerequisite",
+    ] {
+        assert!(
+            run(root, &["add", title, "--json"]).status.success(),
+            "add {title} failed"
+        );
+    }
+    assert!(
+        run(root, &["complete", "2", "--json"]).status.success(),
+        "complete failed"
+    );
+    assert!(
+        run(root, &["cancel", "4", "--reason", "dropped", "--json"])
+            .status
+            .success(),
+        "cancel failed"
+    );
+    for dependency in ["2", "3", "4"] {
+        assert!(
+            run(root, &["depends", "add", "1", dependency, "--json"])
+                .status
+                .success(),
+            "depends add 1 {dependency} failed"
+        );
+    }
+}
+
+#[test]
+fn depends_list_json_keeps_data_and_adds_satisfied_details() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    let root = dir.path();
+    depends_state_fixture(root);
+
+    let (code, json, stderr) = run_json(root, &["depends", "list", "1", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    // `data` keeps its historical shape: the bare dependency task ids.
+    assert_eq!(json["data"], serde_json::json!([2, 3, 4]));
+    let details = json["details"]
+        .as_array()
+        .unwrap_or_else(|| panic!("details key missing: {json}"));
+    assert_eq!(details.len(), 3);
+    // One object per dependency, in the order of `data`.
+    assert_eq!(details[0]["task_id"], 2);
+    assert_eq!(details[0]["status_id"], "done");
+    assert_eq!(details[0]["outcome"], "completed");
+    assert_eq!(details[0]["satisfied"], true);
+    assert_eq!(details[1]["task_id"], 3);
+    assert_eq!(details[1]["status_id"], "todo");
+    assert_eq!(details[1]["outcome"], Value::Null);
+    assert_eq!(details[1]["satisfied"], false);
+    assert_eq!(details[2]["task_id"], 4);
+    assert_eq!(details[2]["status_id"], "cancelled");
+    assert_eq!(details[2]["outcome"], "cancelled");
+    assert_eq!(details[2]["satisfied"], false);
+    // Fields the repository already reports stay.
+    assert_eq!(details[0]["archived"], false);
+    assert_eq!(details[0]["locked"], false);
+}
+
+#[test]
+fn depends_list_text_shows_status_outcome_and_done_mark() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    let root = dir.path();
+    depends_state_fixture(root);
+
+    let listed = run(root, &["depends", "list", "1"]);
+    assert!(listed.status.success());
+    let text = String::from_utf8_lossy(&listed.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "one line per dependency: {text}");
+    // The done mark (✓, the same one `ls` prints) rides only on the
+    // satisfied dependency; the others keep their open/cancelled marks.
+    assert_eq!(lines[0], "✓ (#2) status:done outcome:completed");
+    assert_eq!(lines[1], "· (#3) status:todo outcome:none");
+    assert_eq!(lines[2], "× (#4) status:cancelled outcome:cancelled");
+    assert_eq!(text.matches('✓').count(), 1, "done mark count: {text}");
+}
+
+#[test]
+fn depends_list_without_dependencies_keeps_current_output() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    let root = dir.path();
+    assert!(run(root, &["add", "lonely", "--json"]).status.success());
+
+    let listed = run(root, &["depends", "list", "1"]);
+    assert!(listed.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout),
+        "Task #1 dependencies: \n"
+    );
+    let (_, json, _) = run_json(root, &["depends", "list", "1", "--json"]);
+    assert_eq!(json["data"], serde_json::json!([]));
+    assert_eq!(json["details"], serde_json::json!([]));
+}
+
+#[test]
+fn api_task_dependency_list_reports_satisfied_per_state() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+    let root = dir.path();
+    depends_state_fixture(root);
+
+    let output = run_with_input_and_env(
+        root,
+        &["--json", "api"],
+        &api_request(
+            "wave2-project",
+            "task.dependency.list",
+            serde_json::json!({"task_id": 1}),
+        )
+        .to_string(),
+        &[],
+    );
+    let response = assert_api_ok(&output, "task.dependency.list");
+    assert_eq!(
+        response["data"]["dependencies"],
+        serde_json::json!([2, 3, 4])
+    );
+    let states = response["data"]["states"]
+        .as_array()
+        .unwrap_or_else(|| panic!("states missing: {response}"));
+    assert_eq!(states.len(), 3);
+    let satisfied: Vec<bool> = states
+        .iter()
+        .map(|state| state["satisfied"].as_bool().unwrap())
+        .collect();
+    assert_eq!(satisfied, vec![true, false, false]);
+    // Existing keys stay.
+    assert_eq!(states[0]["locked"], false);
+    assert_eq!(states[0]["archived"], false);
+}
+
 const WAVE2_CONFIG: &str = r#"format_version = 1
 
 [[statuses]]

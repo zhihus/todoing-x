@@ -13,9 +13,9 @@ use todoing::{
     domain::{ActorContext, ActorId, ProjectId, StatusId, TaskId, TaskOutcome},
     migration,
     storage::{
-        Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate, HintSurface, LockGrant,
-        NewTask, Store as SqliteStore, StoreError, Task as SqliteTask, TaskRepository,
-        owner_id_for_root, task_locked_refusal_hint,
+        DependencyState, Group, GroupInput, GroupRepository, GroupStateStatus, GroupUpdate,
+        HintSurface, LockGrant, NewTask, Store as SqliteStore, StoreError, Task as SqliteTask,
+        TaskRepository, owner_id_for_root, task_locked_refusal_hint,
     },
 };
 
@@ -1638,13 +1638,36 @@ fn repository_for_task(
 }
 
 fn status_icon(task: &SqliteTask) -> &'static str {
-    match task.outcome {
+    outcome_status_icon(task.outcome, task.status_id.as_str())
+}
+
+/// The same marks `ls` prints, derived from a dependency's outcome and
+/// status so `depends list` does not need the full task loaded.
+fn outcome_status_icon(outcome: Option<TaskOutcome>, status_id: &str) -> &'static str {
+    match outcome {
         Some(TaskOutcome::Completed) => "✓",
         Some(TaskOutcome::Cancelled) => "×",
-        None if task.status_id.as_str() == "in_progress" => "▶",
-        None if task.status_id.as_str() == "todo" => "·",
+        None if status_id == "in_progress" => "▶",
+        None if status_id == "todo" => "·",
         None => "•",
     }
+}
+
+fn format_dependency_line(state: &DependencyState) -> String {
+    let status = state
+        .status_id
+        .as_ref()
+        .map(StatusId::as_str)
+        .unwrap_or("unknown");
+    let outcome = state
+        .outcome
+        .map(|outcome| outcome.to_string())
+        .unwrap_or_else(|| "none".to_owned());
+    format!(
+        "{} (#{}) status:{status} outcome:{outcome}",
+        outcome_status_icon(state.outcome, status),
+        state.task_id.get()
+    )
 }
 
 fn format_sqlite_list(task: &SqliteTask) -> String {
@@ -2552,10 +2575,29 @@ fn run_sqlite(cli: Cli) {
                 let dependencies = repository
                     .list_dependencies(task_id)
                     .unwrap_or_else(|error| fail_store(json_output, error));
-                cli_success(
-                    json_output,
-                    serde_json::to_value(&dependencies).unwrap(),
-                    format!(
+                // `data` keeps the bare dependency ids; `details` carries one
+                // state object per dependency, in the order of `data`.
+                let states = repository
+                    .list_dependency_states(task_id)
+                    .unwrap_or_else(|error| fail_store(json_output, error));
+                let details: Vec<&DependencyState> = dependencies
+                    .iter()
+                    .filter_map(|dependency| {
+                        states.iter().find(|state| state.task_id == *dependency)
+                    })
+                    .collect();
+                if json_output {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "api_version": 1,
+                            "ok": true,
+                            "data": serde_json::to_value(&dependencies).unwrap(),
+                            "details": serde_json::to_value(&details).unwrap()
+                        })
+                    );
+                } else if details.is_empty() {
+                    println!(
                         "Task #{} dependencies: {}",
                         task_id,
                         dependencies
@@ -2563,8 +2605,12 @@ fn run_sqlite(cli: Cli) {
                             .map(ToString::to_string)
                             .collect::<Vec<_>>()
                             .join(", ")
-                    ),
-                );
+                    );
+                } else {
+                    for detail in &details {
+                        println!("{}", format_dependency_line(detail));
+                    }
+                }
             }
         },
         Some(Commands::History(args)) => {

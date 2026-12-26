@@ -275,7 +275,7 @@ Result: updated task and new version when an edge is removed. Removing a missing
 Required:
 - task_id.
 
-Not gated by locks: the requested task is readable regardless of its lock state. Returns dependency IDs and a parallel `states` array in which each dependency reports its real status, outcome, and archive state plus `locked: true` when an active lock row exists for it, regardless of the caller's credential or lease expiry.
+Not gated by locks: the requested task is readable regardless of its lock state. Returns dependency IDs and a parallel `states` array in which each dependency reports its real status, outcome, and archive state plus `locked: true` when an active lock row exists for it, regardless of the caller's credential or lease expiry. Each state also reports `satisfied: true` only when the dependency's outcome is `completed`; a cancelled dependency is terminal but never satisfied.
 
 ## 7. History and versions
 

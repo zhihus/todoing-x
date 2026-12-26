@@ -39,6 +39,6 @@ pub use store::{
     IntegrityReport, RestoreReport, SnapshotReport, SnapshotVerificationReport, Store,
 };
 pub use task_repository::{
-    HistoryEntry, HistoryOutcome, NewTask, Task, TaskBaseline, TaskFieldChange, TaskRepository,
-    TaskVersion, TaskVersionDiff,
+    DependencyState, HistoryEntry, HistoryOutcome, NewTask, Task, TaskBaseline, TaskFieldChange,
+    TaskRepository, TaskVersion, TaskVersionDiff,
 };

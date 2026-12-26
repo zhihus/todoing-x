@@ -93,7 +93,7 @@ todoing history 3
 todoing version 3
 ```
 
-Dependencies are project-local. Todoing rejects self-dependencies and dependency cycles. Successful task saves create immutable versions and append-only operation history.
+Dependencies are project-local. Todoing rejects self-dependencies and dependency cycles. `todoing depends list <ID>` prints one line per dependency — status icon, `(#id)`, status, and outcome (e.g. `✓ (#2) status:done outcome:completed`). `depends list --json` keeps `data` as the array of task ids and adds a `details` array in the envelope beside `data` — one object per dependency, in the order of `data`: `task_id`, `status_id`, `outcome`, `satisfied` (true only when the outcome is `completed`; a cancelled dependency is terminal but never satisfied), plus the repository's `archived` and `locked`. A task without dependencies prints the bare `Task #<id> dependencies:` line as before and reports `data: []`, `details: []`. Successful task saves create immutable versions and append-only operation history.
 
 ### Exclusive locks
 
@@ -120,7 +120,7 @@ todoing group link rm g-mvp l-0a1b2c3d4e5f6071 --reason "Superseded"
 
 A group bundles tasks under one goal with ordering, links, and a derived state. Membership and link changes always require a non-empty reason; `group.create` does not. A task belongs to at most one group, and at most two links per group may be `--required`; promote an existing link with `--link-id <id> --required` rather than adding a second card. `todoing ls --json` reports a top-level `groups` array beside `data` — every group when no filter is applied (an empty goal must stay visible), otherwise only groups with at least one matching member; a selected group always carries its full member list. Group state words describe membership, not success: `empty`, `pending`, `in_progress`, `partial` means closed with a cancelled member, `stalled` means all remaining work is archived, and `done` means every member is completed.
 
-CLI `--json` shapes differ by surface: `todoing group ls --json` puts the group array in `data`; `group add`, `group show`, `group set`, `member mv`, `member rm`, `link add`, and `link rm` put one group object in `data`; `group member add` puts `{"group": ..., "no_op": bool}`; `group link ls` puts the link array in `data`. The JSON API wraps instead: `group.list` returns `{"groups": [...]}`, `group.get` and group mutations return `{"group": {...}}`, `task.list` returns `{"tasks": [...], "groups": [...]}`, and `todoing ls --json` keeps `data` as the task array with `groups` in the envelope.
+CLI `--json` shapes differ by surface: `todoing group ls --json` puts the group array in `data`; `group add`, `group show`, `group set`, `member mv`, `member rm`, `link add`, and `link rm` put one group object in `data`; `group member add` puts `{"group": ..., "no_op": bool}`; `group link ls` puts the link array in `data`. The JSON API wraps instead: `group.list` returns `{"groups": [...]}`, `group.get` and group mutations return `{"group": {...}}`, `task.list` returns `{"tasks": [...], "groups": [...]}`, and `todoing ls --json` keeps `data` as the task array with `groups` in the envelope; `todoing depends list --json` keeps `data` as the dependency id array with `details` in the envelope.
 
 ## JSON interface
 
