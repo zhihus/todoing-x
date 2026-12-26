@@ -10,7 +10,7 @@
 |---|---|
 | Product identity | Todoing is a standalone product and must remain usable without Manifest. |
 | Implementation | Todoing is being rewritten/maintained in Rust. |
-| Responsibility boundary | Todoing manages tasks only. It does not implement Manifest orchestration, OpenSpec policy, Git workflow, or harness configuration. |
+| Responsibility boundary | Todoing manages project-local tasks, calendar events, schedules, recurrence and reminders (approved 2026-11-29). It does not implement Manifest orchestration, OpenSpec policy, Git workflow, or harness configuration. |
 | Integration | Manifest is an external consumer. It uses Todoing's public CLI/JSON interface and owns integration policy and cross-component checks. |
 | Project scope | Each project has its own task store. No central multi-project task database in the MVP. |
 | Statuses | User-configurable; Manifest may provide a recommended configuration but does not impose or automatically synchronize it. |
@@ -19,7 +19,7 @@
 | History | Full append-only operation history; entries are immutable. |
 | Versions | Every successful save creates a version; an approved baseline version is identifiable; versions can be compared. |
 | Atomicity | Task mutation, history, version, and associated state updates form one atomic logical operation. |
-| Locking | Exclusive database-backed task lock for the full work session. Default lease 300s, heartbeat 60s, recovery grace 60s; SHA-256 token hash, fencing generation, rollback-journal EXCLUSIVE acquisition barrier; non-owner reads are blocked and locked tasks are omitted from lists. |
+| Locking | Exclusive database-backed task lock for the full work session. Default lease 300s, heartbeat 60s, recovery grace 60s; SHA-256 token hash, fencing generation, rollback-journal EXCLUSIVE acquisition barrier; locks gate writes only — reads are never blocked or filtered, locked tasks are returned in lists, and writes require the current owner's credential (CLI `TODOING_LOCK_TOKEN`; JSON API top-level `lock_token` or `TODOING_LOCK_TOKEN` for `todoing api`). |
 | Deletion | Physical task deletion is not supported; IDs are stable and never reused. |
 | Archive | Archiving is separate from status and completion/cancellation; archive retains history and relationships; restoration is required. |
 | Events | Generic optional lifecycle events/hooks may be provided. Todoing must not contain Manifest-specific handlers or policy. |
@@ -37,7 +37,7 @@
 - Manifest checks consistency among Todoing tasks, OpenSpec artifacts, Git branches/commits, and their relationships.
 - Project identity is required at the integration boundary. The project ID is stored in database metadata and required in every Manifest-facing JSON API request; mismatches are rejected.
 - Manifest's recommended workflow statuses are Backlog, Ready, In Progress, In Review, Reviewed, and Done. Projects may localize display labels.
-- Completion and cancellation are distinct nullable task outcomes. A configured status may map to completed; explicit cancellation sets cancelled without requiring a dedicated status and accepts an optional reason. Workflow status remains independently configurable.
+- Completion and cancellation are distinct nullable task outcomes. A configured status may map to completed or cancelled; explicit cancellation sets cancelled and requires a non-empty reason (policy [policy], default on); creating a task directly in a cancelled-outcome status follows the same rule. A terminal operation also moves the task into the configured status carrying the same outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained. Workflow status remains independently configurable.
 - Todoing hooks are optional; Manifest may use them but must not depend on their presence for core correctness.
 
 ## 3. Selected technical decisions
@@ -49,7 +49,7 @@
 | Task locking | Durable lease with 300-second lease, 60-second heartbeat, 60-second recovery grace, token hash, fencing generation, and EXCLUSIVE acquisition barrier. | Clock jumps, sleep/resume, concurrent recovery, and production read-path enforcement. |
 | Machine API | JSON API v1, one request per process, stable envelope/error codes/exit codes. | Per-operation schemas and contract tests. |
 | Actor identity | Required actor_id; CLI fallback to OS account for humans; explicit actor for agents. | Platform-specific identity lookup and length/format validation. |
-| Outcome model | Nullable completed/cancelled outcome separate from workflow status; explicit cancel/reopen operations; optional cancellation reason. | Transition, cancellation, and reopen behavior tests. |
+| Outcome model | Nullable completed/cancelled outcome separate from workflow status; explicit cancel/reopen operations; mandatory cancellation reason enforced at the repository layer ([policy] section). | Transition, cancellation, and reopen behavior tests. |
 | Migration | Staged DB import, validate before activation, preserve legacy files unchanged. No dual-write. | Windows activation/recovery tests. |
 | Backup | Todoing creates and verifies a consistent SQLite snapshot; Manifest owns destination and retention. | Concurrent snapshot test. |
 | Human-readable format | Markdown/YAML remains the legacy migration source; not the active storage format. | Optional export format is later work. |
@@ -119,3 +119,19 @@ This section records static repository inspection. It does not claim that tests 
 - The existing application test suite, release build, installation, and binary smoke test also passed on both platforms after restoring missing Clap argument type definitions used by the existing hooks commands.
 - These results validate the prototype scenarios only. The production storage layer, full lease protocol, migration, version/history implementation, and API are not yet implemented.
 - SQLite, rollback-journal mode, rusqlite bundled, TOML configuration, and JSON API v1 are selected for the MVP implementation baseline.
+
+
+## 9. Private data boundary (accepted)
+
+- The Git repository contains Todoing application source, tests, specifications, and documentation only.
+- All project task data is private and local: the complete `.todoing/` directory, including SQLite databases, project configuration, legacy files, migration reports, and snapshots.
+- `.todoing/` MUST be ignored by Git. `init` and `migrate` MUST refuse to proceed if any path under it is already tracked, and MUST verify the ignore rule before creating or activating the store.
+- Todoing does not synchronize task data to GitHub, online databases, or other projects. No hybrid/offline replication mode is provided.
+- Existing tracked private files are never automatically untracked or erased. The user must remove them from the index and assess repository history.
+
+
+## 10. Approved product-boundary expansion: scheduling and reminders
+
+The approved expansion of Todoing from task-only storage to project-local tasks, events, recurrence, alarms and delivery history is documented in `docs/architecture/time-events-recurrence-reminders.md` and the OpenSpec change `add-time-events-recurrence-reminders`. The 31 product decisions are recorded in `docs/architecture/time-events-decisions.md`. Implementation is partial: temporal fields, calendar events, recurrence/series editing, agenda/busy queries and local holiday datasets are implemented; alarm delivery, scheduler/tick, sink adapters, trusted authorization and OS ACL enforcement remain open. The OpenSpec task checklist is authoritative for implementation status.
+
+Full agent orchestration remains outside the accepted Todoing boundary. Agents use Todoing as ordinary clients. Tasks are archived rather than physically deleted; recurrence edits follow explicit rules, and unresolved ambiguity requires user input without mutation. The gap analysis is in `docs/architecture/agent-autonomy-gap-analysis.md`.

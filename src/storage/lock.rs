@@ -1,14 +1,15 @@
-use super::Store;
-use super::StoreError;
+use super::{ApiIdempotencyContext, Store, StoreError};
 use crate::{
     config::ProjectConfig,
     domain::{ActorContext, TaskId},
 };
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     fmt,
+    path::Path,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -56,6 +57,21 @@ impl fmt::Debug for LockGrant {
     }
 }
 
+/// Read-only snapshot of a task lock row for read-only consumers such as
+/// `task.get` and `task.list`. The lock token and its hash are deliberately
+/// absent: reads report state only, never credentials.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LockStatus {
+    /// `active` while the lease is unexpired, `expired` once it has lapsed.
+    pub state: &'static str,
+    pub owner_id: String,
+    /// Convenience flag: the stored owner equals the requester's
+    /// deterministic local identity. Not an authentication result.
+    pub is_me: bool,
+    pub expires_at: Option<i64>,
+    pub fencing_generation: i64,
+}
+
 #[derive(Clone)]
 pub(crate) struct LockCredential {
     pub(crate) task_id: TaskId,
@@ -91,6 +107,7 @@ pub struct TaskLockService {
     store: Store,
     config: ProjectConfig,
     clock: Arc<dyn Clock>,
+    api_idempotency: Option<ApiIdempotencyContext>,
 }
 
 #[derive(Clone, Debug)]
@@ -121,37 +138,102 @@ impl TaskLockService {
             store,
             config,
             clock,
+            api_idempotency: None,
         })
     }
 
+    pub fn with_api_idempotency(mut self, context: ApiIdempotencyContext) -> Self {
+        self.api_idempotency = Some(context);
+        self
+    }
+
+    fn persist_api_response(
+        &self,
+        transaction: &Transaction<'_>,
+        response: &serde_json::Value,
+    ) -> Result<(), StoreError> {
+        if let Some(context) = &self.api_idempotency {
+            context.persist_in_transaction(transaction, response)?;
+        }
+        Ok(())
+    }
+
     /// Reconstructs a current lock grant from the bearer token supplied by the API client.
-    /// The token is compared against the persisted hash and is never stored in SQLite.
+    /// The task_locks table stores only the token hash; API idempotency may cache the grant
+    /// response in the owner-only project store so a same-request retry can replay it.
     pub fn grant_from_token(&self, task_id: TaskId, token: &str) -> Result<LockGrant, StoreError> {
         let connection = self.store.connection()?;
         let record = load_lock(&connection, task_id)?.ok_or(StoreError::StaleLock)?;
         if record.state != "active"
-            || !record.token_hash.as_deref().is_some_and(|stored| {
-                constant_time_equal(stored, &token_hash(token))
-            })
+            || !record
+                .token_hash
+                .as_deref()
+                .is_some_and(|stored| constant_time_equal(stored, &token_hash(token)))
         {
             return Err(StoreError::StaleLock);
         }
-        let expires_at = record.expires_at.ok_or_else(|| {
-            StoreError::InvalidMetadata("active lock has no expiry".into())
-        })?;
+        let expires_at = record
+            .expires_at
+            .ok_or_else(|| StoreError::InvalidMetadata("active lock has no expiry".into()))?;
         let now = self.clock.now_millis();
         if expires_at <= now {
             return Err(StoreError::LockExpired);
         }
         Ok(LockGrant {
             task_id,
-            owner_id: record.owner_id.ok_or_else(|| StoreError::InvalidMetadata("active lock has no owner".into()))?,
+            owner_id: record
+                .owner_id
+                .ok_or_else(|| StoreError::InvalidMetadata("active lock has no owner".into()))?,
             token: token.to_owned(),
             fencing_generation: record.fencing_generation,
-            acquired_at: record.acquired_at.ok_or_else(|| StoreError::InvalidMetadata("active lock has no acquisition time".into()))?,
-            heartbeat_at: record.heartbeat_at.ok_or_else(|| StoreError::InvalidMetadata("active lock has no heartbeat time".into()))?,
+            acquired_at: record.acquired_at.ok_or_else(|| {
+                StoreError::InvalidMetadata("active lock has no acquisition time".into())
+            })?,
+            heartbeat_at: record.heartbeat_at.ok_or_else(|| {
+                StoreError::InvalidMetadata("active lock has no heartbeat time".into())
+            })?,
             expires_at,
         })
+    }
+
+    /// Reports the lock row of a task for read-only consumers. Returns
+    /// `None` when the task was never locked or the row is released; an
+    /// active row is reported as `expired` once its lease has lapsed.
+    /// `requester_owner_id` is the deterministic local identity used to
+    /// fill `is_me`; the token and its hash are never exposed.
+    pub fn status(
+        &self,
+        task_id: TaskId,
+        requester_owner_id: Option<&str>,
+    ) -> Result<Option<LockStatus>, StoreError> {
+        let connection = self.store.connection()?;
+        let Some(record) = load_lock(&connection, task_id)? else {
+            return Ok(None);
+        };
+        if record.state == "released" {
+            return Ok(None);
+        }
+        if record.state != "active" {
+            return Err(StoreError::InvalidMetadata(
+                "unknown task lock state".into(),
+            ));
+        }
+        let now = self.clock.now_millis();
+        let owner_id = record
+            .owner_id
+            .clone()
+            .ok_or_else(|| StoreError::InvalidMetadata("active lock has no owner".into()))?;
+        Ok(Some(LockStatus {
+            state: if record.expires_at.is_some_and(|expiry| expiry <= now) {
+                "expired"
+            } else {
+                "active"
+            },
+            is_me: requester_owner_id.is_some_and(|requester| owner_id == requester),
+            owner_id,
+            expires_at: record.expires_at,
+            fencing_generation: record.fencing_generation,
+        }))
     }
 
     pub fn acquire(
@@ -172,8 +254,7 @@ impl TaskLockService {
         }
 
         let mut connection = self.store.connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let task_exists: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id = ?1)",
             params![task_id.get()],
@@ -211,11 +292,10 @@ impl TaskLockService {
         let existing = load_lock(&transaction, task_id)?;
         let generation = match existing {
             None => 1,
-            Some(record) if record.state == "released" => {
-                record.fencing_generation.checked_add(1).ok_or_else(|| {
-                    StoreError::InvalidMetadata("fencing_generation overflow".into())
-                })?
-            }
+            Some(record) if record.state == "released" => record
+                .fencing_generation
+                .checked_add(1)
+                .ok_or_else(|| StoreError::InvalidMetadata("fencing_generation overflow".into()))?,
             Some(_) => {
                 drop(transaction);
                 return self.reject(
@@ -265,9 +345,7 @@ impl TaskLockService {
             generation,
             None,
         )?;
-        transaction.commit()?;
-
-        Ok(LockGrant {
+        let grant = LockGrant {
             task_id,
             owner_id: owner_id.to_owned(),
             token,
@@ -275,7 +353,18 @@ impl TaskLockService {
             acquired_at: now,
             heartbeat_at: now,
             expires_at,
-        })
+        };
+        let response = serde_json::json!({
+            "owner_id": grant.owner_id,
+            "lock_token": grant.token,
+            "fencing_generation": grant.fencing_generation,
+            "acquired_at": grant.acquired_at,
+            "heartbeat_at": grant.heartbeat_at,
+            "expires_at": grant.expires_at
+        });
+        self.persist_api_response(&transaction, &response)?;
+        transaction.commit()?;
+        Ok(grant)
     }
 
     pub fn heartbeat(
@@ -284,8 +373,7 @@ impl TaskLockService {
         actor: &ActorContext,
     ) -> Result<LockGrant, StoreError> {
         let mut connection = self.store.connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let record = match load_lock(&transaction, grant.task_id)? {
             Some(record) => record,
             None => {
@@ -315,7 +403,12 @@ impl TaskLockService {
         transaction.execute(
             "UPDATE task_locks SET heartbeat_at = ?1, expires_at = ?2
              WHERE task_id = ?3 AND state = 'active' AND fencing_generation = ?4",
-            params![now, expires_at, grant.task_id.get(), grant.fencing_generation],
+            params![
+                now,
+                expires_at,
+                grant.task_id.get(),
+                grant.fencing_generation
+            ],
         )?;
         insert_lock_history(
             &transaction,
@@ -326,9 +419,7 @@ impl TaskLockService {
             grant.fencing_generation,
             None,
         )?;
-        transaction.commit()?;
-
-        Ok(LockGrant {
+        let renewed = LockGrant {
             task_id: grant.task_id,
             owner_id: grant.owner_id.clone(),
             token: grant.token.clone(),
@@ -336,17 +427,19 @@ impl TaskLockService {
             acquired_at: grant.acquired_at,
             heartbeat_at: now,
             expires_at,
-        })
+        };
+        let response = serde_json::json!({
+            "heartbeat_at": renewed.heartbeat_at,
+            "expires_at": renewed.expires_at
+        });
+        self.persist_api_response(&transaction, &response)?;
+        transaction.commit()?;
+        Ok(renewed)
     }
 
-    pub fn release(
-        &self,
-        grant: &LockGrant,
-        actor: &ActorContext,
-    ) -> Result<(), StoreError> {
+    pub fn release(&self, grant: &LockGrant, actor: &ActorContext) -> Result<(), StoreError> {
         let mut connection = self.store.connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let record = match load_lock(&transaction, grant.task_id)? {
             Some(record) => record,
             None => {
@@ -362,13 +455,7 @@ impl TaskLockService {
         };
         if let Err(error) = validate_grant(&record, grant, self.clock.now_millis()) {
             drop(transaction);
-            return self.reject_grant(
-                grant,
-                actor,
-                "task.lock.release",
-                error_code(&error),
-                error,
-            );
+            return self.reject_grant(grant, actor, "task.lock.release", error_code(&error), error);
         }
 
         let now = self.clock.now_millis();
@@ -387,6 +474,13 @@ impl TaskLockService {
             now,
             grant.fencing_generation,
             None,
+        )?;
+        self.persist_api_response(
+            &transaction,
+            &serde_json::json!({
+                "released": true,
+                "fencing_generation": grant.fencing_generation
+            }),
         )?;
         transaction.commit()?;
         Ok(())
@@ -410,8 +504,7 @@ impl TaskLockService {
         }
 
         let mut connection = self.store.connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let record = match load_lock(&transaction, task_id)? {
             Some(record) => record,
             None => {
@@ -439,9 +532,9 @@ impl TaskLockService {
         }
 
         let now = self.clock.now_millis();
-        let expires_at = record.expires_at.ok_or_else(|| {
-            StoreError::InvalidMetadata("active lock has no expiry".into())
-        })?;
+        let expires_at = record
+            .expires_at
+            .ok_or_else(|| StoreError::InvalidMetadata("active lock has no expiry".into()))?;
         if now < expires_at {
             drop(transaction);
             return self.reject(
@@ -466,9 +559,10 @@ impl TaskLockService {
             );
         }
 
-        let generation = record.fencing_generation.checked_add(1).ok_or_else(|| {
-            StoreError::InvalidMetadata("fencing_generation overflow".into())
-        })?;
+        let generation = record
+            .fencing_generation
+            .checked_add(1)
+            .ok_or_else(|| StoreError::InvalidMetadata("fencing_generation overflow".into()))?;
         let token = generate_token()?;
         let token_hash = token_hash(&token);
         let new_expiry = self.expiry_from(now)?;
@@ -497,9 +591,7 @@ impl TaskLockService {
             generation,
             None,
         )?;
-        transaction.commit()?;
-
-        Ok(LockGrant {
+        let grant = LockGrant {
             task_id,
             owner_id: new_owner_id.to_owned(),
             token,
@@ -507,13 +599,25 @@ impl TaskLockService {
             acquired_at: now,
             heartbeat_at: now,
             expires_at: new_expiry,
-        })
+        };
+        let response = serde_json::json!({
+            "owner_id": grant.owner_id,
+            "lock_token": grant.token,
+            "fencing_generation": grant.fencing_generation,
+            "acquired_at": grant.acquired_at,
+            "heartbeat_at": grant.heartbeat_at,
+            "expires_at": grant.expires_at
+        });
+        self.persist_api_response(&transaction, &response)?;
+        transaction.commit()?;
+        Ok(grant)
     }
 
     fn expiry_from(&self, now: i64) -> Result<i64, StoreError> {
         let lease_ms = seconds_to_millis(self.config.locking.lease_seconds)?;
-        now.checked_add(lease_ms)
-            .ok_or_else(|| StoreError::InvalidConfig("lock expiry overflows epoch milliseconds".into()))
+        now.checked_add(lease_ms).ok_or_else(|| {
+            StoreError::InvalidConfig("lock expiry overflows epoch milliseconds".into())
+        })
     }
 
     fn reject<T>(
@@ -540,7 +644,8 @@ impl TaskLockService {
         let details = serde_json::json!({
             "owner_id": grant.owner_id,
             "fencing_generation": grant.fencing_generation
-        }).to_string();
+        })
+        .to_string();
         self.reject(
             Some(grant.task_id),
             actor,
@@ -552,10 +657,38 @@ impl TaskLockService {
     }
 }
 
+/// Deterministic per-machine lock owner identity shared by the CLI and the
+/// JSON API: the same OS user working in the same project root always
+/// derives the same owner id, so a lock acquired by one surface is
+/// recognised as held by the other. The digest input is domain-separated
+/// (prefix, OS user, canonicalized project root); when canonicalization
+/// fails the root path is used as given. An optional `TODOING_SESSION_ID`
+/// selects the client session: unset, empty, or whitespace-only keeps the
+/// legacy no-session digest byte-identical; a trimmed non-empty value is
+/// appended as an extra domain-separated component so distinct sessions
+/// derive distinct owner ids on both surfaces alike.
+pub fn owner_id_for_root(root: &Path) -> String {
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_else(|_| "user".to_owned());
+    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut digest_input = format!("todoing-lock-owner\0{user}\0{}", canonical_root.display());
+    if let Ok(session) = std::env::var("TODOING_SESSION_ID") {
+        let session = session.trim();
+        if !session.is_empty() {
+            digest_input.push('\0');
+            digest_input.push_str(session);
+        }
+    }
+    let digest = Sha256::digest(digest_input.as_bytes());
+    format!("session-{}", hex::encode(&digest[..16]))
+}
+
 pub(crate) fn check_lock_access(
     connection: &Connection,
     task_id: TaskId,
     credential: Option<&LockCredential>,
+    requester_owner_id: Option<&str>,
     now_millis: i64,
 ) -> Result<Option<i64>, StoreError> {
     let credential = credential.filter(|value| value.task_id == task_id);
@@ -577,7 +710,18 @@ pub(crate) fn check_lock_access(
         }
         "active" => {
             let Some(credential) = credential else {
-                return Err(StoreError::TaskLocked);
+                // The lock may be held by this very client and only the
+                // credential is missing; say so instead of blaming another
+                // client when the deterministic requester identity matches.
+                return Err(
+                    if requester_owner_id
+                        .is_some_and(|requester| record.owner_id.as_deref() == Some(requester))
+                    {
+                        StoreError::LockCredentialRequired
+                    } else {
+                        StoreError::TaskLocked
+                    },
+                );
             };
             let owner_matches = record.owner_id.as_deref() == Some(credential.owner_id.as_str());
             let generation_matches = record.fencing_generation == credential.fencing_generation;
@@ -593,14 +737,20 @@ pub(crate) fn check_lock_access(
             }
             Ok(Some(record.fencing_generation))
         }
-        _ => Err(StoreError::InvalidMetadata("unknown task lock state".into())),
+        _ => Err(StoreError::InvalidMetadata(
+            "unknown task lock state".into(),
+        )),
     }
 }
 
-fn load_lock(
-    connection: &Connection,
-    task_id: TaskId,
-) -> Result<Option<LockRecord>, StoreError> {
+/// Reports whether the task carries an active lock row, ignoring credentials
+/// and expiry. Locks protect writes; reads use this only to flag locked
+/// dependencies without hiding their fields.
+pub(crate) fn is_task_locked(connection: &Connection, task_id: TaskId) -> Result<bool, StoreError> {
+    Ok(load_lock(connection, task_id)?.is_some_and(|record| record.state == "active"))
+}
+
+fn load_lock(connection: &Connection, task_id: TaskId) -> Result<Option<LockRecord>, StoreError> {
     connection
         .query_row(
             "SELECT state, owner_id, token_hash, acquired_at, heartbeat_at, expires_at, fencing_generation
@@ -678,22 +828,23 @@ fn record_rejected(
     requested_json: Option<&str>,
 ) -> Result<(), StoreError> {
     let mut connection = store.connection()?;
-    let transaction =
-        connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    transaction.execute(
-        "INSERT INTO operation_history(
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction
+        .execute(
+            "INSERT INTO operation_history(
             task_id, actor_id, occurred_at, operation, requested_json,
             outcome, error_code
          ) VALUES (?1, ?2, ?3, ?4, ?5, 'rejected', ?6)",
-        params![
-            task_id.map(TaskId::get),
-            actor.actor_id().as_str(),
-            timestamp(SystemClock.now_millis()),
-            operation,
-            requested_json,
-            code
-        ],
-    ).map_err(|error| StoreError::HistoryRecordFailed(error.to_string()))?;
+            params![
+                task_id.map(TaskId::get),
+                actor.actor_id().as_str(),
+                timestamp(SystemClock.now_millis()),
+                operation,
+                requested_json,
+                code
+            ],
+        )
+        .map_err(|error| StoreError::HistoryRecordFailed(error.to_string()))?;
     transaction
         .commit()
         .map_err(|error| StoreError::HistoryRecordFailed(error.to_string()))

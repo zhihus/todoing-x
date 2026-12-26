@@ -1,6 +1,6 @@
-use crate::domain::TaskOutcome;
+use crate::domain::{StatusId, TaskOutcome};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
 #[cfg(test)]
@@ -12,6 +12,14 @@ fn default_enabled() -> bool {
     true
 }
 
+fn default_require_cancel_reason() -> bool {
+    true
+}
+
+fn default_max_cancel_reason_len() -> usize {
+    2000
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectConfig {
@@ -19,8 +27,12 @@ pub struct ProjectConfig {
     #[serde(default)]
     pub locking: LockConfig,
     pub statuses: Vec<StatusDefinition>,
+    /// Deprecated: parsed and serialized unchanged for compatibility, but
+    /// ignored for movement decisions and no longer validated.
     #[serde(default)]
     pub transitions: Vec<StatusTransition>,
+    #[serde(default)]
+    pub policy: PolicyConfig,
 }
 
 impl Default for ProjectConfig {
@@ -37,14 +49,15 @@ impl Default for ProjectConfig {
                 StatusTransition::new("todo", "in_progress"),
                 StatusTransition::new("in_progress", "done"),
             ],
+            policy: PolicyConfig::default(),
         }
     }
 }
 
 impl ProjectConfig {
     pub fn from_toml(source: &str) -> Result<Self, ConfigError> {
-        let config: Self = toml::from_str(source)
-            .map_err(|error| ConfigError::Parse(error.to_string()))?;
+        let config: Self =
+            toml::from_str(source).map_err(|error| ConfigError::Parse(error.to_string()))?;
         config.validate()?;
         Ok(config)
     }
@@ -63,10 +76,15 @@ impl ProjectConfig {
             return Err(ConfigError::NoStatuses);
         }
 
+        if self.policy.max_cancel_reason_len == 0 {
+            return Err(ConfigError::InvalidPolicySettings(
+                "policy.max_cancel_reason_len must be greater than zero".into(),
+            ));
+        }
+
         if self.locking.lease_seconds < 60
             || self.locking.heartbeat_seconds == 0
-            || (self.locking.heartbeat_seconds as u128) * 3
-                >= self.locking.lease_seconds as u128
+            || (self.locking.heartbeat_seconds as u128) * 3 >= self.locking.lease_seconds as u128
         {
             return Err(ConfigError::InvalidLockSettings(
                 "lease must be at least 60 seconds and heartbeat must be positive and less than one third of the lease".into(),
@@ -75,7 +93,7 @@ impl ProjectConfig {
 
         let mut statuses = HashMap::new();
         for status in &self.statuses {
-            if crate::domain::StatusId::new(status.id.clone()).is_err() {
+            if StatusId::new(status.id.clone()).is_err() {
                 return Err(ConfigError::InvalidStatusId(status.id.clone()));
             }
             if status.label.trim().is_empty() {
@@ -90,43 +108,9 @@ impl ProjectConfig {
             return Err(ConfigError::NoEnabledStatuses);
         }
 
-        let mut transitions = HashSet::new();
-        for transition in &self.transitions {
-            if !statuses.contains_key(transition.from.as_str()) {
-                return Err(ConfigError::UnknownTransitionEndpoint {
-                    from: transition.from.clone(),
-                    to: transition.to.clone(),
-                });
-            }
-            let Some(target) = statuses.get(transition.to.as_str()) else {
-                return Err(ConfigError::UnknownTransitionEndpoint {
-                    from: transition.from.clone(),
-                    to: transition.to.clone(),
-                });
-            };
-            if !target.enabled {
-                return Err(ConfigError::DisabledTransitionTarget(target.id.clone()));
-            }
-            if transition.from == transition.to {
-                return Err(ConfigError::SelfTransition(transition.from.clone()));
-            }
-            if !transitions.insert((transition.from.as_str(), transition.to.as_str())) {
-                return Err(ConfigError::DuplicateTransition {
-                    from: transition.from.clone(),
-                    to: transition.to.clone(),
-                });
-            }
-        }
-
+        // The deprecated [[transitions]] key is deliberately not validated:
+        // stale entries must never block loading (D2).
         Ok(())
-    }
-
-    pub fn is_transition_allowed(&self, from: &str, to: &str) -> bool {
-        self.statuses.iter().any(|status| status.id == from)
-            && self.statuses.iter().any(|status| status.id == to && status.enabled)
-            && self.transitions.iter().any(|transition| {
-                transition.from == from && transition.to == to
-            })
     }
 
     pub fn outcome_for_status(&self, status_id: &str) -> Option<TaskOutcome> {
@@ -138,6 +122,158 @@ impl ProjectConfig {
 
     pub fn first_enabled_status(&self) -> Option<&StatusDefinition> {
         self.statuses.iter().find(|status| status.enabled)
+    }
+
+    /// Ids of every enabled status in configuration order.
+    pub fn enabled_status_ids(&self) -> Vec<&str> {
+        self.statuses
+            .iter()
+            .filter(|status| status.enabled)
+            .map(|status| status.id.as_str())
+            .collect()
+    }
+
+    /// Position of `status_id` in the declared board order. Disabled entries
+    /// keep their position; ids missing from the configuration yield `None`.
+    pub fn status_position(&self, status_id: &StatusId) -> Option<usize> {
+        self.statuses
+            .iter()
+            .position(|status| status.id == status_id.as_str())
+    }
+
+    /// First enabled status carrying `outcome`, in declaration order.
+    pub fn first_enabled_status_with_outcome(&self, outcome: TaskOutcome) -> Option<StatusId> {
+        self.first_enabled_status_satisfying(|status| status.outcome == Some(outcome))
+    }
+
+    /// First enabled status without an outcome, in declaration order.
+    pub fn first_enabled_status_without_outcome(&self) -> Option<StatusId> {
+        self.first_enabled_status_satisfying(|status| status.outcome.is_none())
+    }
+
+    fn first_enabled_status_satisfying(
+        &self,
+        predicate: impl Fn(&StatusDefinition) -> bool,
+    ) -> Option<StatusId> {
+        self.statuses
+            .iter()
+            .filter(|status| status.enabled && predicate(status))
+            .find_map(|status| StatusId::new(status.id.clone()).ok())
+    }
+
+    /// D6 machine-readable status guidance. Shared by `todoing config --json`
+    /// and the API `store.info` payload through [`ProjectConfig::to_json`].
+    pub fn status_hint(&self) -> serde_json::Value {
+        let statuses: Vec<serde_json::Value> = self
+            .statuses
+            .iter()
+            .map(|status| {
+                serde_json::json!({
+                    "id": status.id,
+                    "label": status.label,
+                    "outcome": status.outcome,
+                    "enabled": status.enabled,
+                })
+            })
+            .collect();
+        let complete = self
+            .first_enabled_status_with_outcome(TaskOutcome::Completed)
+            .map(|id| id.as_str().to_owned());
+        let cancel = self
+            .first_enabled_status_with_outcome(TaskOutcome::Cancelled)
+            .map(|id| id.as_str().to_owned());
+        let reopen = self.first_enabled_status_without_outcome();
+        let reopen = reopen.map(|id| id.as_str().to_owned());
+
+        let complete_clause = match &complete {
+            Some(id) => format!("todoing complete <ID> closes a task in {id}"),
+            None => "todoing complete is unavailable: add an enabled [[statuses]] entry with outcome = \"completed\" to .todoing/config.toml".to_owned(),
+        };
+        let cancel_clause = match &cancel {
+            Some(id) => format!("todoing cancel <ID> --reason \"...\" cancels it in {id}"),
+            None => "todoing cancel is unavailable: add an enabled [[statuses]] entry with outcome = \"cancelled\" to .todoing/config.toml".to_owned(),
+        };
+        let reopen_clause = match &reopen {
+            Some(id) => format!("todoing reopen <ID> --reason \"...\" returns it to {id}"),
+            None => "todoing reopen is unavailable: add an enabled [[statuses]] entry without an outcome to .todoing/config.toml".to_owned(),
+        };
+
+        serde_json::json!({
+            "statuses": statuses,
+            "synonyms": {
+                "complete": complete,
+                "cancel": cancel,
+                "reopen": reopen,
+            },
+            "next": format!("{complete_clause}; {cancel_clause}; {reopen_clause}."),
+        })
+    }
+
+    /// Plain-language status-hint lines printed after the TOML by the human
+    /// `todoing config` output; they mirror [`ProjectConfig::status_hint`].
+    pub fn status_hint_lines(&self) -> Vec<String> {
+        let mut lines = vec!["Board order:".to_owned()];
+        for status in &self.statuses {
+            let mut entry = format!("  {} ({})", status.id, status.label);
+            if let Some(outcome) = status.outcome {
+                entry.push_str(&format!(", {outcome}"));
+            }
+            if !status.enabled {
+                entry.push_str(", disabled");
+            }
+            lines.push(entry);
+        }
+        for (name, outcome) in [
+            ("complete", TaskOutcome::Completed),
+            ("cancel", TaskOutcome::Cancelled),
+        ] {
+            match self.first_enabled_status_with_outcome(outcome) {
+                Some(id) => lines.push(format!("{name} -> {}", id.as_str())),
+                None => lines.push(format!(
+                    "{name} is unavailable: add an enabled [[statuses]] entry with outcome = \"{outcome}\" to use todoing {name}"
+                )),
+            }
+        }
+        match self.first_enabled_status_without_outcome() {
+            Some(id) => lines.push(format!("reopen -> {}", id.as_str())),
+            None => lines.push(
+                "reopen is unavailable: add an enabled [[statuses]] entry without an outcome to use todoing reopen"
+                    .to_owned(),
+            ),
+        }
+        lines
+    }
+
+    /// The single shared serialization of the config for JSON surfaces:
+    /// `todoing config --json` `data` and the API `store.info` `config` are
+    /// produced here so they can never drift.
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut value =
+            serde_json::to_value(self).expect("project config always serializes to JSON");
+        value
+            .as_object_mut()
+            .expect("project config serializes to an object")
+            .insert("status_hint".to_owned(), self.status_hint());
+        value
+    }
+}
+
+/// Cancellation policy enforced by the task repository for every entry point.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyConfig {
+    #[serde(default = "default_require_cancel_reason")]
+    pub require_cancel_reason: bool,
+    #[serde(default = "default_max_cancel_reason_len")]
+    pub max_cancel_reason_len: usize,
+}
+
+impl Default for PolicyConfig {
+    fn default() -> Self {
+        Self {
+            require_cancel_reason: default_require_cancel_reason(),
+            max_cancel_reason_len: default_max_cancel_reason_len(),
+        }
     }
 }
 
@@ -162,9 +298,15 @@ impl Default for LockConfig {
     }
 }
 
-fn default_lease_seconds() -> u64 { 300 }
-fn default_heartbeat_seconds() -> u64 { 60 }
-fn default_recovery_grace_seconds() -> u64 { 60 }
+fn default_lease_seconds() -> u64 {
+    300
+}
+fn default_heartbeat_seconds() -> u64 {
+    60
+}
+fn default_recovery_grace_seconds() -> u64 {
+    60
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -227,29 +369,31 @@ pub enum ConfigError {
     DuplicateStatusId(String),
     InvalidStatusId(String),
     EmptyStatusLabel(String),
-    UnknownTransitionEndpoint { from: String, to: String },
-    DisabledTransitionTarget(String),
-    SelfTransition(String),
-    DuplicateTransition { from: String, to: String },
     InvalidLockSettings(String),
+    InvalidPolicySettings(String),
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Parse(message) => write!(formatter, "Invalid TOML configuration: {message}"),
-            Self::Serialize(message) => write!(formatter, "Cannot serialize configuration: {message}"),
-            Self::UnsupportedFormatVersion(version) => write!(formatter, "Unsupported config format version: {version}"),
+            Self::Serialize(message) => {
+                write!(formatter, "Cannot serialize configuration: {message}")
+            }
+            Self::UnsupportedFormatVersion(version) => {
+                write!(formatter, "Unsupported config format version: {version}")
+            }
             Self::NoStatuses => formatter.write_str("At least one status must be configured"),
             Self::NoEnabledStatuses => formatter.write_str("At least one status must be enabled"),
             Self::DuplicateStatusId(id) => write!(formatter, "Duplicate status ID: {id}"),
             Self::InvalidStatusId(id) => write!(formatter, "Invalid status ID: {id}"),
             Self::EmptyStatusLabel(id) => write!(formatter, "Status label cannot be empty: {id}"),
-            Self::UnknownTransitionEndpoint { from, to } => write!(formatter, "Unknown transition endpoint: {from} -> {to}"),
-            Self::DisabledTransitionTarget(id) => write!(formatter, "Transition target is disabled: {id}"),
-            Self::SelfTransition(id) => write!(formatter, "Self-transitions are not allowed: {id}"),
-            Self::DuplicateTransition { from, to } => write!(formatter, "Duplicate transition: {from} -> {to}"),
-            Self::InvalidLockSettings(message) => write!(formatter, "Invalid lock settings: {message}"),
+            Self::InvalidLockSettings(message) => {
+                write!(formatter, "Invalid lock settings: {message}")
+            }
+            Self::InvalidPolicySettings(message) => {
+                write!(formatter, "Invalid policy settings: {message}")
+            }
         }
     }
 }

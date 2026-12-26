@@ -101,7 +101,7 @@ This is an example configuration, not a mandatory Todoing workflow. A project ma
 - Status IDs MUST NOT be silently renamed or reused for a different meaning.
 - enabled defaults to true.
 - outcome is omitted for ordinary workflow states; supported values are completed and cancelled.
-- A status with an outcome sets that outcome when a task enters the status. This is useful for completion statuses such as Done; a cancelled outcome can also be set by the explicit cancellation operation without changing the workflow status.
+- A status with an outcome sets that outcome when a task enters the status. This is useful for completion statuses such as Done. A cancelled outcome can only be reached with a non-empty reason: via the explicit cancellation operation or via a transition to a cancelled status, enforced by the [policy] section (require_cancel_reason, default true; max_cancel_reason_len, default 2000).
 - A task with a non-null outcome cannot undergo a normal status transition until explicitly reopened.
 - Transition endpoints MUST refer to configured statuses.
 - A disabled status cannot be a transition target. A task already in a disabled status remains readable and may transition out if that transition is explicitly configured.
@@ -139,7 +139,7 @@ Use SQLite INTEGER PRIMARY KEY AUTOINCREMENT for new IDs. Imported legacy IDs ar
 
 ### Task outcome
 
-Workflow status is configurable; outcome is semantic. A task can be in any configured status, while outcome records whether it ended as completed or cancelled. The outcome is set from the target status configuration when a task enters a mapped status. An explicit task.cancel operation sets cancelled without changing the workflow status and accepts an optional reason. task.complete sets completed without changing the workflow status. task.reopen clears the outcome. If the current status itself maps to an outcome, reopen requires a target_status_id that is enabled, has no terminal outcome, and is reachable through a configured transition. If the current status has no outcome mapping, target_status_id may be omitted and the status is retained. Repeated completion/cancellation or status changes on a terminal task are rejected until reopen. The operation history preserves every previous outcome and cancellation reason.
+Workflow status is configurable; outcome is semantic. A task can be in any configured status, while outcome records whether it ended as completed or cancelled. The outcome is set from the target status configuration when a task enters a mapped status. An explicit task.cancel operation sets cancelled, requires a non-empty reason (policy [policy] require_cancel_reason, default true; the reason length limit is policy.max_cancel_reason_len, default 2000), and moves the task into the configured status mapped to the cancelled outcome when such a status is enabled and reachable through a configured transition; otherwise the workflow status is retained. task.complete behaves symmetrically for the completed outcome. task.reopen clears the outcome. If the current status itself maps to an outcome, reopen requires a target_status_id that is enabled, has no terminal outcome, and is reachable through a configured transition. If the current status has no outcome mapping, target_status_id may be omitted and the status is retained. Repeated completion/cancellation or status changes on a terminal task are rejected until reopen. The operation history preserves every previous outcome and cancellation reason.
 
 ### Dependencies
 
@@ -218,9 +218,7 @@ No partial task/version/history state may be visible.
 
 ### Read operation
 
-Use one read transaction. Check lock ownership and retrieve task data within the same transaction. A non-owner cannot read the task, versions, history, labels, commit references, or task-specific metadata while its lock is active.
-
-List/search operations MUST omit all locked tasks; they must not return locked task IDs or fields. The lock owner reads its task through a direct get with a valid token. A non-owner direct read by ID returns task_locked without task content.
+Use one read transaction. Reads hold no lock invariant: task data, versions, history, labels, commit references, dependencies, external references, and Review history are returned regardless of any active lock, and list/search operations return locked tasks with their IDs and fields. A lock credential supplied to a read is ignored and cannot produce a lock error.
 
 ### Lock acquisition
 
@@ -256,7 +254,8 @@ The lock record uses UTC epoch milliseconds for acquisition, heartbeat, and expi
 - A 256-bit cryptographically random token is returned once on acquisition.
 - Only a SHA-256 hash of the token is stored.
 - The raw token MUST NOT appear in command-line arguments, logs, or task/history data.
-- CLI clients pass it through TODOING_LOCK_TOKEN; JSON API clients include it in the request body.
+- Credential channels for writes: CLI clients pass it through TODOING_LOCK_TOKEN; `todoing api` clients supply the top-level `lock_token` envelope field or rely on TODOING_LOCK_TOKEN, with the explicit envelope field winning. The embedded UI server never reads the environment. `task.lock.acquire`, `task.lock.recover`, `store.init`, and `store.migrate` reject an explicit envelope `lock_token` and ignore the environment fallback.
+- The lock owner id is deterministic per OS user and canonical project root and identical in the CLI and the JSON API, so a lock acquired on one surface is recognised as self-held on the other. The owner id is not a secret; the token remains the credential.
 - The fencing generation increments on every new acquisition after expiry/recovery.
 
 ### Operations
@@ -267,7 +266,7 @@ The lock record uses UTC epoch milliseconds for acquisition, heartbeat, and expi
 - recover: succeeds only after lease expiry plus recovery grace; atomically replaces owner, increments fencing generation, and records recovery.
 - No automatic takeover and no force-unlock command in the MVP.
 
-Every read and mutation path must enforce the lock. There is no bypass for human CLI commands. The lock owner can read and mutate its task; other clients cannot read task content. The list command hides tasks locked by another client.
+Every mutation path must enforce the lock; there is no bypass for human CLI commands. Reads are never gated: any client can read a locked task and its related data, and lists include locked tasks. When the write reaches a task whose active lock is held by this same client but the credential is missing, the refusal uses the stable code `task_locked` with a message naming TODOING_LOCK_TOKEN (CLI) and the top-level `lock_token` field (JSON API); a different client gets "Task is locked by another client".
 
 ## 8. Actor identity
 
@@ -307,7 +306,7 @@ The API is a one-request-per-process interface. The todoing api command reads on
 - actor_id is required.
 - operation is a stable operation identifier.
 - args is operation-specific and validated strictly.
-- lock_token is supplied only for operations on a locked task.
+- lock_token is supplied only for writes on a locked task; reads ignore it. The `todoing api` stdin transport may take it from TODOING_LOCK_TOKEN instead, with the envelope field winning; a lock_token inside `args` is rejected.
 
 ### Success response
 
@@ -338,18 +337,13 @@ The API is a one-request-per-process interface. The todoing api command reads on
 
 Errors are JSON responses on stdout. Human diagnostics, if any, go to stderr. No non-JSON text may be mixed into API stdout.
 
-### Initial operation namespace
+### Operation namespace
 
-- store.info, store.verify, store.migrate, store.snapshot
-- task.create, task.list, task.get, task.update, task.status.set, task.complete, task.cancel, task.reopen
-- task.label.add, task.label.remove
-- task.commit.add
-- task.dependency.add, task.dependency.remove, task.dependency.list
-- task.history.list
-- task.version.list, task.version.get, task.version.compare, task.version.approve
-- task.lock.acquire, task.lock.heartbeat, task.lock.release, task.lock.recover
+The complete list of operations is normative in the `operation` enum of docs/api/v1/request.schema.json; src/api.rs implements the same set. Operation arguments, results, lock semantics, and no-op behavior are specified in docs/api/v1/operations.md.
 
-The request and response envelopes are specified in docs/api/v1/request.schema.json and docs/api/v1/response.schema.json. Operation arguments, results, lock semantics, and no-op behavior are specified in docs/api/v1/operations.md. Per-operation JSON Schema definitions are added before their handlers are implemented. Unknown operations and unsupported envelope fields are rejected, not silently ignored.
+The request and response schemas describe the envelope only. In the request schema, `args` is represented as an object; the per-operation argument and result structures are defined in docs/api/v1/operations.md, not as separate JSON Schema documents. The implementation validates the argument structure strictly and rejects unknown fields and invalid types. Per-operation JSON Schema files do not exist.
+
+Unknown operations and unsupported envelope fields are rejected, not silently ignored.
 
 ### Error codes
 
@@ -361,10 +355,13 @@ The request and response envelopes are specified in docs/api/v1/request.schema.j
 | config_invalid | Status configuration is invalid. |
 | task_not_found | Task ID does not exist. |
 | task_terminal | Task already has a completed/cancelled outcome and must be reopened first. |
+| task_archived | Task is archived; ordinary mutations and new lock acquisition are rejected until restored. |
 | task_locked | Task is locked by another client. |
 | lock_expired | Lock lease expired. |
 | stale_lock | Owner/token/fencing generation is no longer valid. |
 | invalid_status_transition | Transition is not allowed by project config. |
+| invalid_status | Requested or defaulted status ID is missing from or disabled in the project config. |
+| cancel_reason_required | A cancelled outcome requires a non-empty cancellation reason within the configured length. |
 | dependency_not_found | Referenced dependency does not exist. |
 | dependency_cycle | Change would introduce a cycle. |
 | version_not_found | Requested version does not exist. |
@@ -374,6 +371,13 @@ The request and response envelopes are specified in docs/api/v1/request.schema.j
 | io_error | Filesystem or persistence operation failed. |
 | history_record_failed | Rejected operation could not be appended to history. |
 | internal_error | Unexpected failure; no implementation details leaked. |
+| external_ref_conflict | An active external reference reuses the same namespace/value pair with a different relation or scope. |
+| external_ref_not_found | External reference ID does not exist. |
+| review_id_conflict | A Review reuses an existing review_id with a different payload. |
+| review_version_not_found | The reviewed task version does not exist. |
+| store_already_initialized | A store already exists; re-initialization is rejected. |
+| migration_required | The project has legacy data that must be migrated before initialization. |
+| snapshot_checksum_mismatch | Snapshot digest does not match the expected SHA-256 checksum. |
 
 ### Process exit codes
 
@@ -381,10 +385,10 @@ The request and response envelopes are specified in docs/api/v1/request.schema.j
 |---:|---|
 | 0 | Request succeeded. |
 | 2 | Invalid CLI usage, JSON, configuration, or request. |
-| 3 | Requested task/version/dependency not found. |
+| 3 | Requested task, version, dependency, or external reference not found. |
 | 4 | Domain or concurrency conflict (lock, stale owner, invalid transition, dependency cycle). |
 | 5 | Storage, integrity, or filesystem failure. |
-| 6 | Migration failure/conflict. |
+| 6 | Migration or initialization failure/conflict. |
 | 70 | Unexpected internal error. |
 
 A JSON API error response is still emitted on stdout for non-zero exit codes.
@@ -410,7 +414,7 @@ On any failure before activation, the staging database is not made active and th
 
 ## 11. Backup snapshot
 
-Todoing exposes store.snapshot using SQLite's Online Backup API through rusqlite's backup support. It creates a consistent standalone database snapshot and is rejected while any task lock is active, preventing backup from bypassing task read exclusion. It does not choose destination, retention, or remote replication; those remain Manifest/project responsibilities.
+Todoing exposes store.snapshot using SQLite's Online Backup API through rusqlite's backup support. It creates a consistent standalone database snapshot and is rejected while any task lock is active. It does not choose destination, retention, or remote replication; those remain Manifest/project responsibilities.
 
 A snapshot is reported successful only after the destination database is reopened and passes integrity verification. Raw copying of a live database file is prohibited as a supported backup method.
 
@@ -419,7 +423,7 @@ A snapshot is reported successful only after the destination database is reopene
 Keep existing human commands where the semantics still make sense:
 - add, ls, see, body, append, status, label, commit.
 
-Add explicit complete, cancel, and reopen operations. Cancellation reason is optional; it is stored in the operation-history event.
+Add explicit complete, cancel, and reopen operations. Cancellation reason is required (non-empty); it is stored in the operation-history event.
 
 Add:
 - depends, history, version, lock, config, migrate, verify, snapshot, and api.
@@ -456,3 +460,12 @@ No async runtime, HTTP framework, ORM, or external database service is required.
 8. Add CLI commands and JSON API v1 schemas/contract tests.
 9. Add non-destructive migration and snapshot backup.
 10. Verify cross-platform tests and update current-behavior specs only after implementation is actually present and tested.
+
+
+## 12. Private project data and Git boundary
+
+The `.todoing/` directory is private, project-local runtime data. It MUST be excluded from Git in every consuming project. It contains the SQLite database, user-edited `config.toml`, legacy task files and index, migration reports, and snapshots. None of these files may be committed, pushed, or replicated through the application repository.
+
+Before `init` creates the directory or `migrate` reads or writes it, Todoing checks whether the project root is inside a Git worktree. If so, it refuses to continue when any `.todoing/` path is already tracked, ensures the project-root `.gitignore` contains `/.todoing/`, and verifies the ignore rule with Git. It never automatically removes tracked files from the index or rewrites history. The user must remove already-tracked private files from the index and review any published history before retrying.
+
+Git ignore rules prevent ordinary accidental staging; they are not a security boundary against deliberate `git add -f`. Consumers must never force-add private data. Todoing does not synchronize task data to GitHub or any online database.

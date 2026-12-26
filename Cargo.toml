@@ -1,6 +1,6 @@
 [package]
 name = "todoing"
-version = "1.1.0"
+version = "2.2.0"
 edition = "2024"
 description = "Local, git-friendly task manager for AI agents and humans"
 readme = "README.md"
@@ -13,7 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
-clap = { version = "4.5", features = ["derive"] }
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+clap = { version = "4.5", features = ["derive", "string"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
@@ -23,3 +26,5 @@ rusqlite = { version = "0.43", features = ["bundled", "backup"] }
 sha2 = "0.10"
 hex = "0.4"
 getrandom = "0.3"
+rust-embed = "8"
+tiny_http = "0.12"

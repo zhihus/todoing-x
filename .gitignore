@@ -1,1 +1,19 @@
 /target/
+/.todoing/
+temp/
+/release/dist/
+
+# Local Kanban UI build artifacts
+/ui/node_modules/
+/ui/dist/
+/ui/.env
+
+# Session/test scratch
+/.tmp-*/
+/.playwright-mcp/
+/.manifest/
+/ui/tsconfig.tsbuildinfo
+/.zcode/
+
+# Local demo screenshots
+/demo-*.png

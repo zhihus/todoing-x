@@ -1,0 +1,6 @@
+# Migration SQL is embedded with include_str! and hashed (SHA-256) into
+# schema_migrations. Keep the working tree LF regardless of core.autocrlf so
+# every checkout hashes identical bytes. sqlite-schema-v1.sql is compared
+# byte-for-byte with migration 0001 in tests.
+migrations/*.sql text eol=lf
+docs/architecture/sqlite-schema-v1.sql text eol=lf

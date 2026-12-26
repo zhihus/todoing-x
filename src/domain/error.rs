@@ -13,7 +13,10 @@ pub enum ErrorCode {
     TaskLocked,
     LockExpired,
     StaleLock,
+    InvalidStatus,
     InvalidStatusTransition,
+    ReasonRequired,
+    TargetStatusUnavailable,
     DependencyNotFound,
     DependencyCycle,
     VersionNotFound,
@@ -22,6 +25,7 @@ pub enum ErrorCode {
     MigrationConflict,
     IoError,
     HistoryRecordFailed,
+    StateMismatch,
     InternalError,
 }
 
@@ -37,7 +41,10 @@ impl ErrorCode {
             Self::TaskLocked => "task_locked",
             Self::LockExpired => "lock_expired",
             Self::StaleLock => "stale_lock",
+            Self::InvalidStatus => "invalid_status",
             Self::InvalidStatusTransition => "invalid_status_transition",
+            Self::ReasonRequired => "reason_required",
+            Self::TargetStatusUnavailable => "target_status_unavailable",
             Self::DependencyNotFound => "dependency_not_found",
             Self::DependencyCycle => "dependency_cycle",
             Self::VersionNotFound => "version_not_found",
@@ -46,6 +53,7 @@ impl ErrorCode {
             Self::MigrationConflict => "migration_conflict",
             Self::IoError => "io_error",
             Self::HistoryRecordFailed => "history_record_failed",
+            Self::StateMismatch => "state_mismatch",
             Self::InternalError => "internal_error",
         }
     }
@@ -55,7 +63,10 @@ impl ErrorCode {
             Self::InvalidRequest
             | Self::UnsupportedApiVersion
             | Self::ProjectIdMismatch
-            | Self::ConfigInvalid => 2,
+            | Self::ConfigInvalid
+            | Self::InvalidStatus
+            | Self::ReasonRequired
+            | Self::TargetStatusUnavailable => 2,
             Self::TaskNotFound | Self::DependencyNotFound | Self::VersionNotFound => 3,
             Self::TaskTerminal
             | Self::TaskLocked
@@ -63,12 +74,9 @@ impl ErrorCode {
             | Self::StaleLock
             | Self::InvalidStatusTransition
             | Self::DependencyCycle => 4,
-            Self::StoreBusy
-            | Self::StoreCorrupt
-            | Self::IoError
-            | Self::HistoryRecordFailed => 5,
+            Self::StoreBusy | Self::StoreCorrupt | Self::IoError | Self::HistoryRecordFailed => 5,
             Self::MigrationConflict => 6,
-            Self::InternalError => 70,
+            Self::StateMismatch | Self::InternalError => 70,
         }
     }
 

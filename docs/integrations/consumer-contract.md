@@ -1,124 +1,152 @@
 # External Consumer Integration Contract
 
-**Status:** Current public integration contract for external orchestrators and project tools.
-**Scope:** Generic consumer integration. Todoing remains standalone and contains no consumer-specific workflow policy.
+**Scope:** Generic contract for external orchestrators. Todoing stays consumer-agnostic.
 
-## 1. Responsibility boundary
+## 0. Getting a verified build
 
-### Todoing provides
-
-- One local SQLite task store per project.
-- Configurable workflow statuses and permitted transitions.
-- Task state, dependencies, immutable versions, append-only operation history, and approval baselines.
-- Exclusive task locks with leases and fencing generations.
-- CLI and versioned JSON API v1.
-- Git commit references as task traceability metadata.
-- Verified SQLite snapshots.
-
-### The consuming workflow owns
-
-- Stable project identity and project selection.
-- Agent orchestration, role assignment, sequencing, and model selection.
-- User approval and project-specific completion policy.
-- OpenSpec workflow and Git branch/commit/review policy.
-- Consistency checks across Todoing, OpenSpec, Git, and other connected components.
-- Actor authentication and secure handling of lock tokens.
-- Snapshot destination, retention, and replication.
-
-Todoing does not parse OpenSpec, decide Git workflow, authenticate actors, or enforce a consumer's role policy. Integrations are optional; a consumer runs checks only for components it has connected and configured.
-
-## 2. Project initialization and isolation
-
-Each project has its own .todoing/todoing.db database. There is no central multi-project task database.
-
-For a new project, a human can initialize the store with:
+Consumers that pin a version must install a build whose behaviour matches this contract. Build from the repository root (`--locked` is not required here):
 
 ```bash
-todoing init
-todoing init --project-id my-project
+cargo build --release
 ```
 
-The CLI generates a random project ID when the option is omitted. A consuming orchestrator should own a stable project ID and pass it explicitly.
+Install the binary to `~/.local/bin` (ensure it is on PATH). Keep the previous binary for rollback **before** you overwrite it.
 
-The JSON API initializes a project through store.init:
+Linux:
 
-```json
-{
-  "api_version": 1,
-  "project_id": "my-project",
-  "actor_id": "orchestrator",
-  "operation": "store.init",
-  "args": {}
-}
+```bash
+mkdir -p ~/.local/bin
+[ -f ~/.local/bin/todoing ] && cp ~/.local/bin/todoing ~/.local/bin/todoing.bak-$(date +%Y%m%d-%H%M%S)
+cp target/release/todoing ~/.local/bin/todoing
+chmod +x ~/.local/bin/todoing
+~/.local/bin/todoing --version
 ```
 
-Every subsequent API request MUST include the same project_id. Todoing compares it with database metadata and rejects a mismatch. The project ID is a namespace guard, not an authentication credential.
+Windows (Git Bash):
 
-Do not call init over legacy Markdown task data. Todoing refuses this case and directs the caller to the non-destructive migration operation.
+```bash
+mkdir -p ~/.local/bin
+[ -f ~/.local/bin/todoing.exe ] && cp ~/.local/bin/todoing.exe ~/.local/bin/todoing.exe.bak-$(date +%Y%m%d-%H%M%S)
+cp target/release/todoing.exe ~/.local/bin/todoing.exe
+~/.local/bin/todoing.exe --version
+```
 
-## 3. JSON API request model
+Rollback: `mv ~/.local/bin/todoing.bak-<timestamp> ~/.local/bin/todoing` on Linux, or the same with `todoing.exe` on Windows.
 
-API v1 processes one JSON request per todoing api process:
+`todoing --version` must report `todoing 2.2.0`. Anything still reporting `todoing 2.0.2` is the pre-fix build: it refuses read-only operations under a foreign lock, prints the `todo, in_progress, done, cancelled` status help and rejects the mandatory cancellation reason, so do not trust it for lock or status behaviour.
 
-- Required envelope fields: api_version, project_id, actor_id, operation, args.
-- Optional fields: request_id and lock_token.
-- request_id is echoed unchanged when supplied.
-- One JSON response is written to stdout. Diagnostics go to stderr.
-- Errors contain a stable machine-readable code and are accompanied by a non-zero process exit code.
+Smoke check against a throwaway store with the four-status configuration:
 
-actor_id is attribution recorded in history; it is not authentication. A consuming orchestrator is responsible for its own trust and identity model.
+```bash
+tmp=$(mktemp -d) && cd "$tmp"
+todoing init --project-id smoke
+cat > .todoing/config.toml <<'EOF'
+format_version = 1
 
-The normative operation list and argument/result contracts are in ../api/v1/operations.md. Request and response schemas are in ../api/v1/.
+[[statuses]]
+id = "backlog"
+label = "Backlog"
 
-## 4. Workflow status and outcomes
+[[statuses]]
+id = "in_progress"
+label = "In Progress"
 
-Status definitions and transitions are stored in .todoing/config.toml using TOML format version 1.
+[[statuses]]
+id = "completed"
+label = "Completed"
+outcome = "completed"
 
-- Status IDs, display labels, ordering, enabled state, and permitted transitions are project-controlled.
-- Todoing does not impose a consumer-specific status set and does not automatically synchronize status definitions.
-- A consumer may provide a recommended configuration, but applying or changing it is an explicit project configuration action.
-- A disabled status remains visible in historical task data but cannot be selected for new transitions.
-- Task outcome (completed or cancelled) is distinct from workflow status. Explicit completion/cancellation operations can set an outcome without changing status.
+[[statuses]]
+id = "cancelled"
+label = "Cancelled"
+outcome = "cancelled"
 
-Status mapping between a consumer's workflow and Todoing's configurable statuses is a consumer-side decision. Todoing must not infer a mapping from labels or status names.
+[[transitions]]
+from = "backlog"
+to = "in_progress"
 
-## 5. Exclusive task locks
+[[transitions]]
+from = "in_progress"
+to = "completed"
 
-A consumer that requires exclusive ownership for an agent work session should:
+[[transitions]]
+from = "backlog"
+to = "cancelled"
 
-1. Acquire a task lock.
-2. Keep the returned owner ID, lock token, and fencing generation.
-3. Supply lock_token in the JSON API request envelope for owner operations.
-4. Renew the lease with heartbeat while work continues.
-5. Release the lock at the end of the session.
+[[transitions]]
+from = "in_progress"
+to = "cancelled"
+EOF
+todoing add "smoke"
+todoing status --help | grep "New status"
+# expected: New status: backlog, in_progress, completed, cancelled
+printf '%s\n' '{"api_version":1,"project_id":"smoke","actor_id":"probe","operation":"task.get","args":{"task_id":1}}' | todoing --json api
+# expected: response contains "ok": true — reads are never refused by a foreign lock (section 5)
+```
 
-The raw token is returned once and only its SHA-256 hash is stored by Todoing. Consumers must keep it secret and must not place it in task content, logs, command-line arguments, or Git. For CLI owner operations, the token is read from TODOING_LOCK_TOKEN.
+## 1. Responsibility
 
-Non-owner reads and writes of a locked task are rejected. List/search operations omit locked tasks. Recovery is explicit; an expired lock does not silently grant ownership. Fencing generations prevent a former owner from resuming after recovery.
+**Todoing:** per-project SQLite store; configurable statuses/transitions; tasks, dependencies, immutable versions and append-only history; lease/fencing locks; CLI and JSON API v1; generic external refs, append-only Reviews, revision counters, final Git commit marker; verified snapshots; OS-derived local process identity for audit and API idempotency.
 
-Todoing's local actor ID is attribution only. The consumer remains responsible for protecting credentials and deciding which process may act as an owner.
+**Consumer:** project identity/selection; user authentication and authorization; agent roles, sequencing and model; user approval and completion policy; OpenSpec/Git/review rules; cross-system checks; lock-token custody; backup destination/retention/replication.
 
-## 6. Git references and snapshots
+Todoing does not authenticate remote callers, enforce application roles, or provide filesystem ACL/permission checks. The OS principal identifies the local CLI/API process; it is not proof of an authenticated end user and must not be treated as a substitute for consumer authorization. Integrations and checks are optional and consumer-configured.
 
-task.commit.add resolves the supplied Git revision to a full commit SHA and stores it as traceability metadata. A linked commit is not proof of completion, and Todoing does not enforce branch, commit, review, or merge policy.
+## 2. Project isolation and bootstrap
 
-store.snapshot creates and verifies a consistent SQLite snapshot. Snapshot creation is rejected while any task lock is active. The consumer chooses the destination and owns retention, replication, and backup scheduling. Copying the live database file is not a substitute for the snapshot operation.
+Each project has its own `.todoing/todoing.db`; no central multi-project store.
 
-## 7. Events, hooks, and cross-component checks
+- CLI: `todoing init [--project-id ID]`. CLI generates an ID if omitted; orchestrators should supply a stable ID.
+- API: `store.init` with `api_version=1`, `project_id`, `actor_id`, `operation`, `args`.
+- Every request must use the same project ID; mismatch with DB metadata is rejected. ID is a namespace guard, not authentication.
+- Never initialize over legacy Markdown task data; use non-destructive migration.
 
-The SQLite backend does not execute the legacy Markdown completion hooks. A generic lifecycle event API is deferred; no delivery, ordering, retry, or failure semantics are currently promised.
+## 3. JSON API v1
+One request per `todoing api` process. Required envelope: `api_version`, `project_id`, `actor_id`, `operation`, `args`; optional: `request_id`, `lock_token`. The `todoing api` stdin transport also accepts the lock credential from the `TODOING_LOCK_TOKEN` environment variable; an explicit envelope `lock_token` wins. The embedded UI server never reads the environment.
+One JSON response goes to stdout; diagnostics to stderr. Supplied `request_id` is echoed. Errors have stable codes and non-zero exit codes.
+Interface recommendation: for simple operations (add, ls, see, body, append, status, label, commit, complete, archive, restore, cancel, reopen, depends, history, version, lock) the plain CLI is the convenient surface — `--json` returns the same versioned envelope and `--actor` sets attribution. Direct `todoing api` remains the path for the operations that have no CLI command (`task.external-ref.*`, `task.review.*`, `task.commit.finalize`, `task.version.approve`, `task.version.compare`) and for orchestrator-managed lock heartbeat/fencing/recovery via the envelope `lock_token` channel.
 
-A consumer must not depend on Todoing hooks for correctness. It may run its own configured checks before or after Todoing operations. Cross-component consistency among tasks, OpenSpec artifacts, Git branches/commits, and other connected systems belongs to the consumer, not to Todoing.
+`actor_id` is history attribution, not authentication. The consumer owns identity/trust. Normative operations and schemas: `docs/api/v1/` and `../api/v1/operations.md`.
+Groups (`group.*` operations and the `todoing group` command tree) bundle tasks under one goal: `task.list` returns `groups` next to `tasks` inside its data object — every group when no filter is applied, including an empty one, and otherwise the groups with at least one member matching the filter. A selected group is never trimmed: its full member list and links are always reported. `todoing ls --json` reports the same groups as a top-level `groups` property beside `data`. The CLI group commands expose the entities directly: `group ls --json` has the group array in `data`, `group show` and mutations have one group object in `data` (`group member add` adds `no_op`), while the API wraps them as `{"groups": [...]}` and `{"group": {...}}`.
 
-## 8. Explicitly unresolved consumer decisions
+- `actor_id` remains a required compatibility field in the v1 envelope, but it does not select the audit/idempotency principal.
+- CLI history and API audit/idempotency use the OS principal (effective UID on Unix-like systems; SID on Windows), namespaced by client type (`cli` or `api`).
+- Caller-supplied actor labels cannot change this identity scope. Failure to resolve the OS principal fails closed.
+- The OS principal is local process attribution, not remote-user authentication or application authorization.
 
-The following are not inferred by Todoing and must be resolved by each consuming workflow where relevant:
 
-- Mapping between consumer workflow states and Todoing status IDs.
-- Actor authentication and trust boundaries.
-- Secure lock-token custody across processes and sessions.
-- Any relationship between Todoing task IDs and external specification/work-item identifiers.
-- Event delivery semantics, if a concrete use case later justifies a generic event mechanism.
-- Backup destination, retention, and replication policy.
+## 4. Statuses and outcomes
 
-No consumer-specific behavior should be added to Todoing core to resolve these questions.
+Definitions/transitions live in `.todoing/config.toml` (TOML v1). The project controls IDs, labels, order, enabled state and transitions; Todoing imposes no consumer-specific status set or automatic sync.
+
+Disabled statuses remain in history but cannot be newly selected. Outcome (`completed|cancelled`) is distinct from status. Consumer owns status mapping; Todoing must not infer it from names/labels.
+
+Since 2.2.0 the status pipeline is agent-first. `task.status.set` is the single base operation; `task.complete`, `task.cancel` and `task.reopen` are synonyms that resolve to configured statuses and record history under the base name. Movement between enabled statuses is free; `[[transitions]]` is deprecated and no longer gates anything. One reason rule: backward moves and moves that clear or change a terminal outcome always require a non-empty reason; cancelled-outcome targets require it while `[policy] require_cancel_reason` is enabled (the default). A missing mandatory reason is rejected with `reason_required` (exit 2). The old code `cancel_reason_required` is never emitted again. A synonym whose target status is missing fails with `target_status_unavailable` (exit 2); stored-state conflicts return `state_mismatch` (exit 70).
+
+Additive fields for consumers: `todoing config --json` and `store.info` carry `status_hint` (declared statuses with id/label/outcome/enabled, synonym resolutions `complete`/`cancel`/`reopen`, and a `next` line naming the exact commands); every task object in `task.get`/`task.list` (and `todoing see --json`) carries `returns`, an integer count of backward moves (0 included); status-pipeline failures carry an optional `error.hint` string naming the exact next command or field — the CLI also prints it as `Hint: ...` on stderr. Treat all three as optional to read; they never change existing fields.
+
+## 5. Exclusive locks
+For an exclusive agent session: acquire → retain owner ID/token/fencing generation → pass the credential (top-level `lock_token` envelope field or `TODOING_LOCK_TOKEN` for `todoing api`) → heartbeat → release.
+- Token is returned once; only its SHA-256 is stored. Keep it secret; never put it in task content, logs, CLI args or Git. Owner ids are deterministic per OS user and project root and identical across the CLI and JSON API, so a lock acquired on one surface is recognised as self-held on the other; a self-held lock without its credential is refused with `task_locked` and a message naming `TODOING_LOCK_TOKEN` (CLI) and the top-level `lock_token` field (JSON API).
+- Locks gate writes only. While locked, task mutations require the owner credential; foreign/no credential → `task_locked`, stale token → `stale_lock`, expired lease → `lock_expired`. Reads are never refused or filtered by a lock: `task.get`, list/search (locked tasks are returned with their fields and ID), history, versions, dependencies, refs and Reviews stay readable; `task.dependency.list` reports each dependency's real status plus `locked: true`. A credential supplied to a read is ignored.
+- Expiry does not transfer ownership automatically. Recovery is explicit; fencing blocks former owners.
+- Actor identity is process attribution only. Consumer protects credentials and controls which process may act as owner.
+
+## 6. References, Reviews, Git and snapshots
+
+- **External refs:** `task.external-ref.add/list/remove`; typed namespace/value/relation with task or project scope. Active uniqueness applies within scope. Removal deactivates but preserves history; identical retries are no-ops.
+- **Reviews:** `task.review.add/list`; append-only, linked to immutable task versions. Review ID is unique per task; identical retry is a no-op, conflicting payload rejected. Each accepted `changes_requested` increments `revision_count` once; `approved` does not. Consumer defines approval policy.
+- **Git:** `task.commit.add` stores traceability refs. `task.commit.finalize` resolves a revision to full SHA and records one final marker. Same SHA retry is a no-op; replacement requires reopening the task. A commit is not proof of completion; branch/review/merge policy belongs to consumer.
+- **Snapshots:** `store.snapshot` creates a consistent SQLite backup. `store.snapshot.verify` checks project identity, supported schema, SQLite/FK integrity, size and SHA-256; mismatch returns `snapshot_checksum_mismatch`. `store.snapshot.restore` restores a verified same-project snapshot via SQLite Online Backup API; digest mismatch fails before mutation. Create/restore are rejected while any task lock is active. Restore takes an exclusive DB lock, retains a verified pre-restore backup in `.todoing/backups/`, and rolls back from it if verification fails. Restore affects Todoing SQLite only, not Git/OpenSpec/consumer artifacts. Consumer owns destination and retention. Never copy the live DB as a substitute.
+
+## 7. Hooks and cross-system checks
+
+SQLite does not run legacy Markdown completion hooks. No generic lifecycle event delivery, ordering, retry or failure guarantees exist. Consumers must not rely on Todoing hooks; their own configured checks and consistency across Todoing, OpenSpec, Git and other systems remain consumer-owned.
+
+## 8. Consumer decisions
+
+Where relevant, each consumer must define: status mapping; remote actor authentication/trust; secure lock-token custody; task-ID/external-ID relationship; any future event requirements; backup destination/retention/replication. Do not add consumer-specific policy to Todoing core.
+
+## Private data
+
+The entire `.todoing/` directory is private local data and must never be committed or synchronized: DB, config, legacy tasks, migration reports and snapshots. Todoing adds `/.todoing/` to Git ignore and rejects `init/migrate` if any path below it is tracked. Never force-add it; keep backups outside Git repositories.

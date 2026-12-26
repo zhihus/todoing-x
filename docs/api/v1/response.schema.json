@@ -5,7 +5,11 @@
   "oneOf": [
     {
       "type": "object",
-      "required": ["api_version", "ok", "data"],
+      "required": [
+        "api_version",
+        "ok",
+        "data"
+      ],
       "properties": {
         "api_version": {
           "const": 1
@@ -19,14 +23,116 @@
           "const": true
         },
         "data": {
-          "type": "object"
+          "anyOf": [
+            { "type": "object" },
+            { "type": "array" }
+          ],
+          "description": "The response data member. Select its operation-specific schema from docs/api/v1/operation-responses.schema.json using the operation from the corresponding request."
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "goal",
+              "done_when",
+              "state",
+              "members",
+              "links",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "goal": { "type": "string", "minLength": 1, "maxLength": 4096 },
+              "done_when": { "type": "string", "minLength": 1, "maxLength": 4096 },
+              "state": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "total",
+                  "completed",
+                  "cancelled",
+                  "archived",
+                  "open",
+                  "next_task_id"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": ["empty", "pending", "in_progress", "partial", "stalled", "done"]
+                  },
+                  "total": { "type": "integer", "minimum": 0 },
+                  "completed": { "type": "integer", "minimum": 0 },
+                  "cancelled": { "type": "integer", "minimum": 0 },
+                  "archived": { "type": "integer", "minimum": 0 },
+                  "open": { "type": "integer", "minimum": 0 },
+                  "next_task_id": { "type": ["integer", "null"] }
+                }
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "task_id",
+                    "position",
+                    "reason",
+                    "status_id",
+                    "outcome",
+                    "archived"
+                  ],
+                  "properties": {
+                    "task_id": { "type": "integer" },
+                    "position": { "type": "integer", "minimum": 0 },
+                    "reason": { "type": "string" },
+                    "status_id": { "type": "string" },
+                    "outcome": { "type": ["string", "null"] },
+                    "archived": { "type": "boolean" }
+                  }
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "kind",
+                    "path",
+                    "anchor",
+                    "answers",
+                    "open_when",
+                    "required"
+                  ],
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "kind": { "enum": ["document", "specification", "url"] },
+                    "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                    "anchor": { "type": ["string", "null"] },
+                    "answers": { "type": "string", "maxLength": 2048 },
+                    "open_when": { "type": "string", "maxLength": 2048 },
+                    "required": { "type": "boolean" }
+                  }
+                }
+              },
+              "created_at": { "type": "string" },
+              "updated_at": { "type": "string" }
+            }
+          }
         }
       },
       "additionalProperties": false
     },
     {
       "type": "object",
-      "required": ["api_version", "ok", "error"],
+      "required": [
+        "api_version",
+        "ok",
+        "error"
+      ],
       "properties": {
         "api_version": {
           "const": 1
@@ -41,7 +147,12 @@
         },
         "error": {
           "type": "object",
-          "required": ["code", "message", "retryable", "details"],
+          "required": [
+            "code",
+            "message",
+            "retryable",
+            "details"
+          ],
           "properties": {
             "code": {
               "type": "string",
@@ -57,6 +168,10 @@
                 "lock_expired",
                 "stale_lock",
                 "invalid_status_transition",
+                "invalid_status",
+                "reason_required",
+                "target_status_unavailable",
+                "state_mismatch",
                 "dependency_not_found",
                 "dependency_cycle",
                 "version_not_found",
@@ -65,7 +180,31 @@
                 "migration_conflict",
                 "io_error",
                 "history_record_failed",
-                "internal_error"
+                "internal_error",
+                "external_ref_conflict",
+                "external_ref_not_found",
+                "review_id_conflict",
+                "review_version_not_found",
+                "store_already_initialized",
+                "migration_required",
+                "cancel_reason_required",
+                "snapshot_checksum_mismatch",
+                "holiday.cache_corrupt",
+                "holiday.coverage_missing",
+                "holiday.dataset_invalid",
+                "holiday.invalid_range",
+                "holiday.invalid_year",
+                "holiday.region_required",
+                "holiday.source_unavailable",
+                "group_already_exists",
+                "group_reason_required",
+                "group_not_found",
+                "group_member_not_found",
+                "group_link_not_found",
+                "group_member_conflict",
+                "group_required_link_limit",
+                "actor_identity_unavailable",
+                "idempotency_key_legacy_scope"
               ]
             },
             "message": {
@@ -76,12 +215,81 @@
             },
             "details": {
               "type": "object"
+            },
+            "hint": {
+              "type": "string"
             }
           },
           "additionalProperties": false
         }
       },
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "api_version",
+        "request_id",
+        "status",
+        "code",
+        "message",
+        "context",
+        "options",
+        "mutation_applied"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "status": {
+          "const": "needs_input"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "type": "object"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "mutation_applied": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
     }
-  ]
+  ],
+  "description": "Validates the operation-neutral v1 transport envelope. For a successful response, validate data against the operation-specific schema selected from the property with the same operation name in operation-responses.schema.json."
 }
