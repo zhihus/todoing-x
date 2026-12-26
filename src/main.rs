@@ -397,17 +397,34 @@ struct LockArgs {
 #[derive(Subcommand)]
 enum LockCommands {
     #[command(about = "Acquire an exclusive lock; a live lock is never taken over.")]
-    Acquire { id: String },
-    #[command(about = "Take over a lock whose lease plus recovery grace has expired.")]
-    Recover { id: String },
-    Heartbeat {
+    Acquire {
+        #[arg(help = "Task ID, e.g. #1 or 1")]
         id: String,
+    },
+    #[command(about = "Take over a lock whose lease plus recovery grace has expired.")]
+    Recover {
+        #[arg(help = "Task ID, e.g. #1 or 1")]
+        id: String,
+    },
+    #[command(about = "Renew the lease of a lock you hold.")]
+    Heartbeat {
+        #[arg(help = "Task ID, e.g. #1 or 1")]
+        id: String,
+        #[arg(help = "Owner ID returned by acquire")]
         owner_id: String,
+        #[arg(help = "Fencing generation returned by acquire")]
         fencing_generation: i64,
     },
+    #[command(
+        about = "Release a lock you hold.",
+        after_help = "Examples:\n  TODOING_LOCK_TOKEN=<token> todoing lock release <ID> <OWNER_ID> <FENCING_GENERATION>\nThe lock token is read from TODOING_LOCK_TOKEN and is never passed as an argument."
+    )]
     Release {
+        #[arg(help = "Task ID, e.g. #1 or 1")]
         id: String,
+        #[arg(help = "Owner ID returned by acquire")]
         owner_id: String,
+        #[arg(help = "Fencing generation returned by acquire")]
         fencing_generation: i64,
     },
 }

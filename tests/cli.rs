@@ -3184,6 +3184,104 @@ fn lock_help_documents_recovery_after_lease_and_grace() {
     );
 }
 
+/// The text following `name` on the first help line that starts with it.
+fn help_text_after(help: &str, name: &str) -> String {
+    help.lines()
+        .map(str::trim_start)
+        .find(|line| line.starts_with(name))
+        .map(|line| line[name.len()..].trim().to_owned())
+        .unwrap_or_else(|| panic!("no help line starts with {name:?}: {help}"))
+}
+
+// F. The lock command list describes heartbeat and release in one sentence each.
+#[test]
+fn lock_help_describes_heartbeat_and_release() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+
+    let help = run(dir.path(), &["lock", "--help"]);
+    assert!(help.status.success());
+    let help = String::from_utf8_lossy(&help.stdout).into_owned();
+    for name in ["heartbeat", "release"] {
+        let description = help_text_after(&help, name);
+        assert!(
+            !description.is_empty(),
+            "`lock --help` leaves {name} without a description: {help}"
+        );
+        assert!(
+            description.ends_with('.'),
+            "{name} gets a one-sentence description, like acquire and recover: {description}"
+        );
+    }
+}
+
+// F. `lock release --help` shows a token-env example, names the three arguments,
+// and states that the token is never passed as an argument.
+#[test]
+fn lock_release_help_shows_token_env_example() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+
+    let help = run(dir.path(), &["lock", "release", "--help"]);
+    assert!(help.status.success());
+    let help = String::from_utf8_lossy(&help.stdout).into_owned();
+    let example = help
+        .lines()
+        .find(|line| line.contains("TODOING_LOCK_TOKEN="))
+        .unwrap_or_else(|| panic!("release help lacks a TODOING_LOCK_TOKEN example: {help}"));
+    assert!(
+        example.contains("todoing lock release <ID> <OWNER_ID> <FENCING_GENERATION>"),
+        "the example names the three positional arguments: {example}"
+    );
+    let normalized = help
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    assert!(
+        normalized.contains("never") && normalized.contains("argument"),
+        "release help says the token is read from the environment, never an argument: {help}"
+    );
+    for name in ["<ID>", "<OWNER_ID>", "<FENCING_GENERATION>"] {
+        assert!(
+            !help_text_after(&help, name).is_empty(),
+            "release help leaves {name} without a description: {help}"
+        );
+    }
+}
+
+// F. `lock acquire --help` describes its <ID> argument.
+#[test]
+fn lock_acquire_help_describes_id_argument() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+
+    let help = run(dir.path(), &["lock", "acquire", "--help"]);
+    assert!(help.status.success());
+    let help = String::from_utf8_lossy(&help.stdout).into_owned();
+    assert!(
+        help_text_after(&help, "<ID>").starts_with("Task ID"),
+        "acquire help describes <ID> like the other task-id arguments: {help}"
+    );
+}
+
+// F. `lock heartbeat --help` describes its positional arguments too.
+#[test]
+fn lock_heartbeat_help_describes_positional_arguments() {
+    let dir = tempdir().unwrap();
+    init_wave2_project(dir.path());
+
+    let help = run(dir.path(), &["lock", "heartbeat", "--help"]);
+    assert!(help.status.success());
+    let help = String::from_utf8_lossy(&help.stdout).into_owned();
+    for name in ["<ID>", "<OWNER_ID>", "<FENCING_GENERATION>"] {
+        assert!(
+            !help_text_after(&help, name).is_empty(),
+            "heartbeat help leaves {name} without a description: {help}"
+        );
+    }
+}
+
 // ---- Explicit lock client identity (TODOING_SESSION_ID) ----
 
 fn run_with_session(root: &Path, args: &[&str], session: Option<&str>) -> std::process::Output {

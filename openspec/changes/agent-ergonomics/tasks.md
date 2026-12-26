@@ -47,9 +47,9 @@ the execution record of that task.
 
 ## F — #43 Lock help
 
-- [ ] F.1 Test first: `lock release --help` shows an example with `TODOING_LOCK_TOKEN`;
+- [x] F.1 Test first: `lock release --help` shows an example with `TODOING_LOCK_TOKEN`;
       `lock acquire --help` describes `<ID>`.
-- [ ] F.2 Implement.
+- [x] F.2 Implement.
 
 ## G — #44 Move a task between groups in one command
 
@@ -312,3 +312,45 @@ Existing tests: `cargo test --test cli group_` 22 passed, 0 failed; `cargo test 
 the groups paragraph and the `method` clause in the JSON interface section; `docs/api-v1.md`
 request envelope gained the `method` bullet; `docs/api/v1/operations.md` unchanged (it already
 rejects unknown envelope properties). Full `cargo test` is left to the main agent.
+
+### F — #43 (2026-12-26, one subagent session)
+
+Formats introduced: `lock --help` lists `heartbeat  Renew the lease of a lock you hold.` and
+`release  Release a lock you hold.`; `lock acquire/recover/heartbeat/release --help` describe
+`<ID>` as `Task ID, e.g. #1 or 1`, `<OWNER_ID>` as `Owner ID returned by acquire`, and
+`<FENCING_GENERATION>` as `Fencing generation returned by acquire`; `lock release --help` gains
+`Examples:\n  TODOING_LOCK_TOKEN=<token> todoing lock release <ID> <OWNER_ID>
+<FENCING_GENERATION>` plus the line `The lock token is read from TODOING_LOCK_TOKEN and is never
+passed as an argument.` commit: added by the main agent
+
+Red, before implementation (`cargo test --test cli -- lock_help_describes_heartbeat_and_release
+lock_release_help_shows_token_env_example lock_acquire_help_describes_id_argument
+lock_heartbeat_help_describes_positional_arguments`):
+
+```
+thread 'lock_release_help_shows_token_env_example' panicked: release help lacks a TODOING_LOCK_TOKEN example
+thread 'lock_help_describes_heartbeat_and_release' panicked at tests\cli.rs:3207:9:
+`lock --help` leaves heartbeat without a description
+thread 'lock_acquire_help_describes_id_argument' panicked at tests\cli.rs:3262:5:
+acquire help describes <ID> like the other task-id arguments
+thread 'lock_heartbeat_help_describes_positional_arguments' FAILED
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 112 filtered out; finished in 3.83s
+```
+
+Green after implementation (same command):
+
+```
+test lock_heartbeat_help_describes_positional_arguments ... ok
+test lock_help_describes_heartbeat_and_release ... ok
+test lock_release_help_shows_token_env_example ... ok
+test lock_acquire_help_describes_id_argument ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 112 filtered out; finished in 3.40s
+```
+
+Existing tests: `cargo test --test cli lock_` 17 passed, 0 failed. No existing assertion edited.
+Gates: `cargo fmt --check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0;
+`openspec validate agent-ergonomics --strict` valid. SKILL.md unchanged (its lock section already
+states the token goes via TODOING_LOCK_TOKEN and that heartbeat/release need owner id and fencing
+generation). Full `cargo test` is left to the main agent.
