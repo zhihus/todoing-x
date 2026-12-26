@@ -463,7 +463,8 @@ Args: `group_id`, `task_id`, `reason` (non-empty, else `group_reason_required`),
 add/move `position` (0-based; add shifts later members right, move reorders and renumbers).
 Data: `{"group": ...}`; `group.member.add` adds `no_op` (true when the task is already a member;
 a no-op writes no history). A task already in another group fails with `group_member_conflict`
-(exit 4); an archived task is refused with `task_archived` while a terminal task is accepted.
+(exit 2; the embedded HTTP server still reports 409); an archived task is refused with
+`task_archived` while a terminal task is accepted.
 
 `group.member.move` also accepts an optional `target_group_id`: the task transfers to that group
 in one transaction — removed from the source, inserted into the target at `position` (default:

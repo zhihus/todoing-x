@@ -68,9 +68,9 @@ the execution record of that task.
 
 ## I — #46 `group_member_conflict` exits with code 2
 
-- [ ] I.1 Test first: adding a task that belongs to another group exits with 2 on the CLI and
+- [x] I.1 Test first: adding a task that belongs to another group exits with 2 on the CLI and
       through the API; HTTP status stays 409.
-- [ ] I.2 Implement; update the docs that state exit 4 for this code.
+- [x] I.2 Implement; update the docs that state exit 4 for this code.
 
 ## J — #47 `history` prints events without `--json`
 
@@ -434,3 +434,60 @@ Gates: `cargo fmt --check` exit 0; `cargo clippy --all-targets -- -D warnings` e
 validate agent-ergonomics --strict` valid. Docs: the SKILL.md groups paragraph gained one sentence
 ("None of them is gated by a task lock: reordering, membership, and link changes succeed while a
 member task is locked."). Full `cargo test` is left to the main agent.
+
+### I — #46 (2026-12-26, one subagent session)
+
+No format or message changes: `group_member_conflict` keeps its code, message, hint, and
+`retryable`; only the exit code changes 4 → 2 (CLI `store_failure` in `src/main.rs` and
+`api_exit_code` in `src/api.rs`). The HTTP status stays 409 (`api::handle` untouched). commit:
+added by the main agent
+
+Red, before implementation (`cargo test --test cli group_member_conflict`):
+
+```
+---- group_member_conflict_hint_names_move_and_remove stdout ----
+
+thread 'group_member_conflict_hint_names_move_and_remove' (13084) panicked at tests\cli.rs:5187:5:
+assertion `left == right` failed: the exit code is the input-error code 2
+  left: 4
+ right: 2
+
+---- group_member_conflict_exits_with_input_error_code stdout ----
+
+thread 'group_member_conflict_exits_with_input_error_code' (17880) panicked at tests\cli.rs:5283:5:
+assertion `left == right` failed
+  left: 4
+ right: 2
+
+failures:
+    group_member_conflict_exits_with_input_error_code
+    group_member_conflict_hint_names_move_and_remove
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 124 filtered out; finished in 7.95s
+```
+
+The lib-side unit assertion `api_exit_code("group_member_conflict") == 4` in
+`group_operations_are_available_through_json_api` was flipped to 2 in the same red step
+(`cargo test --lib group_operations_are_available_through_json_api` FAILED before the change).
+The new HTTP case in `group_errors_map_to_http_statuses` (conflict → 409) passed before the
+change as well — it pins the unchanged 409, so it is not a test-first red.
+
+Green after implementation (same command):
+
+```
+test group_member_conflict_hint_names_move_and_remove ... ok
+test group_member_conflict_exits_with_input_error_code ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 9.72s
+```
+
+Existing tests: `cargo test --test cli group_` 32 passed, 0 failed; `cargo test --test cli api_`
+18 passed, 0 failed; `cargo test --lib group_` 33 passed, 0 failed. Three existing assertions
+edited: `group_member_cli_tracks_positions_and_error_codes` and
+`group_member_conflict_hint_names_move_and_remove` now expect exit 2 for the conflict (the old
+expectations encoded exit 4), and the lib unit test above expects `api_exit_code == 2`. Gates:
+`cargo fmt --check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate
+agent-ergonomics --strict` valid. Docs: `docs/api/v1/operations.md` now says exit 2 for
+`group_member_conflict` (and notes the HTTP server still reports 409); no other document stated
+exit 4 for this code (`api --describe` lists error codes only, never exit codes). Full
+`cargo test` is left to the main agent.

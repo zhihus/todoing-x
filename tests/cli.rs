@@ -4003,7 +4003,7 @@ fn group_member_cli_tracks_positions_and_error_codes() {
             "--json",
         ],
     );
-    assert_eq!(conflict.0, 4);
+    assert_eq!(conflict.0, 2);
     assert_eq!(conflict.1["error"]["code"], "group_member_conflict");
 
     let missing_member = run_json(
@@ -5184,7 +5184,7 @@ fn group_member_conflict_hint_names_move_and_remove() {
             "--json",
         ],
     );
-    assert_eq!(conflict.0, 4, "the exit code stays 4 in this task");
+    assert_eq!(conflict.0, 2, "the exit code is the input-error code 2");
     assert_eq!(conflict.1["error"]["code"], "group_member_conflict");
     let hint = conflict.1["error"]["hint"].as_str().expect("error.hint");
     assert_eq!(
@@ -5207,8 +5207,97 @@ fn group_member_conflict_hint_names_move_and_remove() {
             "steal",
         ],
     );
-    assert_eq!(plain.status.code(), Some(4));
+    assert_eq!(plain.status.code(), Some(2));
     assert_stderr_hint_after_error(&plain);
+}
+
+#[test]
+fn group_member_conflict_exits_with_input_error_code() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let initialized = run(root, &["init", "--json"]);
+    assert!(initialized.status.success());
+    let project_id = {
+        let response: Value = serde_json::from_slice(&initialized.stdout).unwrap();
+        response["data"]["project_id"].as_str().unwrap().to_string()
+    };
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    for group in ["g-1", "g-2"] {
+        assert!(
+            run(
+                root,
+                &[
+                    "group",
+                    "add",
+                    "--id",
+                    group,
+                    "Group",
+                    "--goal",
+                    "g",
+                    "--done-when",
+                    "d",
+                    "--json"
+                ]
+            )
+            .status
+            .success()
+        );
+    }
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "member",
+                "add",
+                "g-1",
+                "1",
+                "--position",
+                "0",
+                "--reason",
+                "join",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+
+    // CLI: a task that belongs to another group cannot join this one; this is
+    // an input error and exits with code 2.
+    let conflict = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "add",
+            "g-2",
+            "1",
+            "--position",
+            "0",
+            "--reason",
+            "steal",
+            "--json",
+        ],
+    );
+    assert_eq!(conflict.0, 2);
+    assert_eq!(conflict.1["error"]["code"], "group_member_conflict");
+
+    // JSON API: the same failure through `todoing api` exits with code 2.
+    let api = run_with_input_and_env(
+        root,
+        &["--json", "api"],
+        &api_request(
+            &project_id,
+            "group.member.add",
+            serde_json::json!({"group_id": "g-2", "task_id": 1, "position": 0, "reason": "steal"}),
+        )
+        .to_string(),
+        &[],
+    );
+    assert_eq!(api.status.code(), Some(2));
+    let response: Value = serde_json::from_slice(&api.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "group_member_conflict");
 }
 
 #[test]

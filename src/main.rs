@@ -1536,7 +1536,7 @@ fn store_failure(error: &StoreError) -> (&'static str, i32, bool) {
         StoreError::GroupNotFound(_) => ("group_not_found", 3, false),
         StoreError::GroupMemberNotFound { .. } => ("group_member_not_found", 3, false),
         StoreError::GroupLinkNotFound { .. } => ("group_link_not_found", 3, false),
-        StoreError::GroupMemberConflict { .. } => ("group_member_conflict", 4, false),
+        StoreError::GroupMemberConflict { .. } => ("group_member_conflict", 2, false),
         StoreError::GroupRequiredLinkLimit => ("group_required_link_limit", 4, false),
         StoreError::GroupAlreadyExists { .. } => ("group_already_exists", 4, false),
         StoreError::GroupReasonRequired => ("group_reason_required", 2, false),

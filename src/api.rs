@@ -5043,7 +5043,8 @@ fn api_exit_code(code: &str) -> i32 {
         | "migration_required"
         | "reason_required"
         | "target_status_unavailable"
-        | "group_reason_required" => 2,
+        | "group_reason_required"
+        | "group_member_conflict" => 2,
         "task_not_found"
         | "version_not_found"
         | "dependency_not_found"
@@ -5063,7 +5064,6 @@ fn api_exit_code(code: &str) -> i32 {
         | "external_ref_conflict"
         | "review_id_conflict"
         | "group_already_exists"
-        | "group_member_conflict"
         | "group_required_link_limit"
         | "delivery_not_retryable"
         | "idempotency_key_reused" => 4,
@@ -7217,7 +7217,7 @@ mod contract_tests {
         )
         .unwrap_err();
         assert_eq!(conflict.code, "group_member_conflict");
-        assert_eq!(api_exit_code("group_member_conflict"), 4);
+        assert_eq!(api_exit_code("group_member_conflict"), 2);
 
         let blank = call(
             "group.member.add",
@@ -7404,6 +7404,32 @@ mod contract_tests {
         );
         assert_eq!(status, 400);
         assert_eq!(body["code"], "group_reason_required");
+        // A member conflict stays a 409 on the HTTP transport even though the
+        // CLI and `todoing api` exit with code 2.
+        let created = execute(
+            request(
+                "api-test-project",
+                "task.create",
+                json!({"title": "Grouped"}),
+            ),
+            root.path(),
+        )
+        .expect("create task");
+        let task_id = created["task"]["id"].as_i64().expect("task id");
+        send(
+            "group.member.add",
+            json!({"group_id": "g-1", "task_id": task_id, "position": 0, "reason": "join"}),
+        );
+        send(
+            "group.create",
+            json!({"group_id": "g-2", "title": "T", "goal": "G", "done_when": "D"}),
+        );
+        let (status, body) = send(
+            "group.member.add",
+            json!({"group_id": "g-2", "task_id": task_id, "position": 0, "reason": "steal"}),
+        );
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], "group_member_conflict");
     }
 
     #[test]
