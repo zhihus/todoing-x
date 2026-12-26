@@ -589,6 +589,30 @@ const OPERATION_DOCS: &[OperationDoc] = &[
         errors: &["delivery_not_found", "delivery_not_retryable"],
     },
     OperationDoc {
+        operation: "delivery.acknowledge",
+        required: &["delivery_id"],
+        optional: &[],
+        errors: &["delivery_not_found", "delivery_not_actionable"],
+    },
+    OperationDoc {
+        operation: "delivery.complete",
+        required: &["delivery_id"],
+        optional: &[],
+        errors: &["delivery_not_found", "delivery_not_actionable"],
+    },
+    OperationDoc {
+        operation: "delivery.snooze",
+        required: &["delivery_id", "snooze_until"],
+        optional: &["reason"],
+        errors: &["delivery_not_found", "delivery_not_actionable"],
+    },
+    OperationDoc {
+        operation: "delivery.skip",
+        required: &["delivery_id"],
+        optional: &["reason"],
+        errors: &["delivery_not_found", "delivery_not_actionable"],
+    },
+    OperationDoc {
         operation: "calendar.event.create",
         required: &["event_id", "title", "timezone_id"],
         optional: &[
@@ -1135,6 +1159,23 @@ struct DeliveryRetryArgs {
     delivery_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveryActionArgs {
+    delivery_id: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliverySnoozeArgs {
+    delivery_id: String,
+    snooze_until: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RecurrenceSeriesEditArgs {
@@ -1618,6 +1659,10 @@ const API_OPERATIONS: &[&str] = &[
     "alarm.list",
     "delivery.history.list",
     "delivery.retry",
+    "delivery.acknowledge",
+    "delivery.complete",
+    "delivery.snooze",
+    "delivery.skip",
     "calendar.event.create",
     "calendar.event.update",
     "calendar.event.get",
@@ -1670,6 +1715,10 @@ const API_IDEMPOTENT_WRITE_OPERATIONS: &[&str] = &[
     "alarm.create",
     "alarm.update",
     "delivery.retry",
+    "delivery.acknowledge",
+    "delivery.complete",
+    "delivery.snooze",
+    "delivery.skip",
     "calendar.event.create",
     "calendar.event.update",
     "calendar.event.cancel",
@@ -1734,6 +1783,10 @@ const API_ATOMIC_WRITE_OPERATIONS: &[&str] = &[
     "alarm.create",
     "alarm.update",
     "delivery.retry",
+    "delivery.acknowledge",
+    "delivery.complete",
+    "delivery.snooze",
+    "delivery.skip",
     "calendar.event.create",
     "calendar.event.update",
     "calendar.event.cancel",
@@ -1763,6 +1816,49 @@ fn valid_mutation_request_id(value: &str) -> bool {
     }
     matches!(bytes[14], b'4' | b'7')
         && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
+}
+
+fn validate_delivery_action_reason(reason: Option<String>) -> Result<Option<String>, ApiError> {
+    match reason {
+        None => Ok(None),
+        Some(reason) => {
+            let trimmed = reason.trim();
+            if trimmed.is_empty() || trimmed.chars().count() > 512 {
+                return Err(invalid(
+                    "reason must contain 1 to 512 characters when provided".into(),
+                ));
+            }
+            Ok(Some(trimmed.to_string()))
+        }
+    }
+}
+
+/// Append one row to the immutable delivery_actions audit history. The table
+/// rejects UPDATE/DELETE through triggers; every effective user action is
+/// recorded exactly once, in the same transaction as the delivery change.
+fn record_delivery_action(
+    tx: &rusqlite::Transaction,
+    delivery_id: &str,
+    action: &str,
+    actor_id: &str,
+    reason: Option<&str>,
+    payload_json: Option<&Value>,
+    created_at: &str,
+) -> Result<(), ApiError> {
+    tx.execute(
+        "INSERT INTO delivery_actions(delivery_id,action,actor_id,reason,payload_json,created_at)
+         VALUES (?1,?2,?3,?4,?5,?6)",
+        rusqlite::params![
+            delivery_id,
+            action,
+            actor_id,
+            reason,
+            payload_json.map(|value| value.to_string()),
+            created_at
+        ],
+    )
+    .map_err(|error| store_error(error.into()))?;
+    Ok(())
 }
 
 /// Execute a request without any fallback lock credential. This is the
@@ -2781,6 +2877,290 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
                 rusqlite::params![now,args.delivery_id]
             ).map_err(|error| store_error(error.into()))?;
             let response = json!({"delivery_id":args.delivery_id,"status":"pending","cycle_id":new_cycle,"previous_cycle_id":old_cycle,"next_attempt_at":now});
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
+            tx.commit().map_err(|error| store_error(error.into()))?;
+            Ok(response)
+        }
+        "delivery.acknowledge" | "delivery.complete" => {
+            let args: DeliveryActionArgs = parse_args(request.args).map_err(invalid)?;
+            if args.delivery_id.trim().is_empty() || args.delivery_id.len() > 128 {
+                return Err(invalid("delivery_id must contain 1 to 128 characters".into()));
+            }
+            let reason = validate_delivery_action_reason(args.reason)?;
+            let acknowledging = request.operation == "delivery.acknowledge";
+            // Acknowledgement marks that the recipient saw the reminder; it
+            // never completes anything. Completion is only allowed for a
+            // delivered reminder and is recorded on the delivery alone: no
+            // task or event state is inferred from it.
+            let (stamp_column, allowed, message) = if acknowledging {
+                (
+                    "acknowledged_at",
+                    &["pending", "sending", "delivered"][..],
+                    "Only pending, sending or delivered deliveries can be acknowledged",
+                )
+            } else {
+                (
+                    "completed_at",
+                    &["delivered"][..],
+                    "Only delivered deliveries can be completed",
+                )
+            };
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+            let mut connection = store.connection().map_err(store_error)?;
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(error.into()))?;
+            let current: Option<(String, Option<String>)> = tx
+                .query_row(
+                    &format!("SELECT status,{stamp_column} FROM deliveries WHERE delivery_id=?1"),
+                    [&args.delivery_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|error| store_error(error.into()))?;
+            let Some((status, existing)) = current else {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_found",
+                    message: "Delivery not found".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
+            };
+            if existing.is_some() {
+                // Repeat of an effective action: no state change, no new audit row.
+                let response =
+                    json!({"delivery_id":args.delivery_id,"status":status,stamp_column:existing,"changed":false});
+                persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
+                tx.commit().map_err(|error| store_error(error.into()))?;
+                return Ok(response);
+            }
+            if !allowed.contains(&status.as_str()) {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_actionable",
+                    message: message.into(),
+                    retryable: false,
+                    details: json!({"status":status}),
+                });
+            }
+            let changed = tx
+                .execute(
+                    &format!(
+                        "UPDATE deliveries SET {stamp_column}=?1,updated_at=?1
+                         WHERE delivery_id=?2 AND {stamp_column} IS NULL"
+                    ),
+                    rusqlite::params![now, args.delivery_id],
+                )
+                .map_err(|error| store_error(error.into()))?;
+            if changed != 1 {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_actionable",
+                    message: "Delivery state changed before the action".into(),
+                    retryable: true,
+                    details: json!({}),
+                });
+            }
+            record_delivery_action(
+                &tx,
+                &args.delivery_id,
+                if acknowledging { "acknowledge" } else { "complete" },
+                actor.actor_id().as_str(),
+                reason.as_deref(),
+                None,
+                &now,
+            )?;
+            let response =
+                json!({"delivery_id":args.delivery_id,"status":status,stamp_column:now,"changed":true});
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
+            tx.commit().map_err(|error| store_error(error.into()))?;
+            Ok(response)
+        }
+        "delivery.skip" => {
+            let args: DeliveryActionArgs = parse_args(request.args).map_err(invalid)?;
+            if args.delivery_id.trim().is_empty() || args.delivery_id.len() > 128 {
+                return Err(invalid("delivery_id must contain 1 to 128 characters".into()));
+            }
+            let reason = validate_delivery_action_reason(args.reason)?;
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+            let mut connection = store.connection().map_err(store_error)?;
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(error.into()))?;
+            let current: Option<(String, Option<String>)> = tx
+                .query_row(
+                    "SELECT status,skipped_at FROM deliveries WHERE delivery_id=?1",
+                    [&args.delivery_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|error| store_error(error.into()))?;
+            let Some((status, existing)) = current else {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_found",
+                    message: "Delivery not found".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
+            };
+            if status == "skipped" {
+                // Repeat of an effective action: no state change, no new audit row.
+                let response =
+                    json!({"delivery_id":args.delivery_id,"status":"skipped","skipped_at":existing,"changed":false});
+                persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
+                tx.commit().map_err(|error| store_error(error.into()))?;
+                return Ok(response);
+            }
+            if !matches!(status.as_str(), "pending" | "sending") {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_actionable",
+                    message: "Only pending or sending deliveries can be skipped".into(),
+                    retryable: false,
+                    details: json!({"status":status}),
+                });
+            }
+            let skip_reason = reason.as_deref().unwrap_or("user_skip").to_string();
+            let changed = tx
+                .execute(
+                    "UPDATE deliveries
+                     SET status='skipped',skipped_at=?1,updated_at=?1,failure_reason=?2
+                     WHERE delivery_id=?3 AND status IN ('pending','sending')",
+                    rusqlite::params![now, skip_reason, args.delivery_id],
+                )
+                .map_err(|error| store_error(error.into()))?;
+            if changed != 1 {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_actionable",
+                    message: "Delivery state changed before the action".into(),
+                    retryable: true,
+                    details: json!({}),
+                });
+            }
+            record_delivery_action(
+                &tx,
+                &args.delivery_id,
+                "skip",
+                actor.actor_id().as_str(),
+                reason.as_deref(),
+                None,
+                &now,
+            )?;
+            let response = json!({"delivery_id":args.delivery_id,"status":"skipped","skipped_at":now,"changed":true});
+            persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
+            tx.commit().map_err(|error| store_error(error.into()))?;
+            Ok(response)
+        }
+        "delivery.snooze" => {
+            let args: DeliverySnoozeArgs = parse_args(request.args).map_err(invalid)?;
+            if args.delivery_id.trim().is_empty() || args.delivery_id.len() > 128 {
+                return Err(invalid("delivery_id must contain 1 to 128 characters".into()));
+            }
+            let reason = validate_delivery_action_reason(args.reason)?;
+            let snooze_until = chrono::DateTime::parse_from_rfc3339(args.snooze_until.trim())
+                .map_err(|_| invalid("snooze_until must be RFC3339".into()))?
+                .with_timezone(&Utc);
+            if snooze_until <= Utc::now() {
+                return Err(invalid("snooze_until must be in the future".into()));
+            }
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+            let snooze_at = snooze_until.to_rfc3339_opts(SecondsFormat::Micros, true);
+            let mut connection = store.connection().map_err(store_error)?;
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| store_error(error.into()))?;
+            let current: Option<(String, String, String, Option<String>, String, String)> = tx
+                .query_row(
+                    "SELECT status,delivery_kind,alarm_id,occurrence_id,recipient_key,recipient_snapshot_json
+                     FROM deliveries WHERE delivery_id=?1",
+                    [&args.delivery_id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(|error| store_error(error.into()))?;
+            let Some((status, kind, alarm_id, occurrence_id, recipient_key, snapshot)) = current
+            else {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_found",
+                    message: "Delivery not found".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
+            };
+            // Snooze applies to a not-yet-delivered reminder occurrence; it
+            // never touches the recurrence rule, the alarm trigger or the
+            // occurrence set.
+            if kind != "reminder" || !matches!(status.as_str(), "pending" | "sending") {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_actionable",
+                    message: "Only pending or sending reminders can be snoozed".into(),
+                    retryable: false,
+                    details: json!({"status":status}),
+                });
+            }
+            let existing_child: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM deliveries
+                     WHERE alarm_id=?1 AND recipient_key=?2 AND delivery_kind='snooze'
+                       AND (?3 IS NULL OR occurrence_id=?3)",
+                    rusqlite::params![alarm_id, recipient_key, occurrence_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| store_error(error.into()))?;
+            if existing_child > 0 {
+                return Err(ApiError {
+                    hint: None,
+                    code: "delivery_not_actionable",
+                    message: "This reminder already has a pending snooze delivery".into(),
+                    retryable: false,
+                    details: json!({}),
+                });
+            }
+            let digest = hex::encode(Sha256::digest(format!("{}|{}", args.delivery_id, snooze_at).as_bytes()));
+            let child_id = format!("snooze-{}", &digest[..32]);
+            tx.execute(
+                "INSERT INTO deliveries(delivery_id,alarm_id,occurrence_id,recipient_key,recipient_snapshot_json,
+                     idempotency_key,status,scheduled_at,next_attempt_at,cycle_id,attempt_count,created_at,updated_at,
+                     delivery_kind,parent_delivery_id)
+                 VALUES (?1,?2,?3,?4,?5,?6,'pending',?7,?7,?8,0,?9,?9,'snooze',?10)",
+                rusqlite::params![
+                    child_id,
+                    alarm_id,
+                    occurrence_id,
+                    recipient_key,
+                    snapshot,
+                    format!("snooze-key-{digest}"),
+                    snooze_at,
+                    format!("snooze-cycle-{}", &digest[..32]),
+                    now,
+                    args.delivery_id
+                ],
+            )
+            .map_err(|error| store_error(error.into()))?;
+            record_delivery_action(
+                &tx,
+                &args.delivery_id,
+                "snooze",
+                actor.actor_id().as_str(),
+                reason.as_deref(),
+                Some(&json!({"snooze_delivery_id": child_id})),
+                &now,
+            )?;
+            let response = json!({"delivery_id":args.delivery_id,"snooze_delivery_id":child_id,"status":"pending","scheduled_at":snooze_at});
             persist_api_response_in_transaction(&tx, idempotency_context.as_ref(), &response)?;
             tx.commit().map_err(|error| store_error(error.into()))?;
             Ok(response)
@@ -5540,6 +5920,7 @@ fn api_exit_code(code: &str) -> i32 {
         | "group_already_exists"
         | "group_required_link_limit"
         | "delivery_not_retryable"
+        | "delivery_not_actionable"
         | "idempotency_key_reused"
         | "idempotency_key_legacy_scope" => 4,
         "io_error"
@@ -5700,6 +6081,7 @@ pub fn handle(input: &str, root: &Path) -> (u16, Value) {
                 | "group_member_conflict"
                 | "group_required_link_limit"
                 | "delivery_not_retryable"
+                | "delivery_not_actionable"
                 | "idempotency_key_reused"
                 | "request_in_progress" => 409,
                 _ => 500,
@@ -10050,6 +10432,446 @@ mod tests {
                 ("delivery-legacy-skip".to_string(), "cancelled".to_string()),
                 ("delivery-new-skip".to_string(), "skipped".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn delivery_user_actions_record_immutable_audit_and_stay_idempotent() {
+        let root = setup_project();
+        execute(
+            request(
+                "api-test-project",
+                "calendar.event.create",
+                json!({
+                    "event_id":"action-event","title":"Action event","timezone_id":"UTC",
+                    "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "alarm.create",
+                json!({
+                    "alarm_id":"action-alarm","event_id":"action-event","trigger_type":"absolute",
+                    "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver_anyway",
+                    "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local"}}]
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
+                 VALUES
+                 ('delivery-act','action-alarm','user-1','{}','act-key','pending','2026-01-01T09:00:00Z','act-cycle',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+                 ('delivery-act2','action-alarm','user-2','{}','act2-key','pending','2026-01-01T09:00:00Z','act2-cycle',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+                 ('delivery-done','action-alarm','user-3','{}','done-key','delivered','2026-01-01T09:00:00Z','done-cycle',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+                 ('delivery-dead','action-alarm','user-4','{}','dead-key','cancelled','2026-01-01T09:00:00Z','dead-cycle',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+        let acknowledged = execute(
+            request(
+                "api-test-project",
+                "delivery.acknowledge",
+                json!({"delivery_id":"delivery-act"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(acknowledged["changed"], true);
+        assert_eq!(acknowledged["status"], "pending");
+        assert!(acknowledged["acknowledged_at"].is_string());
+
+        // Repeating the action is a no-op and never duplicates the audit row.
+        let repeated = execute(
+            request(
+                "api-test-project",
+                "delivery.acknowledge",
+                json!({"delivery_id":"delivery-act"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(repeated["changed"], false);
+        assert_eq!(repeated["acknowledged_at"], acknowledged["acknowledged_at"]);
+
+        let impossible = execute(
+            request(
+                "api-test-project",
+                "delivery.acknowledge",
+                json!({"delivery_id":"delivery-dead"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(impossible.code, "delivery_not_actionable");
+        let unknown = execute(
+            request(
+                "api-test-project",
+                "delivery.acknowledge",
+                json!({"delivery_id":"delivery-unknown"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(unknown.code, "delivery_not_found");
+
+        // Completion is only possible for a delivered reminder and never
+        // infers completion of any underlying task.
+        let premature = execute(
+            request(
+                "api-test-project",
+                "delivery.complete",
+                json!({"delivery_id":"delivery-act"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(premature.code, "delivery_not_actionable");
+        let completed = execute(
+            request(
+                "api-test-project",
+                "delivery.complete",
+                json!({"delivery_id":"delivery-done"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(completed["changed"], true);
+        let completed_again = execute(
+            request(
+                "api-test-project",
+                "delivery.complete",
+                json!({"delivery_id":"delivery-done"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(completed_again["changed"], false);
+
+        // A user skip persists the single lifecycle term 'skipped'.
+        let skipped = execute(
+            request(
+                "api-test-project",
+                "delivery.skip",
+                json!({"delivery_id":"delivery-act","reason":"not relevant anymore"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(skipped["status"], "skipped");
+        assert_eq!(skipped["changed"], true);
+        let skipped_again = execute(
+            request(
+                "api-test-project",
+                "delivery.skip",
+                json!({"delivery_id":"delivery-act"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(skipped_again["changed"], false);
+        let skipped_default = execute(
+            request(
+                "api-test-project",
+                "delivery.skip",
+                json!({"delivery_id":"delivery-act2"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(skipped_default["changed"], true);
+
+        let (status, failure_reason): (String, Option<String>) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT status,failure_reason FROM deliveries WHERE delivery_id='delivery-act'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "skipped");
+        assert_eq!(failure_reason.as_deref(), Some("not relevant anymore"));
+        let default_reason: Option<String> = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT failure_reason FROM deliveries WHERE delivery_id='delivery-act2'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(default_reason.as_deref(), Some("user_skip"));
+        let acknowledged_at: Option<String> = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT acknowledged_at FROM deliveries WHERE delivery_id='delivery-act'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(acknowledged_at.is_some());
+        let completed_at: Option<String> = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT completed_at FROM deliveries WHERE delivery_id='delivery-done'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(completed_at.is_some());
+
+        // One immutable audit row per effective action, in action order.
+        let actions: Vec<(String, String, String)> = store
+            .connection()
+            .unwrap()
+            .prepare("SELECT delivery_id,action,actor_id FROM delivery_actions ORDER BY action_id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let pairs: Vec<(String, String)> = actions
+            .iter()
+            .map(|(delivery_id, action, _)| (delivery_id.clone(), action.clone()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("delivery-act".to_string(), "acknowledge".to_string()),
+                ("delivery-done".to_string(), "complete".to_string()),
+                ("delivery-act".to_string(), "skip".to_string()),
+                ("delivery-act2".to_string(), "skip".to_string()),
+            ]
+        );
+        assert!(
+            actions
+                .iter()
+                .all(|(_, _, actor_id)| !actor_id.trim().is_empty())
+        );
+
+        // The audit history is append-only.
+        assert!(store
+            .connection()
+            .unwrap()
+            .execute(
+                "UPDATE delivery_actions SET reason='tampered' WHERE delivery_id='delivery-act'",
+                [],
+            )
+            .is_err());
+        assert!(
+            store
+                .connection()
+                .unwrap()
+                .execute(
+                    "DELETE FROM delivery_actions WHERE delivery_id='delivery-act'",
+                    [],
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn delivery_snooze_creates_one_off_child_without_touching_the_source() {
+        let root = setup_project();
+        execute(
+            request(
+                "api-test-project",
+                "calendar.event.create",
+                json!({
+                    "event_id":"snooze-event","title":"Snooze event","timezone_id":"UTC",
+                    "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "alarm.create",
+                json!({
+                    "alarm_id":"snooze-alarm","event_id":"snooze-event","trigger_type":"absolute",
+                    "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"deliver_anyway",
+                    "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local"}}]
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at)
+                 VALUES
+                 ('delivery-snooze','snooze-alarm','user-1','{}','snooze-key','pending','2026-01-01T09:00:00Z','snooze-cycle',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+                 ('delivery-snooze-done','snooze-alarm','user-2','{}','snooze-done-key','delivered','2026-01-01T09:00:00Z','snooze-done-cycle',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let alarm_before: (String, String) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT trigger_at,busy_policy FROM alarms WHERE alarm_id='snooze-alarm'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let occurrences_before: i64 = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM occurrences", [], |row| row.get(0))
+            .unwrap();
+
+        let snoozed = execute(
+            request(
+                "api-test-project",
+                "delivery.snooze",
+                json!({
+                    "delivery_id":"delivery-snooze","snooze_until":"2030-01-01T09:00:00Z",
+                    "reason":"remind me later"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        let child_id = snoozed["snooze_delivery_id"].as_str().unwrap().to_string();
+        assert_eq!(snoozed["delivery_id"], "delivery-snooze");
+        assert_eq!(snoozed["status"], "pending");
+        assert_eq!(snoozed["scheduled_at"], "2030-01-01T09:00:00.000000Z");
+
+        let child: (String, String, String, Option<String>, Option<String>, String) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT delivery_kind,COALESCE(parent_delivery_id,''),status,scheduled_at,next_attempt_at,idempotency_key
+                 FROM deliveries WHERE delivery_id=?1",
+                [&child_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(child.0, "snooze");
+        assert_eq!(child.1, "delivery-snooze");
+        assert_eq!(child.2, "pending");
+        assert_eq!(child.3.as_deref(), Some("2030-01-01T09:00:00.000000Z"));
+        assert_eq!(child.4.as_deref(), Some("2030-01-01T09:00:00.000000Z"));
+        assert_ne!(child.5, "snooze-key");
+
+        // The source delivery, the alarm trigger and the occurrence set are
+        // untouched: snooze never modifies recurrence or the original trigger.
+        let parent: (String, String) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT status,scheduled_at FROM deliveries WHERE delivery_id='delivery-snooze'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            parent,
+            ("pending".to_string(), "2026-01-01T09:00:00Z".to_string())
+        );
+        let alarm_after: (String, String) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT trigger_at,busy_policy FROM alarms WHERE alarm_id='snooze-alarm'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(alarm_before, alarm_after);
+        let occurrences_after: i64 = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM occurrences", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(occurrences_before, occurrences_after);
+
+        // A second snooze while the child is pending is not actionable.
+        let repeated = execute(
+            request(
+                "api-test-project",
+                "delivery.snooze",
+                json!({"delivery_id":"delivery-snooze","snooze_until":"2030-02-01T09:00:00Z"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(repeated.code, "delivery_not_actionable");
+
+        // A past snooze instant is rejected before any state change.
+        let past = execute(
+            request(
+                "api-test-project",
+                "delivery.snooze",
+                json!({"delivery_id":"delivery-snooze","snooze_until":"2020-01-01T09:00:00Z"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(past.code, "invalid_request");
+
+        // Delivered reminders cannot be snoozed.
+        let delivered = execute(
+            request(
+                "api-test-project",
+                "delivery.snooze",
+                json!({"delivery_id":"delivery-snooze-done","snooze_until":"2030-01-01T09:00:00Z"}),
+            ),
+            root.path(),
+        )
+        .unwrap_err();
+        assert_eq!(delivered.code, "delivery_not_actionable");
+
+        // The audit row records the child identity in its payload.
+        let payload: String = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT payload_json FROM delivery_actions WHERE action='snooze'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            payload.contains(&child_id),
+            "payload must reference {child_id}"
         );
     }
 
