@@ -80,10 +80,12 @@ the execution record of that task.
 
 ## Gates
 
-- [ ] G.1 `cargo fmt` exits 0.
-- [ ] G.2 `cargo clippy --all-targets -- -D warnings` exits 0.
-- [ ] G.3 `cargo test` exits 0.
-- [ ] G.4 `openspec validate --all` and `openspec validate agent-ergonomics --strict` exit 0.
+- [x] G.1 `cargo fmt` exits 0.
+- [x] G.2 `cargo clippy --all-targets -- -D warnings` exits 0.
+- [x] G.3 `cargo test` exits 0.
+- [ ] G.4 `openspec validate --all` and `openspec validate agent-ergonomics --strict` exit 0. Open: the
+      strict validation of this change passes; `--all` reports 1 failed item, the unrelated change
+      `add-time-events-recurrence-reminders` (two requirements without scenarios), untouched here.
 
 ## Execution record
 
@@ -530,3 +532,24 @@ add_default_status_and_cancelled_create_follow_project_config` 3 passed — all 
 --check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate
 agent-ergonomics --strict` valid. Docs: `.agents/skills/todoing/SKILL.md` now states that the text
 form lists the events. Full `cargo test` is left to the main agent.
+
+### Final gates (run by the main agent after task J)
+
+```
+cargo test
+test result: ok. 419 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 386.32s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.96s
+test result: ok. 127 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 128.24s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+cargo_test_exit=0
+
+openspec validate --all
+Totals: 21 passed, 1 failed (22 items)
+Details: openspec validate add-time-events-recurrence-reminders --type change
+
+openspec validate agent-ergonomics --strict
+Change 'agent-ergonomics' is valid
+```
+
+`cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` exited 0 at the acceptance of
+every task. Not verified: CI on the remote — pushing is forbidden.
