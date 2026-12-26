@@ -140,7 +140,7 @@ impl Store {
                     let delivery_id = format!("d-{digest}");
                     let idempotency_key = format!("todoing:v1:{digest}");
                     let cycle_id = format!("c-{}", &digest[..32]);
-                    let initial_status = if skipped_busy { "cancelled" } else { "pending" };
+                    let initial_status = if skipped_busy { "skipped" } else { "pending" };
                     let skipped_at = skipped_busy.then_some(now_text.as_str());
                     let failure_reason = skipped_busy.then_some("busy_policy");
                     let inserted = transaction.execute(
@@ -171,7 +171,7 @@ impl Store {
                         }
                     } else if skipped_busy {
                         let changed = transaction.execute(
-                            "UPDATE deliveries SET status='cancelled',failure_reason='busy_policy',skipped_at=?1,updated_at=?1
+                            "UPDATE deliveries SET status='skipped',failure_reason='busy_policy',skipped_at=?1,updated_at=?1
                              WHERE delivery_id=?2 AND status='pending'",
                             params![now_text, delivery_id],
                         )?;
@@ -817,7 +817,7 @@ mod tests {
             [],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
         ).unwrap();
-        assert_eq!(skipped.0, "cancelled");
+        assert_eq!(skipped.0, "skipped");
         assert!(skipped.1.is_some());
         assert_eq!(skipped.2.as_deref(), Some("busy_policy"));
     }

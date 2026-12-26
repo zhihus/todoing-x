@@ -14,7 +14,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const SCHEMA_VERSION: u32 = 19;
+const SCHEMA_VERSION: u32 = 20;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/0001_initial.sql");
 const ARCHIVE_SCHEMA: &str = include_str!("../../migrations/0002_task_archive.sql");
@@ -56,6 +56,8 @@ const API_REQUEST_OPERATION_SCOPE_SCHEMA: &str =
     include_str!("../../migrations/0018_api_request_operation_scope.sql");
 const API_ATOMIC_CLAIM_CONTRACT_SCHEMA: &str =
     include_str!("../../migrations/0019_api_atomic_claim_contract.sql");
+const DELIVERY_LIFECYCLE_SCHEMA: &str =
+    include_str!("../../migrations/0020_delivery_lifecycle_actions.sql");
 const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "schema_migrations"),
     ("table", "api_requests"),
@@ -91,6 +93,7 @@ const REQUIRED_SCHEMA_OBJECTS: &[(&str, &str)] = &[
     ("table", "alarm_recipients"),
     ("table", "deliveries"),
     ("table", "delivery_attempts"),
+    ("table", "delivery_actions"),
     ("table", "recovery_batches"),
     ("table", "recovery_missed_deliveries"),
     ("table", "recovery_batch_attempts"),
@@ -433,6 +436,15 @@ impl Store {
         connection.execute(
             "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (19, ?1, ?2)",
             params![api_atomic_claim_contract_schema_checksum(), created_at],
+        )?;
+        connection.execute_batch(DELIVERY_LIFECYCLE_SCHEMA)?;
+        connection.execute(
+            "UPDATE store_metadata SET value = '20' WHERE key = 'schema_version'",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (20, ?1, ?2)",
+            params![delivery_lifecycle_schema_checksum(), created_at],
         )?;
         connection.execute_batch("COMMIT;")?;
         drop(connection);
@@ -2114,6 +2126,43 @@ fn migrate_schema(
         transaction.commit()?;
     }
 
+    if version <= 19 {
+        create_pre_upgrade_snapshot(connection, todoing_dir, project_id, 19, 20)?;
+        // The deliveries rebuild drops and recreates the table while
+        // delivery_attempts still references it by name. SQLite ignores
+        // foreign_keys toggles inside a transaction, so the pragma is applied
+        // around the exclusive transaction.
+        connection.execute_batch("PRAGMA foreign_keys = OFF;")?;
+        let result = (|| -> Result<(), StoreError> {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            let locked_version = metadata_value(&transaction, "schema_version")?
+                .parse::<u32>()
+                .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
+            if locked_version == 19 {
+                verify_migration_checksum(&transaction, 19)?;
+                transaction.execute_batch(DELIVERY_LIFECYCLE_SCHEMA)?;
+                transaction.execute(
+                    "UPDATE store_metadata SET value = '20' WHERE key = 'schema_version'",
+                    [],
+                )?;
+                transaction.execute(
+                    "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (20, ?1, ?2)",
+                    params![
+                        delivery_lifecycle_schema_checksum(),
+                        Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+                    ],
+                )?;
+            } else if locked_version > SCHEMA_VERSION {
+                return Err(StoreError::UnsupportedSchemaVersion(locked_version));
+            }
+            transaction.commit()?;
+            Ok(())
+        })();
+        connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+        result?;
+    }
+
     validate_schema(connection)
 }
 
@@ -2471,6 +2520,7 @@ fn migration_sql(version: u32) -> &'static str {
         17 => TASK_GROUPS_SCHEMA,
         18 => API_REQUEST_OPERATION_SCOPE_SCHEMA,
         19 => API_ATOMIC_CLAIM_CONTRACT_SCHEMA,
+        20 => DELIVERY_LIFECYCLE_SCHEMA,
         other => unreachable!("migration {other} has no registered SQL"),
     }
 }
@@ -2532,6 +2582,7 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     verify_migration_checksum(connection, 17)?;
     verify_migration_checksum(connection, 18)?;
     verify_migration_checksum(connection, 19)?;
+    verify_migration_checksum(connection, 20)?;
 
     let atomic_mode_column: i64 = connection.query_row(
         "SELECT COUNT(*) FROM pragma_table_info('api_requests') WHERE name='transaction_mode'",
@@ -2620,6 +2671,10 @@ fn api_request_operation_scope_schema_checksum() -> String {
 
 fn api_atomic_claim_contract_schema_checksum() -> String {
     migration_checksum(API_ATOMIC_CLAIM_CONTRACT_SCHEMA)
+}
+
+fn delivery_lifecycle_schema_checksum() -> String {
+    migration_checksum(DELIVERY_LIFECYCLE_SCHEMA)
 }
 
 #[cfg(test)]

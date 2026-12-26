@@ -94,7 +94,7 @@ fn verify_reports_integrity_and_schema_version() {
 
     assert_eq!(report.integrity_check, "ok");
     assert_eq!(report.foreign_key_violations, 0);
-    assert_eq!(report.schema_version, 19);
+    assert_eq!(report.schema_version, 20);
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn schema_v12_adds_fenced_delivery_claims_and_scheduler_watermark() {
         )
         .unwrap();
     assert_eq!(scheduler_table, 1);
-    assert_eq!(store.verify().unwrap().schema_version, 19);
+    assert_eq!(store.verify().unwrap().schema_version, 20);
 }
 
 #[test]
@@ -199,14 +199,15 @@ fn schema_v11_upgrade_uses_backup_gate_and_installs_scheduler_state() {
          ALTER TABLE deliveries DROP COLUMN recipient_snapshot_json;
          DROP TABLE api_requests;
          DROP TABLE api_requests_legacy_v16;
-         DELETE FROM schema_migrations WHERE version IN (12,13,14,15,16,17,18,19);
+         DROP TABLE delivery_actions;
+             DELETE FROM schema_migrations WHERE version IN (12,13,14,15,16,17,18,19,20);
          UPDATE store_metadata SET value='11' WHERE key='schema_version';",
         )
         .unwrap();
     drop(connection);
 
     let migrated = Store::open(root.path(), None).unwrap();
-    assert_eq!(migrated.verify().unwrap().schema_version, 19);
+    assert_eq!(migrated.verify().unwrap().schema_version, 20);
     let backup_dir = root.path().join(".todoing").join("backups");
     let manifests = std::fs::read_dir(&backup_dir)
         .unwrap()
@@ -289,7 +290,7 @@ fn schema_v13_persists_immutable_delivery_recipient_snapshot() {
         [], |row| row.get(0)
     ).unwrap();
     assert_eq!(default_value, "'{}'");
-    assert_eq!(store.verify().unwrap().schema_version, 19);
+    assert_eq!(store.verify().unwrap().schema_version, 20);
 }
 
 #[test]
@@ -321,7 +322,7 @@ fn schema_v15_supports_explicit_fallback_delivery_identity() {
         )
         .unwrap();
     assert_eq!(fallback_index, 1);
-    assert_eq!(store.verify().unwrap().schema_version, 19);
+    assert_eq!(store.verify().unwrap().schema_version, 20);
 }
 
 #[test]
@@ -404,7 +405,7 @@ fn schema_v4_enforces_calendar_recurrence_and_delivery_identity() {
             .execute("DELETE FROM delivery_attempts WHERE attempt_id = 1", [])
             .is_err()
     );
-    assert_eq!(store.verify().unwrap().schema_version, 19);
+    assert_eq!(store.verify().unwrap().schema_version, 20);
 }
 
 #[test]
@@ -563,14 +564,14 @@ fn open_rejects_unknown_schema_versions() {
         .connection()
         .unwrap()
         .execute(
-            "UPDATE store_metadata SET value = '20' WHERE key = 'schema_version'",
+            "UPDATE store_metadata SET value = '21' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
 
     assert!(matches!(
         Store::open(root.path(), None),
-        Err(StoreError::UnsupportedSchemaVersion(20))
+        Err(StoreError::UnsupportedSchemaVersion(21))
     ));
 }
 
@@ -605,7 +606,8 @@ fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
         .execute_batch(
             "DROP TABLE api_requests;
              DROP TABLE api_requests_legacy_v16;
-             DELETE FROM schema_migrations WHERE version IN (17,18,19);
+             DROP TABLE delivery_actions;
+             DELETE FROM schema_migrations WHERE version IN (17,18,19,20);
              UPDATE store_metadata SET value='16' WHERE key='schema_version';",
         )
         .unwrap();
@@ -629,7 +631,7 @@ fn schema_v16_upgrade_preserves_legacy_idempotency_claims() {
     drop(connection);
 
     let migrated = Store::open(root.path(), None).unwrap();
-    assert_eq!(migrated.verify().unwrap().schema_version, 19);
+    assert_eq!(migrated.verify().unwrap().schema_version, 20);
     let connection = migrated.connection().unwrap();
     let legacy_count: i64 = connection
         .query_row("SELECT COUNT(*) FROM api_requests_legacy_v16", [], |row| {
@@ -668,7 +670,8 @@ fn schema_v18_upgrade_marks_existing_processing_claims_legacy_and_creates_backup
     connection
         .execute_batch(
             "ALTER TABLE api_requests DROP COLUMN transaction_mode;
-             DELETE FROM schema_migrations WHERE version=19;
+             DROP TABLE delivery_actions;
+             DELETE FROM schema_migrations WHERE version IN (19,20);
              UPDATE store_metadata SET value='18' WHERE key='schema_version';",
         )
         .unwrap();
@@ -688,7 +691,7 @@ fn schema_v18_upgrade_marks_existing_processing_claims_legacy_and_creates_backup
     drop(connection);
 
     let migrated = Store::open(root.path(), None).unwrap();
-    assert_eq!(migrated.verify().unwrap().schema_version, 19);
+    assert_eq!(migrated.verify().unwrap().schema_version, 20);
     let connection = migrated.connection().unwrap();
     let transaction_mode: String = connection
         .query_row(
@@ -713,6 +716,102 @@ fn schema_v18_upgrade_marks_existing_processing_claims_legacy_and_creates_backup
 }
 
 #[test]
+fn schema_v19_upgrade_preserves_rows_and_adds_delivery_lifecycle() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let database = store.database_path().to_path_buf();
+    drop(store);
+
+    // Simulate a v19 database: busy-skip rows persisted as 'cancelled'
+    // (the historical representation) plus an ordinary cancellation row.
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO calendar_events(event_id,title,timezone_id,start_at,end_at,status,created_at,updated_at)
+             VALUES ('event-legacy','Legacy event','UTC','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z','active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+             INSERT INTO alarms(alarm_id,event_id,trigger_type,trigger_at,enabled,busy_policy,created_at,updated_at)
+             VALUES ('alarm-legacy','event-legacy','absolute','2026-01-01T09:00:00Z',1,'skip','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+             INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,idempotency_key,
+                                    status,scheduled_at,cycle_id,attempt_count,
+                                    created_at,updated_at,skipped_at,failure_reason)
+             VALUES ('delivery-legacy-skip','alarm-legacy','recipient-1','key-legacy',
+                     'cancelled','2026-01-01T09:00:00Z','cycle-legacy',0,
+                     '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',
+                     '2026-01-01T09:00:00Z','busy_policy');
+             INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,idempotency_key,
+                                    status,scheduled_at,cycle_id,attempt_count,
+                                    created_at,updated_at)
+             VALUES ('delivery-legacy-cancel','alarm-legacy','recipient-2','key-cancel',
+                     'cancelled','2026-01-01T09:00:00Z','cycle-cancel',0,
+                     '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+             DROP TABLE delivery_actions;
+             DELETE FROM schema_migrations WHERE version=20;
+             UPDATE store_metadata SET value='19' WHERE key='schema_version';",
+        )
+        .unwrap();
+    drop(connection);
+
+    let migrated = Store::open(root.path(), None).unwrap();
+    assert_eq!(migrated.verify().unwrap().schema_version, 20);
+
+    let connection = Connection::open(&database).unwrap();
+    let (skip_status, skip_at, cancel_status): (String, Option<String>, String) = connection
+        .query_row(
+            "SELECT s.status,s.skipped_at,c.status FROM deliveries s
+             JOIN deliveries c ON c.delivery_id='delivery-legacy-cancel'
+             WHERE s.delivery_id='delivery-legacy-skip'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        skip_status, "cancelled",
+        "historical busy-skip rows must not be rewritten"
+    );
+    assert!(skip_at.is_some());
+    assert_eq!(cancel_status, "cancelled");
+
+    connection
+        .execute(
+            "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,idempotency_key,
+                                    status,scheduled_at,cycle_id,attempt_count,
+                                    created_at,updated_at,skipped_at,failure_reason)
+             VALUES ('delivery-new-skip','alarm-legacy','recipient-3','key-new',
+                     'skipped','2026-01-01T09:00:00Z','cycle-new',0,
+                     '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',
+                     '2026-01-01T09:00:00Z','busy_policy')",
+            [],
+        )
+        .unwrap();
+
+    connection
+        .execute(
+            "INSERT INTO delivery_actions(delivery_id,action,actor_id,created_at)
+             VALUES ('delivery-legacy-skip','skip','actor-1','2026-01-01T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let tamper = connection.execute(
+        "UPDATE delivery_actions SET reason='tampered' WHERE delivery_id='delivery-legacy-skip'",
+        [],
+    );
+    assert!(tamper.is_err(), "delivery_actions must be append-only");
+    drop(connection);
+
+    let backup_found = std::fs::read_dir(root.path().join(".todoing").join("backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("pre-upgrade-v19-to-v20")
+        });
+    assert!(backup_found, "v19-to-v20 migration must create a backup");
+}
+
+#[test]
 fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
@@ -721,14 +820,15 @@ fn schema_v15_upgrade_creates_backup_and_request_idempotency_ledger() {
         .execute_batch(
             "DROP TABLE api_requests;
              DROP TABLE api_requests_legacy_v16;
-             DELETE FROM schema_migrations WHERE version IN (16,17,18,19);
+             DROP TABLE delivery_actions;
+             DELETE FROM schema_migrations WHERE version IN (16,17,18,19,20);
              UPDATE store_metadata SET value='15' WHERE key='schema_version';",
         )
         .unwrap();
     drop(connection);
 
     let reopened = Store::open(root.path(), None).unwrap();
-    assert_eq!(reopened.verify().unwrap().schema_version, 19);
+    assert_eq!(reopened.verify().unwrap().schema_version, 20);
     let ledger_exists: i64 = reopened
         .connection()
         .unwrap()
@@ -787,7 +887,7 @@ fn open_rejects_checksum_drift_and_succeeds_after_checksum_repair() {
     drop(connection);
 
     let reopened = Store::open(root.path(), None).unwrap();
-    assert_eq!(reopened.verify().unwrap().schema_version, 19);
+    assert_eq!(reopened.verify().unwrap().schema_version, 20);
 }
 
 #[test]
@@ -832,7 +932,7 @@ fn open_accepts_stale_crlf_migration_checksums() {
     drop(connection);
 
     let reopened = Store::open(root.path(), None).unwrap();
-    assert_eq!(reopened.verify().unwrap().schema_version, 19);
+    assert_eq!(reopened.verify().unwrap().schema_version, 20);
 }
 
 #[test]
@@ -1194,7 +1294,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect();
-    assert_eq!(backup_files.len(), 18);
+    assert_eq!(backup_files.len(), 19);
     for backup_path in &backup_files {
         let manifest_path = backup_path.with_file_name(format!(
             "{}.manifest.json",
@@ -1210,7 +1310,7 @@ fn opening_a_v1_store_applies_all_migrations_without_changing_existing_tasks() {
     }
 
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 19);
+    assert_eq!(report.schema_version, 20);
 
     let migrated = store.connection().unwrap();
     let archive_columns: Vec<String> = {
@@ -1390,7 +1490,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
     )
     .unwrap();
     let report = store.verify().unwrap();
-    assert_eq!(report.schema_version, 19);
+    assert_eq!(report.schema_version, 20);
 
     let backup_files = std::fs::read_dir(todoing_dir.join("backups"))
         .unwrap()
@@ -1398,7 +1498,7 @@ fn opening_a_v2_store_applies_extensions_migration_and_preserves_existing_data()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
         .collect::<Vec<_>>();
-    assert_eq!(backup_files.len(), 17);
+    assert_eq!(backup_files.len(), 18);
     let manifests = backup_files
         .iter()
         .map(|backup_path| {
@@ -1659,7 +1759,7 @@ fn failed_archive_schema_migration_rolls_back_all_ddl_and_version_changes() {
         Some(&ProjectId::new("task-repository-tests").unwrap()),
     )
     .unwrap();
-    assert_eq!(reopened.verify().unwrap().schema_version, 19);
+    assert_eq!(reopened.verify().unwrap().schema_version, 20);
     let migrated = reopened.connection().unwrap();
     let archive_index: i64 = migrated
         .query_row(
@@ -1817,7 +1917,7 @@ fn opening_a_representative_v3_store_preserves_source_and_data_through_v6() {
     let source_hash = hex::encode(sha2::Sha256::digest(std::fs::read(&source_copy).unwrap()));
 
     let store = Store::open(root.path(), Some(&ProjectId::new(project).unwrap())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 19);
+    assert_eq!(store.verify().unwrap().schema_version, 20);
 
     let source_after = std::fs::read(&source_copy).unwrap();
     assert_eq!(
@@ -1972,11 +2072,11 @@ fn build_v3_store(root: &Path) {
 }
 
 #[test]
-fn fresh_store_reports_schema_version_nineteen_with_nineteen_checksum_rows() {
+fn fresh_store_reports_schema_version_twenty_with_twenty_checksum_rows() {
     let root = tempdir().unwrap();
     let store = Store::initialize(root.path(), project_id()).unwrap();
 
-    assert_eq!(store.verify().unwrap().schema_version, 19);
+    assert_eq!(store.verify().unwrap().schema_version, 20);
 
     let connection = store.connection().unwrap();
     let version: String = connection
@@ -1986,13 +2086,13 @@ fn fresh_store_reports_schema_version_nineteen_with_nineteen_checksum_rows() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "19");
+    assert_eq!(version, "20");
     let checksum_rows: i64 = connection
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(checksum_rows, 19);
+    assert_eq!(checksum_rows, 20);
     let group_objects: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name IN ('task_groups', 'task_group_members', 'task_group_links')) OR (type = 'index' AND name IN ('idx_group_members_task', 'idx_group_members_order', 'idx_group_links_order', 'idx_groups_updated'))",
@@ -2040,7 +2140,7 @@ fn opening_a_v3_store_applies_all_migrations_and_preserves_existing_data() {
     }
 
     let store = Store::open(root.path(), Some(&project_id())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 19);
+    assert_eq!(store.verify().unwrap().schema_version, 20);
 
     let connection = store.connection().unwrap();
     let task: (String, String, Option<String>, Option<String>, i64) = connection
@@ -2094,13 +2194,13 @@ fn opening_a_v3_store_applies_all_migrations_and_preserves_existing_data() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "19");
+    assert_eq!(version, "20");
     let checksum_rows: i64 = connection
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(checksum_rows, 19);
+    assert_eq!(checksum_rows, 20);
 }
 
 #[test]
@@ -2241,7 +2341,7 @@ fn build_legacy_v4_group_store(root: &Path) {
 }
 
 #[test]
-fn opening_a_legacy_v4_group_store_reconciles_to_schema_nineteen() {
+fn opening_a_legacy_v4_group_store_reconciles_to_schema_twenty() {
     let root = tempdir().unwrap();
     build_legacy_v4_group_store(root.path());
     assert_eq!(
@@ -2263,7 +2363,7 @@ fn opening_a_legacy_v4_group_store_reconciles_to_schema_nineteen() {
     }
 
     let store = Store::open(root.path(), Some(&project_id())).unwrap();
-    assert_eq!(store.verify().unwrap().schema_version, 19);
+    assert_eq!(store.verify().unwrap().schema_version, 20);
 
     let connection = store.connection().unwrap();
     let version: String = connection
@@ -2273,13 +2373,13 @@ fn opening_a_legacy_v4_group_store_reconciles_to_schema_nineteen() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "19");
+    assert_eq!(version, "20");
     let checksum_rows: i64 = connection
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(checksum_rows, 19);
+    assert_eq!(checksum_rows, 20);
     // Row 4 must now carry the calendar checksum, not the legacy group one.
     let row4: String = connection
         .query_row(
@@ -2338,7 +2438,8 @@ fn opening_a_v16_store_applies_the_groups_migration_normally() {
              DROP TABLE task_group_links;
              DROP TABLE task_groups;
              DROP TABLE api_requests_legacy_v16;
-             DELETE FROM schema_migrations WHERE version IN (17,18,19);
+             DROP TABLE delivery_actions;
+             DELETE FROM schema_migrations WHERE version IN (17,18,19,20);
              UPDATE store_metadata SET value = '16' WHERE key = 'schema_version';",
         )
         .unwrap();
@@ -2346,7 +2447,7 @@ fn opening_a_v16_store_applies_the_groups_migration_normally() {
     drop(store);
 
     let reopened = Store::open(root.path(), Some(&project_id())).unwrap();
-    assert_eq!(reopened.verify().unwrap().schema_version, 19);
+    assert_eq!(reopened.verify().unwrap().schema_version, 20);
     let group_objects: i64 = reopened
         .connection()
         .unwrap()

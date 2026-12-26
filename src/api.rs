@@ -2731,7 +2731,13 @@ fn execute_once(request: Request, root: &Path, fallback: Option<&str>) -> Result
             ).map_err(|error| store_error(error.into()))?;
             let delivery = if delivery["skipped_at"].is_string() {
                 let mut value = delivery;
-                value["status"] = json!("skipped");
+                // Historical busy-skip rows were persisted as 'cancelled';
+                // they are displayed as the single lifecycle term 'skipped'
+                // while the stored value stays unchanged.
+                if value["status"] == json!("cancelled") {
+                    value["original_status"] = json!("cancelled");
+                    value["status"] = json!("skipped");
+                }
                 value
             } else { delivery };
             Ok(json!({"delivery_id":args.delivery_id,"delivery":delivery,"attempts":attempts}))
@@ -8736,7 +8742,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(capabilities["api_version"], 1);
-        assert_eq!(capabilities["schema_version"], 19);
+        assert_eq!(capabilities["schema_version"], 20);
         assert_eq!(capabilities["operation_schemas"]["version"], 1);
         assert_eq!(capabilities["response_schemas"]["version"], 1);
         assert_eq!(capabilities["recurrence_grammar_version"], "1");
@@ -9684,7 +9690,7 @@ mod tests {
         let restore_request_id = "00000000-0000-4000-8000-000000000845";
         restore_request.request_id = Some(restore_request_id.into());
         let restore_response = execute(restore_request.clone(), root.path()).unwrap();
-        assert_eq!(restore_response["restored"]["schema_version"], 19);
+        assert_eq!(restore_response["restored"]["schema_version"], 20);
         assert_eq!(
             execute(restore_request, root.path()).unwrap(),
             restore_response
@@ -9929,6 +9935,122 @@ mod tests {
         )
         .unwrap();
         assert_eq!(history_after["attempts"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn delivery_history_normalizes_busy_skip_status_without_rewriting_rows() {
+        let root = setup_project();
+        execute(
+            request(
+                "api-test-project",
+                "calendar.event.create",
+                json!({
+                    "event_id":"skip-event","title":"Skip event","timezone_id":"UTC",
+                    "start_at":"2026-01-01T10:00:00Z","end_at":"2026-01-01T11:00:00Z"
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        execute(
+            request(
+                "api-test-project",
+                "alarm.create",
+                json!({
+                    "alarm_id":"skip-alarm","event_id":"skip-event","trigger_type":"absolute",
+                    "trigger_at":"2026-01-01T09:00:00Z","busy_policy":"skip",
+                    "recipients":[{"recipient_key":"user-1","recipient_snapshot":{"channel":"local"}}]
+                }),
+            ),
+            root.path(),
+        )
+        .unwrap();
+
+        let store = Store::open(
+            root.path(),
+            Some(&ProjectId::new("api-test-project").unwrap()),
+        )
+        .unwrap();
+        let connection = store.connection().unwrap();
+        // Historical busy-skip row persisted as 'cancelled' (pre-v20).
+        connection
+            .execute(
+                "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at,skipped_at,failure_reason)
+                 VALUES ('delivery-legacy-skip','skip-alarm','user-1','{}','legacy-key','cancelled','2026-01-01T09:00:00Z','legacy-cycle',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','2026-01-01T09:00:00Z','busy_policy')",
+                [],
+            )
+            .unwrap();
+        // New busy-skip row persisted as 'skipped' (v20+).
+        connection
+            .execute(
+                "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at,skipped_at,failure_reason)
+                 VALUES ('delivery-new-skip','skip-alarm','user-2','{}','new-key','skipped','2026-01-01T09:00:00Z','new-cycle',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','2026-01-01T09:00:00Z','busy_policy')",
+                [],
+            )
+            .unwrap();
+        // Ordinary cancellation (alarm disabled source) stays 'cancelled'.
+        connection
+            .execute(
+                "INSERT INTO deliveries(delivery_id,alarm_id,recipient_key,recipient_snapshot_json,idempotency_key,status,scheduled_at,cycle_id,attempt_count,created_at,updated_at,failure_reason)
+                 VALUES ('delivery-disabled','skip-alarm','user-3','{}','disabled-key','cancelled','2026-01-01T09:00:00Z','disabled-cycle',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','alarm_disabled')",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+
+        let legacy = execute(
+            request(
+                "api-test-project",
+                "delivery.history.list",
+                json!({"delivery_id":"delivery-legacy-skip"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(legacy["delivery"]["status"], "skipped");
+        assert_eq!(legacy["delivery"]["original_status"], "cancelled");
+
+        let new_skip = execute(
+            request(
+                "api-test-project",
+                "delivery.history.list",
+                json!({"delivery_id":"delivery-new-skip"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(new_skip["delivery"]["status"], "skipped");
+        assert!(new_skip["delivery"].get("original_status").is_none());
+
+        let disabled = execute(
+            request(
+                "api-test-project",
+                "delivery.history.list",
+                json!({"delivery_id":"delivery-disabled"}),
+            ),
+            root.path(),
+        )
+        .unwrap();
+        assert_eq!(disabled["delivery"]["status"], "cancelled");
+
+        // The stored values were never rewritten.
+        let stored: Vec<(String, String)> = store
+            .connection()
+            .unwrap()
+            .prepare("SELECT delivery_id,status FROM deliveries ORDER BY delivery_id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            stored,
+            vec![
+                ("delivery-disabled".to_string(), "cancelled".to_string()),
+                ("delivery-legacy-skip".to_string(), "cancelled".to_string()),
+                ("delivery-new-skip".to_string(), "skipped".to_string()),
+            ]
+        );
     }
 
     #[test]
