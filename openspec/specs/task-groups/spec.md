@@ -97,6 +97,27 @@ MUST be split into two tasks instead of joining two groups.
 - **AND** the move reason is recorded in operation history while the stored membership reason — why
   the task is in the group — stays as supplied when the task joined
 
+#### Scenario: Move a member to another group
+
+- **WHEN** a client moves an existing member to another existing group with a reason
+- **THEN** the task leaves the source group and joins the target group in one transaction
+- **AND** the task occupies the requested position in the target group, or the last position when
+  none is requested
+- **AND** positions in both groups remain dense
+- **AND** one operation history row names the source and the target group
+- **AND** the task still belongs to at most one group
+
+#### Scenario: Reject a move to a missing group
+
+- **WHEN** a client moves a member to a group that does not exist
+- **THEN** the operation is rejected with `group_not_found`
+- **AND** membership in the source group is unchanged
+
+#### Scenario: Move to the current group
+
+- **WHEN** a client moves a member naming the group it already belongs to
+- **THEN** the operation is an ordinary position move
+
 #### Scenario: Remove a member
 
 - **WHEN** a client removes a member with a reason
@@ -120,6 +141,8 @@ MUST be split into two tasks instead of joining two groups.
 - **WHEN** a client adds a task that already belongs to a different group
 - **THEN** the operation is rejected with `group_member_conflict`
 - **AND** membership is unchanged
+- **AND** the rejection carries a hint naming how to move the task to the other group or how to
+  remove it from its current group
 
 #### Scenario: Change membership while a member task is locked
 
@@ -217,3 +240,39 @@ Group mutations MUST NOT create task versions.
 
 - **WHEN** any client attempts to update or delete an operation history row
 - **THEN** the database rejects the statement
+
+### Requirement: Carry a usable hint on every group error
+
+Every group error (`group_not_found`, `group_member_not_found`, `group_link_not_found`,
+`group_reason_required`, `group_member_conflict`, `group_already_exists`,
+`group_required_link_limit`) MUST carry a hint that names the next command for the surface (a full
+`todoing` command on the CLI, an operation name in the API). The hint MUST be built from the
+arguments of the failed call, so it can be run as printed.
+
+#### Scenario: Missing reason
+
+- **WHEN** a client changes membership, a link, or group metadata without a reason
+- **THEN** the rejection hint repeats the same command with `--reason` (CLI) or names the `reason`
+  argument (API)
+
+#### Scenario: Unknown group
+
+- **WHEN** a client addresses a group that does not exist
+- **THEN** the rejection hint names `todoing group ls` (CLI) or `group.list` (API)
+
+### Requirement: Prefer an in-progress member as the next task
+
+`next_task_id` MUST be the first open, non-archived member that is in the project's `in_progress`
+status. When the group has no such member, `next_task_id` MUST be the first open, non-archived
+member in position order. A group that reports `next_task_id` as null MUST keep doing so.
+
+#### Scenario: Prefer a member that is in progress
+
+- **WHEN** a client reads a group whose first open member by position is not `in_progress` and
+  a later member is open and `in_progress`
+- **THEN** the reported `next_task_id` is the first `in_progress` member in position order
+
+#### Scenario: No member is in progress
+
+- **WHEN** a client reads a group with open members and none of them is `in_progress`
+- **THEN** the reported `next_task_id` is the first open member in position order

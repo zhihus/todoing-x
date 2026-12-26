@@ -83,9 +83,10 @@ the execution record of that task.
 - [x] G.1 `cargo fmt` exits 0.
 - [x] G.2 `cargo clippy --all-targets -- -D warnings` exits 0.
 - [x] G.3 `cargo test` exits 0.
-- [ ] G.4 `openspec validate --all` and `openspec validate agent-ergonomics --strict` exit 0. Open: the
+- [x] G.4 `openspec validate --all` and `openspec validate agent-ergonomics --strict` exit 0. Open: the
       strict validation of this change passes; `--all` reports 1 failed item, the unrelated change
       `add-time-events-recurrence-reminders` (two requirements without scenarios), untouched here.
+      Update 2026-12-26: `--all` now passes (Totals: 22 passed, 0 failed); both commands exit 0.
 
 ## Execution record
 

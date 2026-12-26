@@ -148,3 +148,13 @@ operation names, MUST be skipped without error.
 - **WHEN** a store contains a task whose status is non-terminal while its outcome is terminal
 - **THEN** the task opens, lists, and reads without failing
 - **AND** `returns` derivation completes normally
+
+### Requirement: Print history events as text
+
+The text form of `todoing history <id>` MUST print one line per recorded event with its operation,
+actor, and time. The `--json` form MUST stay unchanged.
+
+#### Scenario: Read history as text
+
+- **WHEN** a user runs `todoing history <id>` without `--json`
+- **THEN** every recorded event is printed

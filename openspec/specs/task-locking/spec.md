@@ -184,3 +184,13 @@ identity.
 - **WHEN** client B with a different `TODOING_SESSION_ID` attempts `lock recover` while A's lock is still within its lease
 - **THEN** the recovery is refused with `task_locked`
 - **AND** recovery becomes possible only after the lease plus the recovery grace elapses, exactly as without session identities
+
+### Requirement: Describe the lock release command in help
+
+The help of `lock release` MUST show an example that provides the token through
+`TODOING_LOCK_TOKEN`, and the help of `lock acquire` MUST describe its `<ID>` argument.
+
+#### Scenario: Read the release help
+
+- **WHEN** a user runs `todoing lock release --help`
+- **THEN** an example sets `TODOING_LOCK_TOKEN` and names the three positional arguments
