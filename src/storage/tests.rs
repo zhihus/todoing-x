@@ -775,8 +775,8 @@ fn open_rejects_checksum_drift_and_succeeds_after_checksum_repair() {
     ));
 
     let connection = Connection::open(store.database_path()).unwrap();
-    let expected = hex::encode(sha2::Sha256::digest(
-        include_str!("../../migrations/0004_calendar_recurrence_delivery.sql").as_bytes(),
+    let expected = super::store::migration_checksum(include_str!(
+        "../../migrations/0004_calendar_recurrence_delivery.sql"
     ));
     connection
         .execute(
@@ -788,6 +788,75 @@ fn open_rejects_checksum_drift_and_succeeds_after_checksum_repair() {
 
     let reopened = Store::open(root.path(), None).unwrap();
     assert_eq!(reopened.verify().unwrap().schema_version, 19);
+}
+
+#[test]
+fn migration_checksum_is_line_ending_invariant() {
+    let lf = super::store::migration_checksum(
+        "CREATE TABLE t (a INTEGER);\nINSERT INTO t VALUES (1);\n",
+    );
+    let crlf = super::store::migration_checksum(
+        "CREATE TABLE t (a INTEGER);\r\nINSERT INTO t VALUES (1);\r\n",
+    );
+    assert_eq!(lf, crlf);
+    // The stale raw-bytes form (CRLF) differs from the normalized one.
+    assert_ne!(
+        lf,
+        super::store::migration_checksum_legacy_crlf("CREATE TABLE t (a INTEGER);\n")
+    );
+}
+
+#[test]
+fn open_accepts_stale_crlf_migration_checksums() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    for (version, migration) in [
+        (1, include_str!("../../migrations/0001_initial.sql")),
+        (17, include_str!("../../migrations/0017_task_groups.sql")),
+    ] {
+        // What a `core.autocrlf=true` checkout recorded before normalization.
+        let stale = hex::encode(sha2::Sha256::digest(
+            migration
+                .replace("\r\n", "\n")
+                .replace('\n', "\r\n")
+                .as_bytes(),
+        ));
+        connection
+            .execute(
+                "UPDATE schema_migrations SET checksum = ?1 WHERE version = ?2",
+                rusqlite::params![stale, version],
+            )
+            .unwrap();
+    }
+    drop(connection);
+
+    let reopened = Store::open(root.path(), None).unwrap();
+    assert_eq!(reopened.verify().unwrap().schema_version, 19);
+}
+
+#[test]
+fn fresh_store_records_normalized_migration_checksums() {
+    let root = tempdir().unwrap();
+    let store = Store::initialize(root.path(), project_id()).unwrap();
+    let connection = store.connection().unwrap();
+    for (version, migration) in [
+        (1, include_str!("../../migrations/0001_initial.sql")),
+        (17, include_str!("../../migrations/0017_task_groups.sql")),
+    ] {
+        let stored: String = connection
+            .query_row(
+                "SELECT checksum FROM schema_migrations WHERE version = ?1",
+                rusqlite::params![version],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            stored,
+            super::store::migration_checksum(migration),
+            "version {version} must record the normalized checksum"
+        );
+    }
 }
 
 #[test]
@@ -2221,7 +2290,7 @@ fn opening_a_legacy_v4_group_store_reconciles_to_schema_nineteen() {
         .unwrap();
     assert_eq!(
         row4,
-        schema_checksum(include_str!(
+        super::store::migration_checksum(include_str!(
             "../../migrations/0004_calendar_recurrence_delivery.sql"
         ))
     );

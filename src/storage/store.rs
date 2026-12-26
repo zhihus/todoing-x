@@ -1644,7 +1644,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 1 {
-            verify_migration_checksum(&transaction, 1, initial_schema_checksum())?;
+            verify_migration_checksum(&transaction, 1)?;
             transaction.execute_batch(ARCHIVE_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '2' WHERE key = 'schema_version'",
@@ -1670,7 +1670,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 2 {
-            verify_migration_checksum(&transaction, 2, archive_schema_checksum())?;
+            verify_migration_checksum(&transaction, 2)?;
             transaction.execute_batch(EXTENSIONS_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '3' WHERE key = 'schema_version'",
@@ -1696,7 +1696,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 3 {
-            verify_migration_checksum(&transaction, 3, extensions_schema_checksum())?;
+            verify_migration_checksum(&transaction, 3)?;
             transaction.execute_batch(CALENDAR_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '4' WHERE key = 'schema_version'",
@@ -1730,7 +1730,7 @@ fn migrate_schema(
             if row4_checksum == LOCAL_GROUP_SCHEMA_V4_CHECKSUM {
                 reconcile_legacy_group_store(&transaction)?;
             } else {
-                verify_migration_checksum(&transaction, 4, calendar_schema_checksum())?;
+                verify_migration_checksum(&transaction, 4)?;
                 transaction.execute_batch(EVENT_PARTICIPANTS_SCHEMA)?;
                 transaction.execute(
                     "UPDATE store_metadata SET value = '5' WHERE key = 'schema_version'",
@@ -1757,7 +1757,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 5 {
-            verify_migration_checksum(&transaction, 5, event_participants_schema_checksum())?;
+            verify_migration_checksum(&transaction, 5)?;
             transaction.execute_batch(TASK_TIME_BLOCKING_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '6' WHERE key = 'schema_version'",
@@ -1783,7 +1783,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 6 {
-            verify_migration_checksum(&transaction, 6, task_time_blocking_schema_checksum())?;
+            verify_migration_checksum(&transaction, 6)?;
             transaction.execute_batch(RECURRENCE_MATERIALIZATION_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '7' WHERE key = 'schema_version'",
@@ -1809,11 +1809,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 7 {
-            verify_migration_checksum(
-                &transaction,
-                7,
-                recurrence_materialization_schema_checksum(),
-            )?;
+            verify_migration_checksum(&transaction, 7)?;
             transaction.execute_batch(ALL_DAY_OCCURRENCE_DATES_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '8' WHERE key = 'schema_version'",
@@ -1839,7 +1835,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 8 {
-            verify_migration_checksum(&transaction, 8, all_day_occurrence_dates_schema_checksum())?;
+            verify_migration_checksum(&transaction, 8)?;
             transaction.execute_batch(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '9' WHERE key = 'schema_version'",
@@ -1865,11 +1861,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 9 {
-            verify_migration_checksum(
-                &transaction,
-                9,
-                all_day_override_validation_schema_checksum(),
-            )?;
+            verify_migration_checksum(&transaction, 9)?;
             transaction.execute_batch(RECURRENCE_SERIES_SEGMENTS_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '10' WHERE key = 'schema_version'",
@@ -1895,11 +1887,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 10 {
-            verify_migration_checksum(
-                &transaction,
-                10,
-                recurrence_series_segments_schema_checksum(),
-            )?;
+            verify_migration_checksum(&transaction, 10)?;
             transaction.execute_batch(RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '11' WHERE key = 'schema_version'",
@@ -1925,11 +1913,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 11 {
-            verify_migration_checksum(
-                &transaction,
-                11,
-                recurrence_series_segment_activation_schema_checksum(),
-            )?;
+            verify_migration_checksum(&transaction, 11)?;
             transaction.execute_batch(SCHEDULER_CLAIMS_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '12' WHERE key = 'schema_version'",
@@ -1955,7 +1939,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 12 {
-            verify_migration_checksum(&transaction, 12, scheduler_claims_schema_checksum())?;
+            verify_migration_checksum(&transaction, 12)?;
             transaction.execute_batch(DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '13' WHERE key = 'schema_version'",
@@ -1981,11 +1965,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 13 {
-            verify_migration_checksum(
-                &transaction,
-                13,
-                delivery_recipient_snapshot_schema_checksum(),
-            )?;
+            verify_migration_checksum(&transaction, 13)?;
             transaction.execute_batch(RECOVERY_SUMMARIES_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '14' WHERE key = 'schema_version'",
@@ -2011,7 +1991,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 14 {
-            verify_migration_checksum(&transaction, 14, recovery_summaries_schema_checksum())?;
+            verify_migration_checksum(&transaction, 14)?;
             transaction.execute_batch(FALLBACK_DELIVERIES_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '15' WHERE key = 'schema_version'",
@@ -2037,7 +2017,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 15 {
-            verify_migration_checksum(&transaction, 15, fallback_deliveries_schema_checksum())?;
+            verify_migration_checksum(&transaction, 15)?;
             transaction.execute_batch(API_REQUEST_IDEMPOTENCY_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '16' WHERE key = 'schema_version'",
@@ -2063,7 +2043,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 16 {
-            verify_migration_checksum(&transaction, 16, api_request_idempotency_schema_checksum())?;
+            verify_migration_checksum(&transaction, 16)?;
             transaction.execute_batch(TASK_GROUPS_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '17' WHERE key = 'schema_version'",
@@ -2089,7 +2069,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 17 {
-            verify_migration_checksum(&transaction, 17, task_groups_schema_checksum())?;
+            verify_migration_checksum(&transaction, 17)?;
             transaction.execute_batch(API_REQUEST_OPERATION_SCOPE_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '18' WHERE key = 'schema_version'",
@@ -2115,11 +2095,7 @@ fn migrate_schema(
             .parse::<u32>()
             .map_err(|_| StoreError::InvalidMetadata("schema_version".into()))?;
         if locked_version == 18 {
-            verify_migration_checksum(
-                &transaction,
-                18,
-                api_request_operation_scope_schema_checksum(),
-            )?;
+            verify_migration_checksum(&transaction, 18)?;
             transaction.execute_batch(API_ATOMIC_CLAIM_CONTRACT_SCHEMA)?;
             transaction.execute(
                 "UPDATE store_metadata SET value = '19' WHERE key = 'schema_version'",
@@ -2357,12 +2333,12 @@ fn verify_pre_upgrade_snapshot(
         return Err(StoreError::ForeignKeyViolations(violations));
     }
 
-    verify_migration_checksum(connection, 1, initial_schema_checksum())?;
+    verify_migration_checksum(connection, 1)?;
     if expected_version >= 2 {
-        verify_migration_checksum(connection, 2, archive_schema_checksum())?;
+        verify_migration_checksum(connection, 2)?;
     }
     if expected_version >= 3 {
-        verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
+        verify_migration_checksum(connection, 3)?;
     }
     if expected_version >= 4 {
         // A v4 store is either the normal calendar schema or the legacy local
@@ -2375,12 +2351,15 @@ fn verify_pre_upgrade_snapshot(
                 |row| row.get(0),
             )
             .unwrap_or_default();
-        if row4 != calendar_schema_checksum() && row4 != LOCAL_GROUP_SCHEMA_V4_CHECKSUM {
+        if row4 != calendar_schema_checksum()
+            && row4 != migration_checksum_legacy_crlf(CALENDAR_SCHEMA)
+            && row4 != LOCAL_GROUP_SCHEMA_V4_CHECKSUM
+        {
             return Err(StoreError::MigrationChecksumMismatch { version: 4 });
         }
     }
     if expected_version >= 5 {
-        verify_migration_checksum(connection, 5, event_participants_schema_checksum())?;
+        verify_migration_checksum(connection, 5)?;
     }
     Ok(())
 }
@@ -2449,11 +2428,54 @@ fn sync_directory(_path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn verify_migration_checksum(
-    connection: &Connection,
-    version: u32,
-    expected: String,
-) -> Result<(), StoreError> {
+/// Migration checksums are SHA-256 over the migration content with line
+/// endings normalized to LF. Checkouts with `core.autocrlf=true` would
+/// otherwise hand CRLF bytes to `include_str!` and hash the same migration
+/// differently depending on the checkout state.
+fn normalize_migration_sql(sql: &str) -> String {
+    sql.replace("\r\n", "\n")
+}
+
+pub(super) fn migration_checksum(sql: &str) -> String {
+    hex::encode(Sha256::digest(normalize_migration_sql(sql).as_bytes()))
+}
+
+/// Stale line-ending form accepted during verification: stores written before
+/// normalization hashed the raw working-tree bytes (CRLF on Windows).
+pub(super) fn migration_checksum_legacy_crlf(sql: &str) -> String {
+    hex::encode(Sha256::digest(
+        normalize_migration_sql(sql)
+            .replace('\n', "\r\n")
+            .as_bytes(),
+    ))
+}
+
+fn migration_sql(version: u32) -> &'static str {
+    match version {
+        1 => INITIAL_SCHEMA,
+        2 => ARCHIVE_SCHEMA,
+        3 => EXTENSIONS_SCHEMA,
+        4 => CALENDAR_SCHEMA,
+        5 => EVENT_PARTICIPANTS_SCHEMA,
+        6 => TASK_TIME_BLOCKING_SCHEMA,
+        7 => RECURRENCE_MATERIALIZATION_SCHEMA,
+        8 => ALL_DAY_OCCURRENCE_DATES_SCHEMA,
+        9 => ALL_DAY_OVERRIDE_VALIDATION_SCHEMA,
+        10 => RECURRENCE_SERIES_SEGMENTS_SCHEMA,
+        11 => RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA,
+        12 => SCHEDULER_CLAIMS_SCHEMA,
+        13 => DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA,
+        14 => RECOVERY_SUMMARIES_SCHEMA,
+        15 => FALLBACK_DELIVERIES_SCHEMA,
+        16 => API_REQUEST_IDEMPOTENCY_SCHEMA,
+        17 => TASK_GROUPS_SCHEMA,
+        18 => API_REQUEST_OPERATION_SCOPE_SCHEMA,
+        19 => API_ATOMIC_CLAIM_CONTRACT_SCHEMA,
+        other => unreachable!("migration {other} has no registered SQL"),
+    }
+}
+
+fn verify_migration_checksum(connection: &Connection, version: u32) -> Result<(), StoreError> {
     let checksum: Option<String> = connection
         .query_row(
             "SELECT checksum FROM schema_migrations WHERE version = ?1",
@@ -2461,7 +2483,10 @@ fn verify_migration_checksum(
             |row| row.get(0),
         )
         .optional()?;
-    if checksum.as_deref() != Some(expected.as_str()) {
+    let sql = migration_sql(version);
+    let accepted = checksum.as_deref() == Some(migration_checksum(sql).as_str())
+        || checksum.as_deref() == Some(migration_checksum_legacy_crlf(sql).as_str());
+    if !accepted {
         return Err(StoreError::MigrationChecksumMismatch { version });
     }
     Ok(())
@@ -2488,37 +2513,25 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
     if version != SCHEMA_VERSION {
         return Err(StoreError::UnsupportedSchemaVersion(version));
     }
-    verify_migration_checksum(connection, 1, initial_schema_checksum())?;
-    verify_migration_checksum(connection, 2, archive_schema_checksum())?;
-    verify_migration_checksum(connection, 3, extensions_schema_checksum())?;
-    verify_migration_checksum(connection, 4, calendar_schema_checksum())?;
-    verify_migration_checksum(connection, 5, event_participants_schema_checksum())?;
-    verify_migration_checksum(connection, 6, task_time_blocking_schema_checksum())?;
-    verify_migration_checksum(connection, 7, recurrence_materialization_schema_checksum())?;
-    verify_migration_checksum(connection, 8, all_day_occurrence_dates_schema_checksum())?;
-    verify_migration_checksum(connection, 9, all_day_override_validation_schema_checksum())?;
-    verify_migration_checksum(connection, 10, recurrence_series_segments_schema_checksum())?;
-    verify_migration_checksum(
-        connection,
-        11,
-        recurrence_series_segment_activation_schema_checksum(),
-    )?;
-    verify_migration_checksum(connection, 12, scheduler_claims_schema_checksum())?;
-    verify_migration_checksum(
-        connection,
-        13,
-        delivery_recipient_snapshot_schema_checksum(),
-    )?;
-    verify_migration_checksum(connection, 14, recovery_summaries_schema_checksum())?;
-    verify_migration_checksum(connection, 15, fallback_deliveries_schema_checksum())?;
-    verify_migration_checksum(connection, 16, api_request_idempotency_schema_checksum())?;
-    verify_migration_checksum(connection, 17, task_groups_schema_checksum())?;
-    verify_migration_checksum(
-        connection,
-        18,
-        api_request_operation_scope_schema_checksum(),
-    )?;
-    verify_migration_checksum(connection, 19, api_atomic_claim_contract_schema_checksum())?;
+    verify_migration_checksum(connection, 1)?;
+    verify_migration_checksum(connection, 2)?;
+    verify_migration_checksum(connection, 3)?;
+    verify_migration_checksum(connection, 4)?;
+    verify_migration_checksum(connection, 5)?;
+    verify_migration_checksum(connection, 6)?;
+    verify_migration_checksum(connection, 7)?;
+    verify_migration_checksum(connection, 8)?;
+    verify_migration_checksum(connection, 9)?;
+    verify_migration_checksum(connection, 10)?;
+    verify_migration_checksum(connection, 11)?;
+    verify_migration_checksum(connection, 12)?;
+    verify_migration_checksum(connection, 13)?;
+    verify_migration_checksum(connection, 14)?;
+    verify_migration_checksum(connection, 15)?;
+    verify_migration_checksum(connection, 16)?;
+    verify_migration_checksum(connection, 17)?;
+    verify_migration_checksum(connection, 18)?;
+    verify_migration_checksum(connection, 19)?;
 
     let atomic_mode_column: i64 = connection.query_row(
         "SELECT COUNT(*) FROM pragma_table_info('api_requests') WHERE name='transaction_mode'",
@@ -2534,87 +2547,79 @@ fn validate_schema(connection: &Connection) -> Result<(), StoreError> {
 }
 
 fn initial_schema_checksum() -> String {
-    hex::encode(Sha256::digest(INITIAL_SCHEMA.as_bytes()))
+    migration_checksum(INITIAL_SCHEMA)
 }
 
 fn archive_schema_checksum() -> String {
-    hex::encode(Sha256::digest(ARCHIVE_SCHEMA.as_bytes()))
+    migration_checksum(ARCHIVE_SCHEMA)
 }
 
 fn extensions_schema_checksum() -> String {
-    hex::encode(Sha256::digest(EXTENSIONS_SCHEMA.as_bytes()))
+    migration_checksum(EXTENSIONS_SCHEMA)
 }
 
 fn task_groups_schema_checksum() -> String {
-    hex::encode(Sha256::digest(TASK_GROUPS_SCHEMA.as_bytes()))
+    migration_checksum(TASK_GROUPS_SCHEMA)
 }
 
 fn calendar_schema_checksum() -> String {
-    hex::encode(Sha256::digest(CALENDAR_SCHEMA.as_bytes()))
+    migration_checksum(CALENDAR_SCHEMA)
 }
 
 fn event_participants_schema_checksum() -> String {
-    hex::encode(Sha256::digest(EVENT_PARTICIPANTS_SCHEMA.as_bytes()))
+    migration_checksum(EVENT_PARTICIPANTS_SCHEMA)
 }
 
 fn task_time_blocking_schema_checksum() -> String {
-    hex::encode(Sha256::digest(TASK_TIME_BLOCKING_SCHEMA.as_bytes()))
+    migration_checksum(TASK_TIME_BLOCKING_SCHEMA)
 }
 
 fn recurrence_materialization_schema_checksum() -> String {
-    hex::encode(Sha256::digest(RECURRENCE_MATERIALIZATION_SCHEMA.as_bytes()))
+    migration_checksum(RECURRENCE_MATERIALIZATION_SCHEMA)
 }
 
 fn all_day_occurrence_dates_schema_checksum() -> String {
-    hex::encode(Sha256::digest(ALL_DAY_OCCURRENCE_DATES_SCHEMA.as_bytes()))
+    migration_checksum(ALL_DAY_OCCURRENCE_DATES_SCHEMA)
 }
 
 fn all_day_override_validation_schema_checksum() -> String {
-    hex::encode(Sha256::digest(
-        ALL_DAY_OVERRIDE_VALIDATION_SCHEMA.as_bytes(),
-    ))
+    migration_checksum(ALL_DAY_OVERRIDE_VALIDATION_SCHEMA)
 }
 
 fn recurrence_series_segments_schema_checksum() -> String {
-    hex::encode(Sha256::digest(RECURRENCE_SERIES_SEGMENTS_SCHEMA.as_bytes()))
+    migration_checksum(RECURRENCE_SERIES_SEGMENTS_SCHEMA)
 }
 
 fn recurrence_series_segment_activation_schema_checksum() -> String {
-    hex::encode(Sha256::digest(
-        RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA.as_bytes(),
-    ))
+    migration_checksum(RECURRENCE_SERIES_SEGMENT_ACTIVATION_SCHEMA)
 }
 
 fn scheduler_claims_schema_checksum() -> String {
-    hex::encode(Sha256::digest(SCHEDULER_CLAIMS_SCHEMA.as_bytes()))
+    migration_checksum(SCHEDULER_CLAIMS_SCHEMA)
 }
 
 fn delivery_recipient_snapshot_schema_checksum() -> String {
-    hex::encode(Sha256::digest(
-        DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA.as_bytes(),
-    ))
+    migration_checksum(DELIVERY_RECIPIENT_SNAPSHOT_SCHEMA)
 }
 
 fn recovery_summaries_schema_checksum() -> String {
-    hex::encode(Sha256::digest(RECOVERY_SUMMARIES_SCHEMA.as_bytes()))
+    migration_checksum(RECOVERY_SUMMARIES_SCHEMA)
 }
 
 fn fallback_deliveries_schema_checksum() -> String {
-    hex::encode(Sha256::digest(FALLBACK_DELIVERIES_SCHEMA.as_bytes()))
+    migration_checksum(FALLBACK_DELIVERIES_SCHEMA)
 }
 
 fn api_request_idempotency_schema_checksum() -> String {
-    hex::encode(Sha256::digest(API_REQUEST_IDEMPOTENCY_SCHEMA.as_bytes()))
+    migration_checksum(API_REQUEST_IDEMPOTENCY_SCHEMA)
 }
 
 fn api_request_operation_scope_schema_checksum() -> String {
-    hex::encode(Sha256::digest(
-        API_REQUEST_OPERATION_SCOPE_SCHEMA.as_bytes(),
-    ))
+    migration_checksum(API_REQUEST_OPERATION_SCOPE_SCHEMA)
 }
 
 fn api_atomic_claim_contract_schema_checksum() -> String {
-    hex::encode(Sha256::digest(API_ATOMIC_CLAIM_CONTRACT_SCHEMA.as_bytes()))
+    migration_checksum(API_ATOMIC_CLAIM_CONTRACT_SCHEMA)
 }
 
 #[cfg(test)]
