@@ -345,8 +345,23 @@ fn current_windows_sid() -> Result<String, String> {
         .ok_or_else(|| "Windows identity query did not return a SID".into())
 }
 
+/// Serializes the multi-step Windows ACL rewrite inside this process. Two
+/// threads opening the store concurrently would otherwise interleave their
+/// icacls passes, and the verification pass would read a half-rewritten DACL
+/// and reject a perfectly fine store with `auth.store_acl_invalid`.
+#[cfg(windows)]
+static SECURE_TREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(windows)]
 fn secure_tree(directory: &Path) -> Result<(), String> {
+    let _guard = SECURE_TREE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    secure_tree_locked(directory)
+}
+
+#[cfg(windows)]
+fn secure_tree_locked(directory: &Path) -> Result<(), String> {
     reject_reparse_tree(directory)?;
     let sid = current_windows_sid()?;
     let system_root =
@@ -608,6 +623,35 @@ mod tests {
             fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    /// Regression test for the concurrent-open ACL race: before the ACL rewrite
+    /// was serialized, two threads securing the same store interleaved their
+    /// icacls passes and the verification pass rejected a half-rewritten DACL
+    /// with `auth.store_acl_invalid` (observed in
+    /// `concurrent_same_request_id_creates_one_task_and_replays_one_response`
+    /// under load). Four concurrent secures must all succeed.
+    #[cfg(windows)]
+    #[test]
+    fn concurrent_store_securing_never_reports_a_half_rewritten_acl() {
+        let root = tempdir().unwrap();
+        prepare_project_store(root.path()).unwrap();
+        let root_path = root.path().to_path_buf();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(5));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let root_path = root_path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    secure_project_store(&root_path)
+                })
+            })
+            .collect();
+        barrier.wait();
+        for handle in handles {
+            handle.join().unwrap().unwrap();
+        }
     }
 
     #[cfg(unix)]
