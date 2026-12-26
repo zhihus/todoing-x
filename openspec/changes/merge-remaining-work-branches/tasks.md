@@ -16,7 +16,12 @@ Todoing group: g-sync-followup. Related tasks: #30, #32, #33, #35.
 - [x] 1.6 `cargo build`, `cargo test --test cli`; push `fix/add-default-status`, `develop`,
       archive branch; record results in the tracker tasks.
 
-## 2. Stage 2 — api idempotency OS scope (next stage, not done here)
+## 2. Stage 2 — api idempotency OS scope
 
-- [ ] 2.1 Merge `origin/fix/api-idempotency-os-scope` into the line.
-- [ ] 2.2 Re-verify #33 (protect-private-project-data) after the os-scope merge.
+- [x] 2.1 Merge `origin/fix/api-idempotency-os-scope` into the line (merge `b4058a6`,
+      reconciliation `74c4d4a`, completion `da36012`): schema 19, 71 operations equal across
+      `API_OPERATIONS`, `request.schema.json` and `OPERATION_DOCS`, full `cargo test` green.
+- [x] 2.2 Re-verify #33 (protect-private-project-data) after the os-scope merge: the branch's
+      three open items (cross-platform test run, CI verification, untracked-data check) are all
+      marked complete with evidence in `archive/2026-12-24-protect-private-project-data`;
+      nothing open is missing from the archive.
