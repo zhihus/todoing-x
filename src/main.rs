@@ -440,6 +440,7 @@ enum GroupCommands {
     },
     #[command(
         about = "Update a group's title, goal, or done-when.",
+        visible_alias = "update",
         after_help = "Examples:\n  todoing group set g-mvp --goal \"Core flow works end to end\" --reason \"Narrowed the scope\""
     )]
     Set {
@@ -487,6 +488,7 @@ enum GroupMemberCommands {
     },
     #[command(
         about = "Move a member to a new position.",
+        visible_alias = "move",
         after_help = "Examples:\n  todoing group member mv g-mvp 3 --position 1 --reason \"Runs after task 2\""
     )]
     Mv {

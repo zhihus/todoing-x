@@ -3947,6 +3947,200 @@ fn group_member_cli_tracks_positions_and_error_codes() {
 }
 
 #[test]
+fn group_member_move_alias_moves_like_mv() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    assert!(run(root, &["add", "beta", "--json"]).status.success());
+    assert!(run(root, &["add", "gamma", "--json"]).status.success());
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Crew",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+    add_member(root, "g-1", "1", "0");
+    add_member(root, "g-1", "2", "1");
+    add_member(root, "g-1", "3", "2");
+
+    let moved = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "move",
+            "g-1",
+            "3",
+            "--position",
+            "0",
+            "--reason",
+            "to the front",
+            "--json",
+        ],
+    );
+    assert_eq!(moved.0, 0, "{}", moved.2);
+    let ids: Vec<i64> = moved.1["data"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| member["task_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![3, 1, 2]);
+
+    // The short name keeps working and moves the same member back.
+    let back = run_json(
+        root,
+        &[
+            "group",
+            "member",
+            "mv",
+            "g-1",
+            "3",
+            "--position",
+            "2",
+            "--reason",
+            "to the end",
+            "--json",
+        ],
+    );
+    assert_eq!(back.0, 0, "{}", back.2);
+    let ids: Vec<i64> = back.1["data"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| member["task_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![1, 2, 3]);
+
+    // The alias also works without --json.
+    let plain = run(
+        root,
+        &[
+            "group",
+            "member",
+            "move",
+            "g-1",
+            "1",
+            "--position",
+            "2",
+            "--reason",
+            "swap",
+        ],
+    );
+    assert!(
+        plain.status.success(),
+        "plain move alias failed: {}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+}
+
+#[test]
+fn group_update_alias_updates_like_set() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Migrations",
+                "--goal",
+                "Move schema to v4",
+                "--done-when",
+                "All migrations applied",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+
+    let updated = run_json(
+        root,
+        &[
+            "group",
+            "update",
+            "g-1",
+            "--title",
+            "Renamed",
+            "--goal",
+            "Move schema to v5",
+            "--reason",
+            "scope grew",
+            "--json",
+        ],
+    );
+    assert_eq!(updated.0, 0, "{}", updated.2);
+    assert_eq!(updated.1["data"]["title"], "Renamed");
+    assert_eq!(updated.1["data"]["goal"], "Move schema to v5");
+
+    // The short name keeps working on the same group.
+    let set = run_json(
+        root,
+        &[
+            "group",
+            "set",
+            "g-1",
+            "--goal",
+            "Move schema to v6",
+            "--reason",
+            "scope grew again",
+            "--json",
+        ],
+    );
+    assert_eq!(set.0, 0, "{}", set.2);
+    assert_eq!(set.1["data"]["goal"], "Move schema to v6");
+    assert_eq!(set.1["data"]["title"], "Renamed");
+
+    let plain = run(root, &["group", "update", "g-1", "--reason", "plain run"]);
+    assert!(
+        plain.status.success(),
+        "plain update alias failed: {}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+}
+
+#[test]
+fn group_help_lists_long_aliases_next_to_short_names() {
+    let dir = tempdir().unwrap();
+    let group_help =
+        String::from_utf8_lossy(&run(dir.path(), &["group", "--help"]).stdout).into_owned();
+    let set_line = group_help
+        .lines()
+        .find(|line| line.trim_start().starts_with("set "))
+        .expect("set listed in group help");
+    assert!(
+        set_line.contains("update"),
+        "missing update alias in: {set_line}"
+    );
+
+    let member_help =
+        String::from_utf8_lossy(&run(dir.path(), &["group", "member", "--help"]).stdout)
+            .into_owned();
+    let mv_line = member_help
+        .lines()
+        .find(|line| line.trim_start().starts_with("mv "))
+        .expect("mv listed in member help");
+    assert!(mv_line.contains("move"), "missing move alias in: {mv_line}");
+}
+
+#[test]
 fn group_link_cli_enforces_reason_and_required_limit() {
     let dir = sqlite_project_dir();
     let root = dir.path();
@@ -5647,6 +5841,47 @@ fn api_unknown_operation_error_lists_known_operations() {
         .as_array()
         .unwrap();
     assert_eq!(listed.len(), schema_operation_names().len());
+}
+
+#[test]
+fn api_method_field_is_rejected_with_an_operation_hint() {
+    let dir = tempdir().unwrap();
+    let request = serde_json::json!({
+        "api_version": 1,
+        "project_id": "method-project",
+        "actor_id": "agent",
+        "method": "group.member.move",
+        "args": {}
+    });
+    let output = run_with_input(dir.path(), &["api"], &request.to_string());
+    assert_eq!(output.status.code(), Some(2));
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "invalid_request");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("unknown field `method`"),
+        "serde text kept in message: {message}"
+    );
+    assert!(
+        message.contains("operation"),
+        "message names the right field: {message}"
+    );
+    assert_eq!(
+        response["error"]["hint"].as_str(),
+        Some("Use 'operation' instead of 'method'.")
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Invalid JSON request"), "{stderr}");
+
+    // Both fields together: still rejected as an unknown field, code unchanged.
+    let mut both = request.clone();
+    both["operation"] = serde_json::json!("group.member.move");
+    let output = run_with_input(dir.path(), &["api"], &both.to_string());
+    assert_eq!(output.status.code(), Some(2));
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "invalid_request");
 }
 
 #[test]

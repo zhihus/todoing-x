@@ -40,10 +40,10 @@ the execution record of that task.
 
 ## E — #42 Aliases and the `method` hint
 
-- [ ] E.1 Test first: `group member move` behaves as `member mv`; `group update` behaves as
+- [x] E.1 Test first: `group member move` behaves as `member mv`; `group update` behaves as
       `group set`; `mv` and `set` still work; a request with `method` instead of `operation` is
       rejected with `invalid_request` and a hint naming `operation`.
-- [ ] E.2 Implement.
+- [x] E.2 Implement.
 
 ## F — #43 Lock help
 
@@ -247,3 +247,68 @@ Existing tests: `cargo test --test cli lock_` 13 passed, 0 failed; `cargo test -
 `cargo fmt`); `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate
 agent-ergonomics --strict` valid. Docs: SKILL.md groups paragraph and operations.md §11 intro
 gained one hint sentence each. Full `cargo test` is left to the main agent.
+
+### E — #42 (2026-12-26, one subagent session)
+
+Formats introduced: `group --help` lists `[alias: update]` next to `set` and `group member --help`
+lists `[alias: move]` next to `mv` (clap `visible_alias`, both names in help); a `todoing api`
+request carrying `method` and no `operation` keeps the serde message `Invalid JSON request: unknown
+field `method`, expected one of ...` (exit 2 unchanged) and adds `error.hint`
+`"Use 'operation' instead of 'method'."`; with both `method` and `operation` the plain unknown-field
+error stands, no hint. commit: added by the main agent
+
+Red, before implementation (`cargo test --test cli -- group_member_move_alias_moves_like_mv
+group_update_alias_updates_like_set group_help_lists_long_aliases_next_to_short_names
+api_method_field_is_rejected_with_an_operation_hint`):
+
+```
+test api_method_field_is_rejected_with_an_operation_hint ... FAILED
+test group_help_lists_long_aliases_next_to_short_names ... FAILED
+test group_update_alias_updates_like_set ... FAILED
+test group_member_move_alias_moves_like_mv ... FAILED
+
+---- api_method_field_is_rejected_with_an_operation_hint stdout ----
+
+thread 'api_method_field_is_rejected_with_an_operation_hint' (12748) panicked at tests\cli.rs:5873:5:
+assertion `left == right` failed
+  left: None
+ right: Some("Use 'operation' instead of 'method'.")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- group_help_lists_long_aliases_next_to_short_names stdout ----
+
+thread 'group_help_lists_long_aliases_next_to_short_names' (6284) panicked at tests\cli.rs:4128:5:
+missing update alias in:   set     Update a group's title, goal, or done-when.
+
+---- group_update_alias_updates_like_set stdout ----
+
+thread 'group_update_alias_updates_like_set' (14600) panicked at tests\cli.rs:3487:9:
+expected JSON from todoing ["group", "update", "g-1", "--title", "Renamed", "--goal", "Move schema to v5", "--reason", "scope grew", "--json"]: EOF while parsing a value at line 1 column 0: 
+
+---- group_member_move_alias_moves_like_mv stdout ----
+
+thread 'group_member_move_alias_moves_like_mv' (4376) panicked at tests\cli.rs:3487:9:
+expected JSON from todoing ["group", "member", "move", "g-1", "3", "--position", "0", "--reason", "to the front", "--json"]: EOF while parsing a value at line 1 column 0: 
+
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 108 filtered out; finished in 9.67s
+```
+
+Green after implementation (same command):
+
+```
+test api_method_field_is_rejected_with_an_operation_hint ... ok
+test group_help_lists_long_aliases_next_to_short_names ... ok
+test group_update_alias_updates_like_set ... ok
+test group_member_move_alias_moves_like_mv ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 108 filtered out; finished in 12.58s
+```
+
+Existing tests: `cargo test --test cli group_` 22 passed, 0 failed; `cargo test --test cli api_`
+17 passed, 0 failed. No existing assertion edited. Gates: `cargo fmt --check` exit 0 (after
+`cargo fmt` rewrapped one new-test assert); `cargo clippy --all-targets -- -D warnings` exit 0;
+`openspec validate agent-ergonomics --strict` valid. Docs: SKILL.md gained the alias sentence in
+the groups paragraph and the `method` clause in the JSON interface section; `docs/api-v1.md`
+request envelope gained the `method` bullet; `docs/api/v1/operations.md` unchanged (it already
+rejects unknown envelope properties). Full `cargo test` is left to the main agent.

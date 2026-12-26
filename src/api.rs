@@ -4973,6 +4973,19 @@ fn invalid(message: String) -> ApiError {
     }
 }
 
+/// A top-level `method` in place of `operation` is a JSON-RPC habit: the
+/// request stays rejected, but the error gains a hint naming the envelope
+/// field. Only fires when `operation` is absent; with both fields the plain
+/// unknown-field error stands.
+fn says_method_instead_of_operation(input: &str) -> bool {
+    match serde_json::from_str::<Value>(input) {
+        Ok(Value::Object(object)) => {
+            object.contains_key("method") && !object.contains_key("operation")
+        }
+        _ => false,
+    }
+}
+
 fn api_exit_code(code: &str) -> i32 {
     match code {
         "invalid_request"
@@ -5024,8 +5037,13 @@ pub fn run() {
         .read_to_string(&mut input)
         .map_err(|error| invalid(format!("Cannot read request: {error}")))
         .and_then(|_| {
-            serde_json::from_str::<Request>(&input)
-                .map_err(|error| invalid(format!("Invalid JSON request: {error}")))
+            serde_json::from_str::<Request>(&input).map_err(|error| {
+                let mut error = invalid(format!("Invalid JSON request: {error}"));
+                if says_method_instead_of_operation(&input) {
+                    error.hint = Some("Use 'operation' instead of 'method'.".to_string());
+                }
+                error
+            })
         });
     let (request_id, response) = match result {
         Ok(request) => {
