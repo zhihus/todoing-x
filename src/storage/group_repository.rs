@@ -456,7 +456,8 @@ fn compute_state(config: &ProjectConfig, members: &[GroupMember]) -> GroupState 
     let open = open_members.len();
     let next_task_id = open_members
         .iter()
-        .find(|member| !member.archived)
+        .find(|member| !member.archived && member.status_id.as_str() == "in_progress")
+        .or_else(|| open_members.iter().find(|member| !member.archived))
         .map(|member| member.task_id);
     let first_status = config
         .first_enabled_status()

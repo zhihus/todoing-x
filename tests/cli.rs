@@ -3587,6 +3587,144 @@ fn group_cli_create_list_show_and_set_round_trip() {
     assert_eq!(missing_set.1["error"]["code"], "group_not_found");
 }
 
+fn add_member(root: &Path, group: &str, task: &str, position: &str) {
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "member",
+                "add",
+                group,
+                task,
+                "--position",
+                position,
+                "--reason",
+                "join",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+}
+
+#[test]
+fn group_show_next_task_id_prefers_in_progress_member() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    assert!(run(root, &["add", "beta", "--json"]).status.success());
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Crew",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+    add_member(root, "g-1", "1", "0");
+    add_member(root, "g-1", "2", "1");
+    assert!(
+        run(root, &["status", "2", "in_progress", "--json"])
+            .status
+            .success()
+    );
+
+    let shown = run_json(root, &["group", "show", "g-1", "--json"]);
+    assert_eq!(shown.0, 0, "{}", shown.2);
+    assert_eq!(shown.1["data"]["state"]["next_task_id"], 2);
+}
+
+#[test]
+fn group_show_next_task_id_falls_back_to_first_open_member() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    assert!(run(root, &["add", "beta", "--json"]).status.success());
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Crew",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+    add_member(root, "g-1", "1", "0");
+    add_member(root, "g-1", "2", "1");
+
+    let shown = run_json(root, &["group", "show", "g-1", "--json"]);
+    assert_eq!(shown.0, 0, "{}", shown.2);
+    assert_eq!(shown.1["data"]["state"]["next_task_id"], 1);
+}
+
+#[test]
+fn group_show_next_task_id_picks_first_in_progress_by_position() {
+    let dir = sqlite_project_dir();
+    let root = dir.path();
+    assert!(run(root, &["add", "alpha", "--json"]).status.success());
+    assert!(run(root, &["add", "beta", "--json"]).status.success());
+    assert!(run(root, &["add", "gamma", "--json"]).status.success());
+    assert!(
+        run(
+            root,
+            &[
+                "group",
+                "add",
+                "--id",
+                "g-1",
+                "Crew",
+                "--goal",
+                "g",
+                "--done-when",
+                "d",
+                "--json"
+            ]
+        )
+        .status
+        .success()
+    );
+    add_member(root, "g-1", "1", "0");
+    add_member(root, "g-1", "2", "1");
+    add_member(root, "g-1", "3", "2");
+    assert!(
+        run(root, &["status", "2", "in_progress", "--json"])
+            .status
+            .success()
+    );
+    assert!(
+        run(root, &["status", "3", "in_progress", "--json"])
+            .status
+            .success()
+    );
+
+    let shown = run_json(root, &["group", "show", "g-1", "--json"]);
+    assert_eq!(shown.0, 0, "{}", shown.2);
+    assert_eq!(shown.1["data"]["state"]["next_task_id"], 2);
+}
+
 #[test]
 fn group_member_cli_tracks_positions_and_error_codes() {
     let dir = sqlite_project_dir();

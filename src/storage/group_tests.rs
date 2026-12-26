@@ -730,7 +730,7 @@ fn state_is_pending_then_in_progress() {
         .unwrap();
     let group = groups.get("g-1").unwrap();
     assert_eq!(group.state.status, GroupStateStatus::InProgress);
-    assert_eq!(group.state.next_task_id, Some(first));
+    assert_eq!(group.state.next_task_id, Some(second));
 }
 
 #[test]

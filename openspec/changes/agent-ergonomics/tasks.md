@@ -16,11 +16,11 @@ the execution record of that task.
 
 ## B — #39 `next_task_id` prefers `in_progress`
 
-- [ ] B.1 Test first: a group whose position-0 member is open in the first status and whose
+- [x] B.1 Test first: a group whose position-0 member is open in the first status and whose
       position-2 member is `in_progress` reports `next_task_id` of the `in_progress` member; a
       group without an `in_progress` member keeps the first open member by position; `done`,
       `stalled`, and `empty` groups still report null.
-- [ ] B.2 Implement in the group projection; both `group show --json` and `group.get` agree.
+- [x] B.2 Implement in the group projection; both `group show --json` and `group.get` agree.
 
 ## C — #40 `depends list` reports status, outcome, and done-ness
 
@@ -114,3 +114,48 @@ Gates run by the main agent: `cargo fmt --check` exit 0; `cargo clippy --all-tar
 exit 0; `openspec validate agent-ergonomics --strict` valid. `cargo test` reported by the
 implementer: 419 + 17 + 92 passed, 0 failed; the main agent's own full run is deferred to the end
 of the change. No existing assertion edited.
+
+### B — #39 (2026-12-26, one subagent session)
+
+No format or message changes: `next_task_id` now prefers the first open, non-archived member
+whose status is `in_progress`, falling back to the first open non-archived member by position.
+commit: added by the main agent
+
+Red, before implementation (`cargo test --test cli group_show_next_task_id`); the first run had
+only `prefers_in_progress_member` failing (`test result: FAILED. 2 passed; 1 failed; ... 92
+filtered out`), so `picks_first_in_progress_by_position` was strengthened (an extra open `todo`
+member at position 0) and the run repeated against the old behaviour:
+
+```
+---- group_show_next_task_id_picks_first_in_progress_by_position stdout ----
+
+thread 'group_show_next_task_id_picks_first_in_progress_by_position' (13924) panicked at tests\cli.rs:3725:5:
+assertion `left == right` failed
+  left: Number(1)
+ right: 2
+
+failures:
+    group_show_next_task_id_picks_first_in_progress_by_position
+    group_show_next_task_id_prefers_in_progress_member
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 92 filtered out; finished in 13.60s
+```
+
+Green after implementation (same command):
+
+```
+test group_show_next_task_id_falls_back_to_first_open_member ... ok
+test group_show_next_task_id_prefers_in_progress_member ... ok
+test group_show_next_task_id_picks_first_in_progress_by_position ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 13.50s
+```
+
+Existing tests: `cargo test --test cli group_` 10 passed, 0 failed; `cargo test --lib
+storage::group_tests` 28 passed, 0 failed; `cargo test --lib group` 35 passed, 0 failed.
+One existing assertion edited: `state_is_pending_then_in_progress` in `src/storage/group_tests.rs`
+now expects `next_task_id == Some(second)` after the second member moves to `in_progress` (the old
+expectation encoded the previous first-open-by-position behaviour). Gates: `cargo fmt --check`
+exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `openspec validate agent-ergonomics
+--strict` valid. `done`/`stalled`/`empty` null `next_task_id` reuses the existing unit tests
+(`done_requires_every_member_completed`, `archiving_the_last_open_member_yields_stalled_not_done`,
+`group_without_members_is_empty_with_no_next_task`), all passing unchanged.
